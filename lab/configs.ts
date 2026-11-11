@@ -1,6 +1,9 @@
 // lab/configs.ts
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { App, Mode } from './lib/record.ts';
+import type { LabPlanFile } from './lib/plan.ts';
 import { ensureLabSubdir, safeWriteFile } from './lib/paths.ts';
 import { claudePolicySettings } from './lab-policy.ts';
 
@@ -45,14 +48,22 @@ export const configuredEvents = (app: App, p: HookPlan): string[] => (p.minimal 
 
 const q = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
+export const RECORDER = fileURLToPath(new URL('./hook-recorder.ts', import.meta.url));
+
+export function modeFor(app: App, event: string, p: HookPlan): Mode {
+  if (p.slow?.event === event) return 'sleep';
+  if (p.crash?.event === event) return 'crash';
+  if (p.context?.event === event) return 'context';
+  if (DENY_EVENTS[app].includes(event) && (p.deny.length > 0 || p.denyEdit.length > 0)) return 'deny';
+  return 'record';
+}
+
 export function hookCommand(app: App, event: string, p: HookPlan): string {
-  let mode: Mode = 'record';
+  const mode = modeFor(app, event, p);
   const extra: string[] = [];
-  if (p.slow?.event === event) { mode = 'sleep'; extra.push('--sleep-ms', String(p.slow.ms)); }
-  else if (p.crash?.event === event) mode = 'crash';
-  else if (p.context?.event === event) { mode = 'context'; extra.push('--context', p.context.text); }
-  else if (DENY_EVENTS[app].includes(event) && (p.deny.length > 0 || p.denyEdit.length > 0)) {
-    mode = 'deny';
+  if (mode === 'sleep') extra.push('--sleep-ms', String(p.slow!.ms));
+  else if (mode === 'context') extra.push('--context', p.context!.text);
+  else if (mode === 'deny') {
     for (const d of p.deny) extra.push('--deny', d);
     for (const d of p.denyEdit) extra.push('--deny-edit', d);
   }
@@ -77,14 +88,29 @@ export function writeClaudeSettings(labBase: string, dir: string, p: HookPlan): 
   return safeWriteFile(labBase, join(dir, 'claude-settings.json'), JSON.stringify(claudeSettings(p, labBase), null, 2));
 }
 
-// TOML basic strings accept every escape JSON.stringify emits, so JSON-quoted strings are valid TOML strings.
-export function codexHooksToml(p: HookPlan): string {
-  const entries = configuredEvents('codex', p).map((e) => {
-    const cmd = JSON.stringify(hookCommand('codex', e, p));
-    const hook = p.noTimeout ? `{type = "command", command = ${cmd}}` : `{type = "command", command = ${cmd}, timeout = 120}`;
-    return `${e} = [{matcher = "*", hooks = [${hook}]}]`;
-  });
-  return `{${entries.join(', ')}}`;
+// Codex: ONE stable handler per event in an isolated CODEX_HOME, reviewed and trusted once via /hooks. The text must be
+// byte-identical across runs (no per-run log, mode or canary): per-run behaviour comes from the plan file instead.
+const CODEX_NO_MATCHER = new Set(['UserPromptSubmit', 'Stop', 'Interrupt']);
+const CODEX_SHORT_TIMEOUT = new Set(['SessionEnd', 'Interrupt']); // Codex caps these handlers' timeout
+
+export function codexHooksJson(recorder: string): string {
+  const hooks = Object.fromEntries(EVENTS.codex.map((e) => {
+    const handler = { type: 'command', command: `node ${q(recorder)} --app codex --event ${e}`, timeout: CODEX_SHORT_TIMEOUT.has(e) ? 3 : 120 };
+    return [e, [CODEX_NO_MATCHER.has(e) ? { hooks: [handler] } : { matcher: '*', hooks: [handler] }]];
+  }));
+  return `${JSON.stringify({ hooks }, null, 2)}\n`;
+}
+
+export const codexHooksSha = (recorder: string): string => createHash('sha256').update(codexHooksJson(recorder)).digest('hex');
+
+// Per-run plan for the stable Codex hooks. Only configured events get a mode; the others stay inert.
+export function labPlanFile(app: App, p: HookPlan): LabPlanFile {
+  return {
+    app, log: p.log,
+    modes: Object.fromEntries(configuredEvents(app, p).map((e) => [e, modeFor(app, e, p)])),
+    deny: [...p.deny], denyEdit: [...p.denyEdit], watch: [...p.watch],
+    slow: p.slow ?? null, crash: p.crash ?? null, context: p.context ?? null,
+  };
 }
 
 export function writeCursorHooks(labBase: string, repo: string, p: HookPlan): string {

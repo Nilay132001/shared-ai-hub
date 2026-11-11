@@ -15,11 +15,12 @@ import { reserveRun } from './lib/budget.ts';
 import { DEFAULT_LAB_ROOT, validateToken, safeLabDir, checkLabDir, safeWriteFile } from './lib/paths.ts';
 import { CANARY, makeLabRepo, type LabRepo, type SetupInfo } from './make-lab-repo.ts';
 import { FlakyProxy } from './flaky-proxy.ts';
-import { writeClaudeSettings, codexHooksToml, configuredEvents, type HookPlan } from './configs.ts';
+import { RECORDER, writeClaudeSettings, labPlanFile, configuredEvents, type HookPlan } from './configs.ts';
 import { SCENARIOS, type Scenario, type Stage, type ProxyEvidence } from './scenarios.ts';
-import { claudeArgs, codexArgs, envForLab, proxyEnv } from './lab-policy.ts';
+import { CODEX_BIN, claudeArgs, codexArgs, envForLab, proxyEnv } from './lab-policy.ts';
+import { PLAN_FILE } from './lib/plan.ts';
+import { verifyCodexHome } from './prepare-codex-home.ts';
 
-const CODEX_BIN = process.env.CODEX_BIN ?? '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
 const HUB = fileURLToPath(new URL('..', import.meta.url));
 const DIAG = /hook|config|unknown|invalid|unsupported|unrecogni[sz]ed/i;
 
@@ -54,7 +55,7 @@ interface Saved {
 }
 
 const basePlan = (log: string): HookPlan =>
-  ({ recorder: join(HUB, 'lab', 'hook-recorder.ts'), log, deny: [], denyEdit: [], watch: [], canaries: { ...CANARY } });
+  ({ recorder: RECORDER, log, deny: [], denyEdit: [], watch: [], canaries: { ...CANARY } });
 const readIf = (p: string) => (existsSync(p) ? readFileSync(p, 'utf8') : '');
 // Result JSON is committed: strip absolute paths from free-text error strings.
 const redactPaths = (t: string) => t.replace(/(?:[A-Za-z]:)?(?:[\\/][^\s"'`:,;()[\]]+){2,}/g, '<path>');
@@ -110,6 +111,10 @@ function existingLab(labName: string): { lab: LabRepo; rawDir: string; saved: Sa
   return { lab, rawDir, saved };
 }
 
+// Codex runs use the stable, reviewed hooks.json in the lab CODEX_HOME (never ~/.codex). Stops before any launch if
+// it is missing or differs from what prepare-codex-home.ts writes. Credentials are not read.
+const codexHome = launching && app === 'codex' ? verifyCodexHome(DEFAULT_LAB_ROOT, RECORDER) : '';
+
 const version = launching ? execFileSync(app === 'claude' ? 'claude' : CODEX_BIN, ['--version']).toString().trim() : '';
 const selected = SCENARIOS.filter((s) => s.stage === stage && (!values.scenario || s.id.toLowerCase() === values.scenario.toLowerCase()));
 if (values.scenario && selected.length === 0) throw new Error(`scenario ${values.scenario} is not in stage ${stage}`);
@@ -126,6 +131,11 @@ for (const s of selected) {
     continue;
   }
   if (prior && !values.rerun) { console.log(`${app} ${s.id}: result exists, skipped (use --rerun)`); continue; }
+  if (app === 'codex' && s.plan(basePlan('')).noTimeout) {
+    // The stable hooks.json always carries a timeout; "no timeout field" cannot be expressed per run.
+    console.log(`${app} ${s.id}: no-timeout scenarios are not expressible with the stable Codex hooks; not launched (no model call)`);
+    continue;
+  }
 
   const labName = `${app}-${s.id.toLowerCase()}${values.rerun ? `-r${Date.now()}` : ''}`;
   const lab = makeLabRepo(DEFAULT_LAB_ROOT, runId, labName);
@@ -152,13 +162,17 @@ for (const s of selected) {
     proxy = new FlakyProxy();
     extraEnv = proxyEnv(await proxy.start());
   }
+  if (app === 'codex') {
+    const planPath = safeWriteFile(lab.root, join(lab.root, PLAN_FILE), JSON.stringify(labPlanFile(app, plan), null, 2));
+    extraEnv = { ...extraEnv, CODEX_HOME: codexHome, HOOKLAB_PLAN: planPath };
+  }
   // Allowlisted child environment (lab-policy.ts), never a copy of process.env.
   const env = envForLab(process.env, extraEnv);
 
   const [cmd, args] = app === 'claude'
     ? ['claude', claudeArgs({ prompt: s.prompt, settings: writeClaudeSettings(lab.root, rawDir, plan), scenarioRoot: lab.root,
         model: process.env.LAB_CLAUDE_MODEL ?? 'haiku' })] as const
-    : [CODEX_BIN, codexArgs({ hooksToml: codexHooksToml(plan), remote: lab.remote, repo: lab.repo, prompt: s.prompt })] as const;
+    : [CODEX_BIN, codexArgs({ remote: lab.remote, repo: lab.repo, prompt: s.prompt })] as const;
 
   const when = s.trigger?.after === 'first-post'
     ? (rs: HookRecord[]) => rs.some((r) => r.event === 'PostToolUse')

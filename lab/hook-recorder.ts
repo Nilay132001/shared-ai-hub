@@ -3,20 +3,25 @@ import { appendFileSync, existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { encodeLine, type App, type HookRecord, type Mode } from './lib/record.ts';
 import { extract, contextOutput, shapeOf } from './lib/extract.ts';
+import { resolvePlan } from './lib/plan.ts';
+import { DEFAULT_LAB_ROOT } from './lib/paths.ts';
 
 const started = Date.now() - Math.round(process.uptime() * 1000);
 
+// No defaults here: argv mode (Claude, Cursor) is recognised by any per-event flag being present.
 const { values } = parseArgs({
   options: {
     app: { type: 'string' }, event: { type: 'string' }, log: { type: 'string' },
-    mode: { type: 'string', default: 'record' },
-    deny: { type: 'string', multiple: true, default: [] },
-    'deny-edit': { type: 'string', multiple: true, default: [] },
-    watch: { type: 'string', multiple: true, default: [] },
-    'sleep-ms': { type: 'string', default: '0' },
-    context: { type: 'string', default: '' },
+    mode: { type: 'string' },
+    deny: { type: 'string', multiple: true },
+    'deny-edit': { type: 'string', multiple: true },
+    watch: { type: 'string', multiple: true },
+    'sleep-ms': { type: 'string' },
+    context: { type: 'string' },
   },
 });
+const PER_EVENT = ['log', 'mode', 'deny', 'deny-edit', 'watch', 'sleep-ms', 'context'] as const;
+const argvMode = PER_EVENT.some((k) => values[k] !== undefined);
 
 function readStdin(): Promise<string> {
   return new Promise((resolve) => {
@@ -39,10 +44,27 @@ try {
 
 const x = extract(payload);
 const event = values.event ?? '?';
-const mode = values.mode as Mode;
-const deny = values.deny ?? [];
-const denyEdit = values['deny-edit'] ?? [];
-const matched = [...deny, ...denyEdit, ...(values.watch ?? [])].filter((s) => s !== '' && x.haystack.includes(s));
+
+interface Effective { log: string; mode: Mode; deny: string[]; denyEdit: string[]; watch: string[]; sleepMs: number; context: string }
+
+function effective(): Effective | null {
+  if (argvMode) {
+    return { log: values.log ?? '/dev/null', mode: (values.mode ?? 'record') as Mode, deny: values.deny ?? [],
+      denyEdit: values['deny-edit'] ?? [], watch: values.watch ?? [], sleepMs: Number(values['sleep-ms'] ?? '0'), context: values.context ?? '' };
+  }
+  // Stable hooks (Codex): per-run behaviour comes from the lab plan file. Outside a lab run there is none: stay inert.
+  const plan = resolvePlan(process.env.HOOKLAB_PLAN, x.cwd, DEFAULT_LAB_ROOT, values.app ?? '');
+  const m = plan?.modes[event];
+  if (!plan || !m) return null;
+  return { log: plan.log, mode: m, deny: m === 'deny' ? plan.deny : [], denyEdit: m === 'deny' ? plan.denyEdit : [], watch: plan.watch,
+    sleepMs: m === 'sleep' && plan.slow?.event === event ? plan.slow.ms : 0,
+    context: m === 'context' && plan.context?.event === event ? plan.context.text : '' };
+}
+
+const eff = effective();
+if (!eff) process.exit(0); // silent: no log line, no output
+const { mode, deny, denyEdit } = eff;
+const matched = [...deny, ...denyEdit, ...eff.watch].filter((s) => s !== '' && x.haystack.includes(s));
 const blocked = mode === 'deny' && (deny.some((s) => matched.includes(s)) || (x.editLike && denyEdit.some((s) => matched.includes(s))));
 // Canaries are detected by a fixed pattern, never by values passed to the hook: Claude echoes the hook
 // command line (and any file path on it) in deny results. Only the lowercased name is recorded.
@@ -57,7 +79,7 @@ const rec: HookRecord = {
 };
 
 try {
-  appendFileSync(values.log ?? '/dev/null', encodeLine(rec));
+  appendFileSync(eff.log, encodeLine(rec));
 } catch (e) {
   process.stderr.write(`hooklab: log write failed: ${(e as Error).message}\n`);
 }
@@ -66,10 +88,10 @@ if (blocked) {
   process.stderr.write('hooklab: blocked by lab policy\n');
   process.exit(2);
 }
-if (mode === 'sleep') await new Promise((r) => setTimeout(r, Number(values['sleep-ms'])));
+if (mode === 'sleep') await new Promise((r) => setTimeout(r, eff.sleepMs));
 if (mode === 'crash') {
   process.stdout.write('{not json');
   process.exit(1);
 }
-if (mode === 'context') process.stdout.write(contextOutput(rec.app, event, values.context ?? ''));
+if (mode === 'context') process.stdout.write(contextOutput(rec.app, event, eff.context));
 process.exit(0);

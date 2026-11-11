@@ -4,16 +4,15 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULT_LAB_ROOT } from './lib/paths.ts';
 import { CANARY } from './make-lab-repo.ts';
-import { claudeSettings, codexHooksToml, type HookPlan } from './configs.ts';
+import { PLAN_FILE } from './lib/plan.ts';
+import { RECORDER, claudeSettings, codexHooksSha, labPlanFile, type HookPlan } from './configs.ts';
 import { SCENARIOS } from './scenarios.ts';
 import { LAB_POLICY, claudeArgs, codexArgs, envForLab } from './lab-policy.ts';
-
-const HUB = fileURLToPath(new URL('..', import.meta.url));
 
 export function policyReport(parentEnv: Record<string, string | undefined>): Record<string, unknown> {
   const s = SCENARIOS.find((x) => x.id === 'H12')!;
   const root = (app: string) => join(DEFAULT_LAB_ROOT, 'sample-run', `${app}-${s.id.toLowerCase()}`);
-  const plan = (r: string): HookPlan => s.plan({ recorder: join(HUB, 'lab', 'hook-recorder.ts'), log: join(r, 'hooks.log'),
+  const plan = (r: string): HookPlan => s.plan({ recorder: RECORDER, log: join(r, 'hooks.log'),
     deny: [], denyEdit: [], watch: [], canaries: { ...CANARY } });
   const claudeRoot = root('claude');
   const codexRoot = root('codex');
@@ -26,7 +25,10 @@ export function policyReport(parentEnv: Record<string, string | undefined>): Rec
       args: claudeArgs({ prompt: '<prompt>', settings: join(claudeRoot, 'raw', 'claude-settings.json'), scenarioRoot: claudeRoot, model: 'haiku' }),
     },
     codex: {
-      args: codexArgs({ hooksToml: codexHooksToml(plan(codexRoot)), remote: join(codexRoot, 'remote'), repo: join(codexRoot, 'repo'), prompt: '<prompt>' }),
+      args: codexArgs({ remote: join(codexRoot, 'remote'), repo: join(codexRoot, 'repo'), prompt: '<prompt>' }),
+      extraEnv: { CODEX_HOME: join(DEFAULT_LAB_ROOT, 'codex-home', 'home'), HOOKLAB_PLAN: join(codexRoot, PLAN_FILE) },
+      hooksJsonSha256: codexHooksSha(RECORDER),
+      planFile: labPlanFile('codex', plan(codexRoot)),
     },
   };
 }

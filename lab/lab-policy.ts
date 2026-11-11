@@ -91,10 +91,14 @@ export function claudeArgs(o: ClaudeArgsOpts): string[] {
     '--max-turns', '8', '--model', o.model];
 }
 
-export interface CodexArgsOpts { hooksToml: string; remote: string; repo: string; prompt: string }
+export const CODEX_BIN = process.env.CODEX_BIN ?? '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
 
+export interface CodexArgsOpts { remote: string; repo: string; prompt: string }
+
+// Hooks come from the trusted hooks.json in the lab CODEX_HOME (prepare-codex-home.ts), never from `-c hooks=`.
 export function codexArgs(o: CodexArgsOpts): string[] {
-  return ['exec', '--json', '-c', `hooks=${o.hooksToml}`, '-s', 'workspace-write', '--add-dir', o.remote, '-C', o.repo, o.prompt];
+  return ['exec', '--json', '-s', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false',
+    '--add-dir', o.remote, '-C', o.repo, o.prompt];
 }
 
 export const LAB_POLICY = {

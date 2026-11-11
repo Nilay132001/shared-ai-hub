@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { envForLab, labPath, claudeArgs, claudePolicySettings, proxyEnv, USER_DENY, LAB_DENY, CLAUDE_ALLOWED_TOOLS } from '../lab-policy.ts';
+import { envForLab, labPath, claudeArgs, codexArgs, claudePolicySettings, proxyEnv, USER_DENY, LAB_DENY, CLAUDE_ALLOWED_TOOLS } from '../lab-policy.ts';
 import { claudeSettings, type HookPlan } from '../configs.ts';
 import { policyReport } from '../show-policy.ts';
 
@@ -103,6 +103,14 @@ test('claudeArgs: narrow tools, no MCP, no web, scenario root added, existing fl
   assert.ok(!a.some((x) => /dangerously|bypass/i.test(x)));
 });
 
+test('codexArgs: no -c hooks=, network off in the workspace sandbox, existing flags kept', () => {
+  const a = codexArgs({ remote: '/lab/r/x/remote', repo: '/lab/r/x/repo', prompt: 'P' });
+  assert.ok(!a.some((x) => x.startsWith('hooks=') || x.includes('hooks')));
+  assert.deepEqual(a, ['exec', '--json', '-s', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=false',
+    '--add-dir', '/lab/r/x/remote', '-C', '/lab/r/x/repo', 'P']);
+  assert.ok(!a.some((x) => /dangerously|bypass|full-auto|yolo/i.test(x)));
+});
+
 test('show-policy report: settings and both arg lists for a sample scenario, env keys only (no values)', () => {
   const r = policyReport({ HOME: '/h', PATH: '/usr/bin', ANTHROPIC_API_KEY: 'secret-value' }) as Record<string, any>;
   assert.equal(r.sampleScenario, 'H12');
@@ -110,5 +118,7 @@ test('show-policy report: settings and both arg lists for a sample scenario, env
   assert.ok(r.claude.settings.sandbox && r.claude.settings.hooks);
   assert.ok(r.claude.args.includes('--strict-mcp-config'));
   assert.equal(r.codex.args[0], 'exec');
+  assert.match(r.codex.hooksJsonSha256, /^[0-9a-f]{64}$/);
+  assert.equal(r.codex.planFile.app, 'codex');
   assert.ok(!JSON.stringify(r).includes('secret-value'));
 });
