@@ -239,8 +239,9 @@ Expanded plan: `2026-11-11-m0-hook-lab.md` (Tasks 0.1–0.14).
 | 9.7 | Launchers: per-app "open at worktree" where supported (verified), else clipboard prompt | manual check per app |
 
 | 9.8 | Lab switch harness: drives Claude/Codex headless and Cursor by checklist in a lab repo; the briefing reaches the new agent through the SessionStart packet (2.9), so no MCP server is needed; budgeted like M0 (smoke switch first, launch cap approved by Nilay) | harness unit tests with no model calls |
+| 9.9 | **Connection Health Check**, run first by every takeover (automatic, `takeover_task`, `aihub takeover`, AIHub.app). Required checks, each reported `ok` / `failed` / `not-applicable` with evidence: (1) **hook availability** for the target app: hooks configured *and* runnable (for Codex, trusted per its own `/hooks` review; no bypass), shown by a hook event received from this session or a fresh heartbeat; (2) **MCP connectivity**: daemon socket answers and `aihub-mcp` for the calling client completes a ping (`not-applicable` before M10, then CLI fallback is checked instead); (3) **context freshness**: packet age vs the latest ingested event, and the packet's verified commit vs the worktree `HEAD` (spec §6.1). If any required check fails, the result is `degraded`: the briefing starts with which check failed and why, the handoff is recorded as *incomplete*, and nothing reports a complete handoff | seeded failure for each check (hooks untrusted/missing, socket down, MCP ping fails, stale packet, HEAD moved) → `degraded`, briefing names the failed check, 0 "complete" claims; all checks passing → `ok` |
 
-**Depends on:** M2, M5, M6, M7, M8. **Acceptance:** with the 9.8 harness, after each switch the new agent's first message reflects the correct task, state and uncertain items in 100 % of 30 switches; briefing produced ≤ 3 s after session start; 0 stale briefings. The same 30 switches are repeated through the MCP `takeover_task` tool as part of M10 acceptance.
+**Depends on:** M2, M5, M6, M7, M8. **Acceptance:** with the 9.8 harness, after each switch the new agent's first message reflects the correct task, state and uncertain items in 100 % of 30 switches; briefing produced ≤ 3 s after session start; 0 stale briefings; every switch reports the 9.9 health result, and no switch with a failed required check is reported as a complete handoff. The same 30 switches are repeated through the MCP `takeover_task` tool as part of M10 acceptance.
 
 ## M10 — MCP server and CLI
 
@@ -250,6 +251,7 @@ Expanded plan: `2026-11-11-m0-hook-lab.md` (Tasks 0.1–0.14).
 | 10.2 | `aihub-mcp --client <claude|codex|cursor>` stdio server → daemon socket | MCP inspector-style protocol test |
 | 10.3 | Tools: `takeover_task`, `verify_context`, `search_history`, `get_session`, `get_plan`, `explain_change`, `timeline`, `task_status`, `record_decision`, `worktree_status`, `request_lease`, `resolve_item` | per-tool tests incl. policy denial paths |
 | 10.4 | `aihub` CLI with the same functions (fallback when MCP absent) | CLI/MCP parity test |
+| 10.5 | `health_check` MCP tool and `aihub health` CLI exposing the 9.9 Connection Health Check; the MCP-connectivity check becomes active | health result identical through MCP and CLI; MCP ping failure → `degraded` |
 
 **Depends on:** M5, M9. **Acceptance:** parity 100 %; every content response audited; restricted content never returned; the M9 30-switch acceptance re-run through `takeover_task` passes.
 
