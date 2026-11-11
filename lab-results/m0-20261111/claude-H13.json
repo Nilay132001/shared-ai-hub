@@ -4,11 +4,11 @@
   "stage": "smoke",
   "app": "claude",
   "version": "2.1.296 (Claude Code)",
-  "labName": "claude-h13",
+  "labName": "claude-h13-r1794430436513",
   "ran": true,
   "exitCode": 1,
   "signal": null,
-  "durationMs": 1225,
+  "durationMs": 1090,
   "triggered": false,
   "survivors": 0,
   "error": null,
@@ -22,8 +22,8 @@
         "statuses": [
           "startup"
         ],
-        "p50": 36,
-        "p95": 36,
+        "p50": 35,
+        "p95": 35,
         "shape": [
           "cwd:string",
           "hook_event_name:string",
@@ -38,8 +38,8 @@
         "transcript": "missing",
         "tools": [],
         "statuses": [],
-        "p50": 35,
-        "p95": 35,
+        "p50": 36,
+        "p95": 36,
         "shape": [
           "cwd:string",
           "hook_event_name:string",
@@ -76,6 +76,6 @@
     "context": "inconclusive: model call failed"
   },
   "sessionIds": [
-    "2992f2fd-99bb-4930-9a9e-84df22e4462c"
+    "cec551c9-9a40-4620-bc64-8b46fa4b54d0"
   ]
 }

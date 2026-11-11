@@ -16,10 +16,10 @@ Versions: claude 2.1.296 (Claude Code); codex codex-cli 0.167.0-alpha.4.1; curso
 | PreModelRequest | — | config-error | — |
 | PreToolUse | not-exercised | config-error | — |
 | SessionEnd | not-exercised | config-error | — |
-| SessionStart | confirmed (p95 36 ms) | config-error | — |
+| SessionStart | confirmed (p95 35 ms) | config-error | — |
 | Stop | not-exercised | config-error | — |
 | StopFailure | not-exercised | — | — |
-| UserPromptSubmit | confirmed (p95 35 ms) | config-error | — |
+| UserPromptSubmit | confirmed (p95 36 ms) | config-error | — |
 | afterAgentResponse | — | — | — |
 | afterFileEdit | — | — | — |
 | afterMCPExecution | — | — | — |
