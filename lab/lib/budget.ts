@@ -34,17 +34,25 @@ function load(file: string): BudgetFile | null {
   return x as BudgetFile;
 }
 
+// Read-only view of a budget file (null when absent). Fail closed like the reservation path.
+export const readBudget = (file: string): BudgetFile | null => load(file);
+
+// The cap rule shared by reserveRun and the dry-run planner. Pure: the caller decides whether to persist it.
+export function resolveCap(existing: number | undefined, app: string, o: { maxRuns: number; raiseTo?: number }):
+  { cap: number; raisedFrom: number | null } {
+  const cap = existing ?? o.maxRuns; // fixed at this app's first reservation
+  if (o.raiseTo !== undefined && o.raiseTo > cap) return { cap: o.raiseTo, raisedFrom: cap };
+  if (o.maxRuns > cap) throw new Error(`budget cap for ${app} in this run id is ${cap}; raising it needs --raise-budget after Nilay's go`);
+  return { cap, raisedFrom: null };
+}
+
 export function reserveRun(file: string, app: string, scenario: string, o: { maxRuns: number; raiseTo?: number }): number {
   if (!isCap(o.maxRuns) || (o.raiseTo !== undefined && !isCap(o.raiseTo))) throw new Error('maxRuns and raiseTo must be positive integers');
   return withLock(file, () => {
     const b: BudgetFile = load(file) ?? { caps: {}, raises: [], runs: [] };
-    b.caps[app] ??= o.maxRuns; // fixed at this app's first reservation
-    if (o.raiseTo !== undefined && o.raiseTo > b.caps[app]) {
-      b.raises.push({ app, to: o.raiseTo, at: new Date().toISOString() });
-      b.caps[app] = o.raiseTo;
-    } else if (o.maxRuns > b.caps[app]) {
-      throw new Error(`budget cap for ${app} in this run id is ${b.caps[app]}; raising it needs --raise-budget after Nilay's go`);
-    }
+    const { cap, raisedFrom } = resolveCap(b.caps[app], app, o);
+    b.caps[app] = cap;
+    if (raisedFrom !== null) b.raises.push({ app, to: cap, at: new Date().toISOString() });
     const used = b.runs.filter((r) => r.app === app).length;
     if (used >= b.caps[app]) throw new Error(`model-call budget reached for ${app}: ${used}/${b.caps[app]} app launches in this run`);
     b.runs.push({ app, scenario, at: new Date().toISOString() });

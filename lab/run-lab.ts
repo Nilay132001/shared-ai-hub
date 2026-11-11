@@ -15,9 +15,11 @@ import { reserveRun } from './lib/budget.ts';
 import { DEFAULT_LAB_ROOT, validateToken, safeLabDir, checkLabDir, safeWriteFile } from './lib/paths.ts';
 import { CANARY, makeLabRepo, type LabRepo, type SetupInfo } from './make-lab-repo.ts';
 import { FlakyProxy } from './flaky-proxy.ts';
-import { RECORDER, writeClaudeSettings, labPlanFile, configuredEvents, type HookPlan } from './configs.ts';
+import { RECORDER, writeClaudeSettings, labPlanFile, configuredEvents } from './configs.ts';
 import { SCENARIOS, codexNoTimeoutResult, type Scenario, type Stage, type ProxyEvidence } from './scenarios.ts';
-import { CODEX_BIN, claudeArgs, codexArgs, envForLab, proxyEnv } from './lab-policy.ts';
+import { CODEX_BIN, envForLab } from './lab-policy.ts';
+import { basePlan, claudeModel, extraEnv, launchCommand } from './lib/launch.ts';
+import { planDryRun, renderDryRun, fsDryRunDeps } from './lib/dry-run.ts';
 import { PLAN_FILE } from './lib/plan.ts';
 import { verifyCodexHome } from './prepare-codex-home.ts';
 
@@ -28,6 +30,7 @@ const { values } = parseArgs({ options: {
   app: { type: 'string' }, run: { type: 'string' }, stage: { type: 'string' }, scenario: { type: 'string' },
   'max-runs': { type: 'string', default: '12' }, 'raise-budget': { type: 'string' },
   'allow-long': { type: 'boolean', default: false }, rerun: { type: 'boolean', default: false }, reanalyze: { type: 'boolean', default: false },
+  'dry-run': { type: 'boolean', default: false },
 } });
 const app = values.app as App;
 if (app !== 'claude' && app !== 'codex') throw new Error('--app must be claude or codex (Cursor uses prepare-cursor.ts)');
@@ -36,6 +39,20 @@ const stage = values.stage as Stage;
 if (!['smoke', 'core', 'long'].includes(stage)) throw new Error('--stage must be smoke, core or long');
 if (values.scenario) validateToken('scenario', values.scenario.toLowerCase());
 const launching = !values.reanalyze;
+
+// --dry-run: report gates, budget and the exact launch plan. Read-only: no lab dir (not even lab-results/<run>), no budget
+// reservation, no result file, no proxy, no launch, no `--version` call. Must stay ahead of every mkdir/write below.
+if (values['dry-run']) {
+  if (values.reanalyze) throw new Error('--dry-run cannot be combined with --reanalyze');
+  const dir = join(HUB, 'lab-results', runId);
+  const plan = planDryRun({
+    app, stage, scenario: values.scenario, allowLong: values['allow-long'], rerun: values.rerun, maxRuns: Number(values['max-runs']),
+    raiseTo: values['raise-budget'] ? Number(values['raise-budget']) : undefined, model: claudeModel(process.env), parentEnv: process.env,
+  }, fsDryRunDeps(dir, () => verifyCodexHome(DEFAULT_LAB_ROOT, RECORDER)));
+  console.log(renderDryRun(app, runId, stage, plan));
+  process.exit(0);
+}
+
 if (launching && stage === 'long' && !values['allow-long']) throw new Error('long scenarios need --allow-long (up to 15 minutes each)');
 const outDir = join(HUB, 'lab-results', runId);
 mkdirSync(outDir, { recursive: true });
@@ -54,8 +71,6 @@ interface Saved {
   survivors: number[]; error?: string;
 }
 
-const basePlan = (log: string): HookPlan =>
-  ({ recorder: RECORDER, log, deny: [], denyEdit: [], watch: [], canaries: { ...CANARY } });
 const readIf = (p: string) => (existsSync(p) ? readFileSync(p, 'utf8') : '');
 // Result JSON is committed: strip absolute paths from free-text error strings.
 const redactPaths = (t: string) => t.replace(/(?:[A-Za-z]:)?(?:[\\/][^\s"'`:,;()[\]]+){2,}/g, '<path>');
@@ -157,26 +172,22 @@ for (const s of selected) {
     continue;
   }
 
-  const codexEnv: Record<string, string> = app === 'codex'
-    ? { CODEX_HOME: codexHome, HOOKLAB_PLAN: safeWriteFile(lab.root, join(lab.root, PLAN_FILE), JSON.stringify(labPlanFile(app, plan), null, 2)) }
-    : {};
+  const planFile = app === 'codex' ? safeWriteFile(lab.root, join(lab.root, PLAN_FILE), JSON.stringify(labPlanFile(app, plan), null, 2)) : '';
 
   reserveRun(budgetFile, app, s.id, { maxRuns: Number(values['max-runs']),
     raiseTo: values['raise-budget'] ? Number(values['raise-budget']) : undefined });
 
   let proxy: FlakyProxy | null = null;
-  let extraEnv: Record<string, string> = { ...codexEnv };
+  let proxyPort: number | undefined;
   if (s.useProxy) {
     proxy = new FlakyProxy();
-    extraEnv = { ...extraEnv, ...proxyEnv(await proxy.start()) };
+    proxyPort = await proxy.start();
   }
   // Allowlisted child environment (lab-policy.ts), never a copy of process.env.
-  const env = envForLab(process.env, extraEnv);
+  const env = envForLab(process.env, extraEnv(app, s, { codexHome, planFile }, proxyPort));
 
-  const [cmd, args] = app === 'claude'
-    ? ['claude', claudeArgs({ prompt: s.prompt, settings: writeClaudeSettings(lab.root, rawDir, plan, lab), dirs: lab,
-        model: process.env.LAB_CLAUDE_MODEL ?? 'haiku' })] as const
-    : [CODEX_BIN, codexArgs({ remote: lab.remote, repo: lab.repo, prompt: s.prompt })] as const;
+  const { cmd, args } = launchCommand(app, s, { dirs: lab, model: claudeModel(process.env),
+    settings: app === 'claude' ? writeClaudeSettings(lab.root, rawDir, plan, lab) : '' });
 
   const when = s.trigger?.after === 'first-post'
     ? (rs: HookRecord[]) => rs.some((r) => r.event === 'PostToolUse')
