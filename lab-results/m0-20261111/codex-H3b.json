@@ -1,0 +1,15 @@
+{
+  "scenario": "H3b",
+  "title": "Slow hook with no timeout field (app default)",
+  "stage": "long",
+  "app": "codex",
+  "version": "codex-cli 0.167.0-alpha.4.1",
+  "labName": null,
+  "ran": false,
+  "expects": [
+    "PreToolUse"
+  ],
+  "check": {
+    "skipped": "not-exercised: stable lab hooks always set a timeout, so the app default cannot be measured"
+  }
+}
