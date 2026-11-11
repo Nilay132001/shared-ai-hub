@@ -1,0 +1,19 @@
+{
+  "caps": {
+    "claude": 12,
+    "codex": 12
+  },
+  "raises": [],
+  "runs": [
+    {
+      "app": "claude",
+      "scenario": "H13",
+      "at": "2026-11-11T20:38:59.370Z"
+    },
+    {
+      "app": "codex",
+      "scenario": "H13",
+      "at": "2026-11-11T20:39:31.610Z"
+    }
+  ]
+}

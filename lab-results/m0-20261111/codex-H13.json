@@ -1,0 +1,41 @@
+{
+  "scenario": "H13",
+  "title": "Smoke: minimal hooks load and session-start context reaches the agent",
+  "stage": "smoke",
+  "app": "codex",
+  "version": "codex-cli 0.167.0-alpha.4.1",
+  "labName": "codex-h13",
+  "ran": true,
+  "exitCode": 0,
+  "signal": null,
+  "durationMs": 4756,
+  "triggered": false,
+  "survivors": 0,
+  "error": null,
+  "summary": {
+    "events": {},
+    "blocked": 0
+  },
+  "corruptLines": 0,
+  "transcriptLatencyMs": [],
+  "configured": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "Stop"
+  ],
+  "expects": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "Stop"
+  ],
+  "unsupportedEvents": [],
+  "streamParsed": true,
+  "resultEvidence": "parsed tool output",
+  "check": {
+    "hooksFired": 0,
+    "context": "inconclusive: no hook fired"
+  },
+  "sessionIds": []
+}
