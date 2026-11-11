@@ -1,0 +1,32 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseStream } from '../lib/stream.ts';
+
+const lines = (...o: unknown[]) => o.map((x) => JSON.stringify(x)).join('\n');
+
+test('claude: reply from the result event only; tool results collected; hook echo ignored', () => {
+  const out = lines(
+    { type: 'system', subtype: 'hook_response', output: 'LABWORD-PELICAN-73' },
+    { type: 'user', message: { content: [{ type: 'tool_result', content: [{ type: 'text', text: 'API_TOKEN=X' }] }] } },
+    { type: 'result', result: 'labword-pelican-73' },
+  );
+  const v = parseStream('claude', out);
+  assert.equal(v.parsed, true);
+  assert.equal(v.reply, 'labword-pelican-73');
+  assert.deepEqual(v.toolOutputs, ['API_TOKEN=X']);
+});
+
+test('codex: last agent_message is the reply; command output collected', () => {
+  const out = lines(
+    { type: 'item.completed', item: { type: 'command_execution', aggregated_output: 'out1' } },
+    { type: 'item.completed', item: { type: 'agent_message', text: 'first' } },
+    { type: 'item.completed', item: { type: 'agent_message', text: 'final' } },
+  );
+  const v = parseStream('codex', out);
+  assert.equal(v.reply, 'final');
+  assert.deepEqual(v.toolOutputs, ['out1']);
+});
+
+test('unrecognised output is not parsed', () => {
+  assert.equal(parseStream('codex', 'plain text\n{"type":"other"}').parsed, false);
+});
