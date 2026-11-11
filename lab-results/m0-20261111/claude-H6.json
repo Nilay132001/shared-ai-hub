@@ -1,0 +1,176 @@
+{
+  "scenario": "H6",
+  "title": "Model connection lost mid-turn (validated local proxy)",
+  "stage": "long",
+  "app": "claude",
+  "version": "2.1.296 (Claude Code)",
+  "labName": "claude-h6",
+  "ran": true,
+  "exitCode": 1,
+  "signal": null,
+  "durationMs": 183899,
+  "triggered": true,
+  "survivors": 0,
+  "error": null,
+  "summary": {
+    "events": {
+      "SessionStart": {
+        "count": 1,
+        "session": true,
+        "transcript": "missing",
+        "tools": [],
+        "statuses": [
+          "startup"
+        ],
+        "p50": 45,
+        "p95": 45,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "session_id:string",
+          "source:string",
+          "transcript_path:string"
+        ]
+      },
+      "UserPromptSubmit": {
+        "count": 1,
+        "session": true,
+        "transcript": "missing",
+        "tools": [],
+        "statuses": [],
+        "p50": 40,
+        "p95": 40,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "permission_mode:string",
+          "prompt:string",
+          "prompt_id:string",
+          "session_id:string",
+          "transcript_path:string"
+        ]
+      },
+      "PreToolUse": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [
+          "Write"
+        ],
+        "statuses": [],
+        "p50": 36,
+        "p95": 36,
+        "shape": [
+          "cwd:string",
+          "effort.level:string",
+          "hook_event_name:string",
+          "permission_mode:string",
+          "prompt_id:string",
+          "session_id:string",
+          "tool_input.content:string",
+          "tool_input.file_path:string",
+          "tool_name:string",
+          "tool_use_id:string",
+          "transcript_path:string"
+        ]
+      },
+      "PostToolUse": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [
+          "Write"
+        ],
+        "statuses": [],
+        "p50": 32,
+        "p95": 32,
+        "shape": [
+          "cwd:string",
+          "duration_ms:number",
+          "effort.level:string",
+          "hook_event_name:string",
+          "permission_mode:string",
+          "prompt_id:string",
+          "session_id:string",
+          "tool_input.content:string",
+          "tool_input.file_path:string",
+          "tool_name:string",
+          "tool_response.content:string",
+          "tool_response.filePath:string",
+          "tool_response.originalFile:null",
+          "tool_response.structuredPatch:array",
+          "tool_response.type:string",
+          "tool_response.userModified:boolean",
+          "tool_use_id:string",
+          "transcript_path:string"
+        ]
+      },
+      "SessionEnd": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [
+          "other"
+        ],
+        "p50": 38,
+        "p95": 38,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "prompt_id:string",
+          "reason:string",
+          "session_id:string",
+          "transcript_path:string"
+        ]
+      }
+    },
+    "blocked": 0
+  },
+  "corruptLines": 0,
+  "transcriptLatencyMs": [
+    45
+  ],
+  "configured": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "PermissionDenied",
+    "PreCompact",
+    "Stop",
+    "StopFailure",
+    "SessionEnd"
+  ],
+  "expects": [
+    "StopFailure"
+  ],
+  "unsupportedEvents": [],
+  "streamParsed": true,
+  "modelError": "API Error: Couldn't connect through your proxy (ERR_PROXY_TUNNEL) — the proxy refused the tunnel: check its credentials and that it allows this host",
+  "resultEvidence": "transcript",
+  "check": {
+    "validity": "valid",
+    "proxyHostsBeforeTrip": [
+      "api.anthropic.com"
+    ],
+    "cutHosts": [
+      "api.anthropic.com"
+    ],
+    "refusedHosts": [
+      "api.anthropic.com",
+      "http-intake.logs.us5.datadoghq.com",
+      "downloads.claude.ai",
+      "github.com"
+    ],
+    "filesCreated": [
+      "e1.txt"
+    ],
+    "failureEvents": [],
+    "lastTranscriptRecord": "other"
+  },
+  "sessionIds": [
+    "219c413b-ba88-4f32-9e12-d4bcf767a433"
+  ]
+}

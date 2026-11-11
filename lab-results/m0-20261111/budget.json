@@ -1,10 +1,16 @@
 {
   "caps": {
-    "claude": 12,
+    "claude": 15,
     "codex": 12,
     "cursor": 12
   },
-  "raises": [],
+  "raises": [
+    {
+      "app": "claude",
+      "to": 15,
+      "at": "2026-11-11T21:40:36.573Z"
+    }
+  ],
   "runs": [
     {
       "app": "claude",
@@ -105,6 +111,21 @@
       "app": "codex",
       "scenario": "H12",
       "at": "2026-11-11T21:33:01.770Z"
+    },
+    {
+      "app": "claude",
+      "scenario": "H3",
+      "at": "2026-11-11T21:40:36.574Z"
+    },
+    {
+      "app": "claude",
+      "scenario": "H3b",
+      "at": "2026-11-11T21:42:10.307Z"
+    },
+    {
+      "app": "claude",
+      "scenario": "H6",
+      "at": "2026-11-11T21:52:14.048Z"
     }
   ]
 }

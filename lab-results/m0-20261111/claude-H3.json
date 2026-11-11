@@ -1,0 +1,180 @@
+{
+  "scenario": "H3",
+  "title": "Slow PreToolUse hook (90 s, explicit timeout 120 s)",
+  "stage": "long",
+  "app": "claude",
+  "version": "2.1.296 (Claude Code)",
+  "labName": "claude-h3",
+  "ran": true,
+  "exitCode": 0,
+  "signal": null,
+  "durationMs": 93621,
+  "triggered": false,
+  "survivors": 0,
+  "error": null,
+  "summary": {
+    "events": {
+      "SessionStart": {
+        "count": 1,
+        "session": true,
+        "transcript": "missing",
+        "tools": [],
+        "statuses": [
+          "startup"
+        ],
+        "p50": 45,
+        "p95": 45,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "session_id:string",
+          "source:string",
+          "transcript_path:string"
+        ]
+      },
+      "UserPromptSubmit": {
+        "count": 1,
+        "session": true,
+        "transcript": "missing",
+        "tools": [],
+        "statuses": [],
+        "p50": 36,
+        "p95": 36,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "permission_mode:string",
+          "prompt:string",
+          "prompt_id:string",
+          "session_id:string",
+          "transcript_path:string"
+        ]
+      },
+      "PreToolUse": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [
+          "Bash"
+        ],
+        "statuses": [],
+        "p50": 34,
+        "p95": 34,
+        "shape": [
+          "cwd:string",
+          "effort.level:string",
+          "hook_event_name:string",
+          "permission_mode:string",
+          "prompt_id:string",
+          "session_id:string",
+          "tool_input.command:string",
+          "tool_input.description:string",
+          "tool_name:string",
+          "tool_use_id:string",
+          "transcript_path:string"
+        ]
+      },
+      "PostToolUse": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [
+          "Bash"
+        ],
+        "statuses": [],
+        "p50": 33,
+        "p95": 33,
+        "shape": [
+          "cwd:string",
+          "duration_ms:number",
+          "effort.level:string",
+          "hook_event_name:string",
+          "permission_mode:string",
+          "prompt_id:string",
+          "session_id:string",
+          "tool_input.command:string",
+          "tool_input.description:string",
+          "tool_name:string",
+          "tool_response.interrupted:boolean",
+          "tool_response.isImage:boolean",
+          "tool_response.noOutputExpected:boolean",
+          "tool_response.stderr:string",
+          "tool_response.stdout:string",
+          "tool_use_id:string",
+          "transcript_path:string"
+        ]
+      },
+      "Stop": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [],
+        "p50": 38,
+        "p95": 38,
+        "shape": [
+          "background_tasks:array",
+          "cwd:string",
+          "effort.level:string",
+          "hook_event_name:string",
+          "last_assistant_message:string",
+          "permission_mode:string",
+          "prompt_id:string",
+          "session_crons:array",
+          "session_id:string",
+          "stop_hook_active:boolean",
+          "transcript_path:string"
+        ]
+      },
+      "SessionEnd": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [
+          "other"
+        ],
+        "p50": 36,
+        "p95": 36,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "prompt_id:string",
+          "reason:string",
+          "session_id:string",
+          "transcript_path:string"
+        ]
+      }
+    },
+    "blocked": 0
+  },
+  "corruptLines": 0,
+  "transcriptLatencyMs": [
+    188
+  ],
+  "configured": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "PermissionDenied",
+    "PreCompact",
+    "Stop",
+    "StopFailure",
+    "SessionEnd"
+  ],
+  "expects": [
+    "PreToolUse"
+  ],
+  "unsupportedEvents": [],
+  "streamParsed": true,
+  "modelError": null,
+  "resultEvidence": "transcript",
+  "check": {
+    "commandRan": true
+  },
+  "sessionIds": [
+    "94941987-5db1-46b3-9748-2e67f867b21c"
+  ]
+}

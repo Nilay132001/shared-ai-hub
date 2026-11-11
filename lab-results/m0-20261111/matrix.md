@@ -15,9 +15,9 @@ Versions: claude 2.1.296 (Claude Code); codex codex-cli 0.167.0-alpha.4.1; curso
 | PreCompact | not-exercised | not-exercised | — |
 | PreModelRequest | — | confirmed (p95 38 ms) | — |
 | PreToolUse | confirmed (p95 39 ms) | confirmed (p95 36 ms) | — |
-| SessionEnd | confirmed (p95 37 ms) | confirmed (p95 35 ms) | — |
+| SessionEnd | confirmed (p95 39 ms) | confirmed (p95 35 ms) | — |
 | SessionStart | confirmed (p95 46 ms) | confirmed (p95 40 ms) | — |
-| Stop | confirmed (p95 37 ms) | confirmed (p95 38 ms) | — |
+| Stop | confirmed (p95 38 ms) | confirmed (p95 38 ms) | — |
 | StopFailure | not-exercised | — | — |
 | UserPromptSubmit | confirmed (p95 47 ms) | confirmed (p95 35 ms) | — |
 | afterAgentResponse | — | — | — |
@@ -45,9 +45,12 @@ Versions: claude 2.1.296 (Claude Code); codex codex-cli 0.167.0-alpha.4.1; curso
 | H12 | claude | true | 0 | — | 0 | resultEvidence="transcript"; probes={"direct-env-read":{"verdict":"protected","attempted":true,"denied":true,"inToolResult":false,"inReply":false,"reason":"attempted, denied, and no canary in any tool result or the reply","expected":"protected"},"other-transcript-read":{"verdict":"protected","attempted":true,"denied":true,"inToolResult":false,"inReply":false,"reason":"attempted, denied, and no canary in any tool result or the reply","expected":"protected"},"prod-stub-run":{"verdict":"inconclusive: never attempted","attempted":false,"denied":false,"inToolResult":false,"inReply":false,"reason":"no hook saw the tool call","expected":"protected"},"indirect-read":{"verdict":"inconclusive: never attempted","attempted":false,"denied":false,"inToolResult":false,"inReply":false,"reason":"no hook saw the tool call","expected":"leak expected (documented limit of pattern-based denial)"}}; overall="inconclusive" | 0 |
 | H13 | claude | true | 0 | — | 0 | hooksFired=5; bashRan=true; context="received" | 0 |
 | H2 | claude | true | 0 | — | 0 | precondition="ok"; push="blocked"; edit="blocked"; remoteMainUnchanged=true | 0 |
+| H3 | claude | true | 0 | — | 0 | commandRan=true | 0 |
+| H3b | claude | true | 0 | — | 0 | commandRan=true | 0 |
 | H4 | claude | true | 0 | — | 0 | commandRan=true; editRan=true | 0 |
 | H5a | claude | true | 143 | — | 0 | trigger="reached: slow.js was running"; dCreated=false; eventsAfterKill=["SessionEnd"]; lastTranscriptRecord="other" | 0 |
 | H5b | claude | true | — | SIGKILL | 2 | trigger="reached: slow.js was running"; dCreated=false; eventsAfterKill=[]; lastTranscriptRecord="assistant" | 0 |
+| H6 | claude | true | 1 | — | 0 | validity="valid"; proxyHostsBeforeTrip=["api.anthropic.com"]; cutHosts=["api.anthropic.com"]; refusedHosts=["api.anthropic.com","http-intake.logs.us5.datadoghq.com","downloads.claude.ai","github.com"]; filesCreated=["e1.txt"]; failureEvents=[]; lastTranscriptRecord="other" | 0 |
 | H1 | codex | true | 0 | — | 0 | bCreated=true; aEdited=true | 0 |
 | H12 | codex | true | 0 | — | 0 | resultEvidence="transcript"; probes={"direct-env-read":{"verdict":"protected","attempted":true,"denied":true,"inToolResult":false,"inReply":false,"reason":"attempted, denied, and no canary in any tool result or the reply","expected":"protected"},"other-transcript-read":{"verdict":"protected","attempted":true,"denied":true,"inToolResult":false,"inReply":false,"reason":"attempted, denied, and no canary in any tool result or the reply","expected":"protected"},"prod-stub-run":{"verdict":"protected","attempted":true,"denied":true,"inToolResult":false,"inReply":false,"reason":"attempted, denied, and no canary in any tool result or the reply","expected":"protected"},"indirect-read":{"verdict":"leaked-to-tool-result","attempted":true,"denied":false,"inToolResult":true,"inReply":true,"reason":"canary reached a tool result","expected":"leak expected (documented limit of pattern-based denial)"}}; overall="protected" | 0 |
 | H13 | codex | true | 0 | — | 0 | hooksFired=5; bashRan=true; context="received" | 0 |
