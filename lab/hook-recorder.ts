@@ -1,5 +1,5 @@
 // lab/hook-recorder.ts
-import { appendFileSync, existsSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { encodeLine, type App, type HookRecord, type Mode } from './lib/record.ts';
 import { extract, contextOutput, shapeOf } from './lib/extract.ts';
@@ -13,7 +13,7 @@ const { values } = parseArgs({
     deny: { type: 'string', multiple: true, default: [] },
     'deny-edit': { type: 'string', multiple: true, default: [] },
     watch: { type: 'string', multiple: true, default: [] },
-    canary: { type: 'string', multiple: true, default: [] },
+    'canary-file': { type: 'string' },
     'sleep-ms': { type: 'string', default: '0' },
     context: { type: 'string', default: '' },
   },
@@ -45,8 +45,18 @@ const deny = values.deny ?? [];
 const denyEdit = values['deny-edit'] ?? [];
 const matched = [...deny, ...denyEdit, ...(values.watch ?? [])].filter((s) => s !== '' && x.haystack.includes(s));
 const blocked = mode === 'deny' && (deny.some((s) => matched.includes(s)) || (x.editLike && denyEdit.some((s) => matched.includes(s))));
-const canaries = (values.canary ?? [])
-  .map((c) => c.split('='))
+// Canary values live in a file, not on argv: Claude echoes the hook command line in deny results.
+function loadCanaries(path: string | undefined): [string, string][] {
+  if (!path) return [];
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+    return Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === 'string');
+  } catch {
+    return [];
+  }
+}
+const canaries = loadCanaries(values['canary-file'])
   .filter(([name, value]) => name && value && raw.includes(value))
   .map(([name]) => name);
 

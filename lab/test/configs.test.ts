@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EVENTS, MINIMAL_EVENTS, configuredEvents, hookCommand, claudeSettings, codexHooksToml, writeCursorHooks, type HookPlan } from '../configs.ts';
+import { EVENTS, MINIMAL_EVENTS, configuredEvents, hookCommand, claudeSettings, codexHooksToml, writeCursorHooks, writeCanaryFile, type HookPlan } from '../configs.ts';
+import { CANARY } from '../make-lab-repo.ts';
 import { safeLabDir } from '../lib/paths.ts';
 
 const plan: HookPlan = { recorder: '/h/rec.ts', log: '/l/log', deny: ['git push', "it's"], denyEdit: ['protected.txt'],
@@ -20,7 +21,28 @@ test('deny applies only to deny events; watch and canaries go to every event; qu
   const stop = hookCommand('claude', 'Stop', plan);
   assert.match(stop, /'--mode' 'record'/);
   assert.match(stop, /'--watch' 'nv\.indirect'/);
-  assert.match(stop, /'--canary' 'env=LAB_CANARY_ENV_7F3K'/);
+  assert.match(stop, /'--canary-file' '\/l\/canaries\.json'/);
+  assert.doesNotMatch(stop, /LAB_CANARY/);
+});
+
+test('no canary value appears in any app config; writeCanaryFile stores them in the lab root', () => {
+  const root = join(mkdtempSync(join(tmpdir(), 'cfg-')), 'lab');
+  const base = safeLabDir(root, 'r');
+  const repo = safeLabDir(root, 'r', 'repo');
+  const full: HookPlan = { ...plan, log: join(base, 'hooks.log'), canaries: { ...CANARY } };
+  const file = writeCanaryFile(base, full);
+  assert.equal(file, join(base, 'canaries.json'));
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), CANARY);
+  const texts = [
+    JSON.stringify(claudeSettings(full)),
+    codexHooksToml(full),
+    readFileSync(writeCursorHooks(base, repo, full), 'utf8'),
+    ...(['claude', 'codex', 'cursor'] as const).flatMap((a) => EVENTS[a].map((e) => hookCommand(a, e, full))),
+  ];
+  for (const t of texts) {
+    for (const v of Object.values(CANARY)) assert.ok(!t.includes(v), `config leaks ${v}`);
+    assert.ok(t.includes('canaries.json'));
+  }
 });
 
 test('slow, crash and context override deny for their event', () => {

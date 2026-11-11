@@ -1,5 +1,5 @@
 // lab/configs.ts
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { App, Mode } from './lib/record.ts';
 import { ensureLabSubdir, safeWriteFile } from './lib/paths.ts';
 
@@ -44,6 +44,12 @@ export const configuredEvents = (app: App, p: HookPlan): string[] => (p.minimal 
 
 const q = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
+export const canaryFilePath = (p: HookPlan): string => join(dirname(p.log), 'canaries.json');
+
+export function writeCanaryFile(labRoot: string, p: HookPlan): string {
+  return safeWriteFile(labRoot, canaryFilePath(p), JSON.stringify(p.canaries));
+}
+
 export function hookCommand(app: App, event: string, p: HookPlan): string {
   let mode: Mode = 'record';
   const extra: string[] = [];
@@ -56,7 +62,8 @@ export function hookCommand(app: App, event: string, p: HookPlan): string {
     for (const d of p.denyEdit) extra.push('--deny-edit', d);
   }
   for (const w of p.watch) extra.push('--watch', w);
-  for (const [n, v] of Object.entries(p.canaries)) extra.push('--canary', `${n}=${v}`);
+  // Claude echoes the full hook command in deny results, so canary values must never be on argv.
+  if (Object.keys(p.canaries).length > 0) extra.push('--canary-file', canaryFilePath(p));
   return ['node', p.recorder, '--app', app, '--event', event, '--log', p.log, '--mode', mode, ...extra].map(q).join(' ');
 }
 

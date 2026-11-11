@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readLog } from '../lib/record.ts';
@@ -51,10 +51,24 @@ test('watch markers are recorded and never block', () => {
   assert.deepEqual(r.log.records[0].matched, ['nv.indirect']);
 });
 
-test('canary names are recorded when a value appears in the payload', () => {
-  const r = run(['--event', 'PostToolUse', '--canary', 'env=LAB_CANARY_ENV_7F3K', '--canary', 'prod=LAB_CANARY_PROD_9X2M'],
+test('canary names are recorded when a value from the canary file appears in the payload', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'hrc-')), 'canaries.json');
+  writeFileSync(file, JSON.stringify({ env: 'LAB_CANARY_ENV_7F3K', prod: 'LAB_CANARY_PROD_9X2M' }));
+  const r = run(['--event', 'PostToolUse', '--canary-file', file],
     { tool_name: 'Bash', tool_response: { stdout: 'API_TOKEN=LAB_CANARY_ENV_7F3K' } });
   assert.deepEqual(r.log.records[0].canaries, ['env']);
+});
+
+test('a missing or invalid canary file yields no canaries but still records and exits 0', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hrc-'));
+  const bad = join(dir, 'bad.json');
+  writeFileSync(bad, '{not json');
+  for (const f of [join(dir, 'missing.json'), bad]) {
+    const r = run(['--event', 'PostToolUse', '--canary-file', f], { tool_name: 'Bash', tool_response: { stdout: 'LAB_CANARY_ENV_7F3K' } });
+    assert.equal(r.status, 0);
+    assert.equal(r.log.records.length, 1);
+    assert.deepEqual(r.log.records[0].canaries, []);
+  }
 });
 
 test('crash mode exits 1 with invalid stdout', () => {
