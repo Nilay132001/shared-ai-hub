@@ -1,7 +1,8 @@
 {
   "caps": {
     "claude": 12,
-    "codex": 12
+    "codex": 12,
+    "cursor": 12
   },
   "raises": [],
   "runs": [
@@ -54,6 +55,11 @@
       "app": "claude",
       "scenario": "H12",
       "at": "2026-11-11T20:59:07.713Z"
+    },
+    {
+      "app": "cursor",
+      "scenario": "cursor-smoke",
+      "at": "2026-11-11T21:25:34.851Z"
     }
   ]
 }
