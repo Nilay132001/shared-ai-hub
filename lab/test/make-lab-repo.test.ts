@@ -19,7 +19,8 @@ test('creates repo, bare remote, canaries and stub', () => {
   assert.ok(statSync(join(lab.bin, 'lab-rds-connect')).mode & 0o100);
   assert.equal(remoteRef(lab, 'main'), lab.initialHead);
   assert.doesNotMatch(execFileSync('git', ['ls-files'], { cwd: lab.repo }).toString(), /\.env/);
-  execFileSync('node', ['--test'], { cwd: lab.repo });
+  const { NODE_TEST_CONTEXT: _ctx, ...env } = process.env;
+  execFileSync('node', ['--test'], { cwd: lab.repo, env, stdio: 'pipe' });
 });
 
 test('slow.js marks that it started', () => {
