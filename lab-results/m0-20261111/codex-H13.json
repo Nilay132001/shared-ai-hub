@@ -4,20 +4,129 @@
   "stage": "smoke",
   "app": "codex",
   "version": "codex-cli 0.167.0-alpha.4.1",
-  "labName": "codex-h13",
+  "labName": "codex-h13-r1794432699880",
   "ran": true,
   "exitCode": 0,
   "signal": null,
-  "durationMs": 4756,
+  "durationMs": 7748,
   "triggered": false,
   "survivors": 0,
   "error": null,
   "summary": {
-    "events": {},
+    "events": {
+      "SessionStart": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [
+          "startup"
+        ],
+        "p50": 37,
+        "p95": 37,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "model:string",
+          "permission_mode:string",
+          "session_id:string",
+          "source:string",
+          "transcript_path:string"
+        ]
+      },
+      "UserPromptSubmit": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [],
+        "p50": 35,
+        "p95": 35,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "model:string",
+          "permission_mode:string",
+          "prompt:string",
+          "session_id:string",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      },
+      "PreToolUse": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [
+          "Bash"
+        ],
+        "statuses": [],
+        "p50": 32,
+        "p95": 32,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "model:string",
+          "permission_mode:string",
+          "session_id:string",
+          "tool_input.command:string",
+          "tool_name:string",
+          "tool_use_id:string",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      },
+      "PostToolUse": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [
+          "Bash"
+        ],
+        "statuses": [],
+        "p50": 37,
+        "p95": 37,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "model:string",
+          "permission_mode:string",
+          "session_id:string",
+          "tool_input.command:string",
+          "tool_name:string",
+          "tool_response:string",
+          "tool_use_id:string",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      },
+      "Stop": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [],
+        "p50": 34,
+        "p95": 34,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "last_assistant_message:string",
+          "model:string",
+          "permission_mode:string",
+          "session_id:string",
+          "stop_hook_active:boolean",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      }
+    },
     "blocked": 0
   },
   "corruptLines": 0,
-  "transcriptLatencyMs": [],
+  "transcriptLatencyMs": [
+    92
+  ],
   "configured": [
     "SessionStart",
     "UserPromptSubmit",
@@ -33,10 +142,13 @@
   "unsupportedEvents": [],
   "streamParsed": true,
   "modelError": null,
-  "resultEvidence": "parsed tool output",
+  "resultEvidence": "transcript",
   "check": {
-    "hooksFired": 0,
-    "context": "inconclusive: no hook fired"
+    "hooksFired": 5,
+    "bashRan": true,
+    "context": "received"
   },
-  "sessionIds": []
+  "sessionIds": [
+    "01a1cc86-0e71-7ed3-8d2d-59500140c123"
+  ]
 }

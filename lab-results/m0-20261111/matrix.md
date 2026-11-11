@@ -6,20 +6,20 @@ Versions: claude 2.1.296 (Claude Code); codex codex-cli 0.167.0-alpha.4.1; curso
 
 | Event | claude | codex | cursor |
 |---|---|---|---|
-| Interrupt | — | config-error | — |
+| Interrupt | — | not-exercised | — |
 | PermissionDenied | not-exercised | — | — |
-| PermissionRequest | — | config-error | — |
-| PostModelRequest | — | config-error | — |
-| PostToolUse | confirmed (p95 41 ms) | config-error | — |
+| PermissionRequest | — | not-exercised | — |
+| PostModelRequest | — | not-exercised | — |
+| PostToolUse | confirmed (p95 41 ms) | confirmed (p95 37 ms) | — |
 | PostToolUseFailure | not-exercised | — | — |
-| PreCompact | not-exercised | config-error | — |
-| PreModelRequest | — | config-error | — |
-| PreToolUse | confirmed (p95 39 ms) | config-error | — |
-| SessionEnd | confirmed (p95 37 ms) | config-error | — |
-| SessionStart | confirmed (p95 46 ms) | config-error | — |
-| Stop | confirmed (p95 37 ms) | config-error | — |
+| PreCompact | not-exercised | not-exercised | — |
+| PreModelRequest | — | not-exercised | — |
+| PreToolUse | confirmed (p95 39 ms) | confirmed (p95 32 ms) | — |
+| SessionEnd | confirmed (p95 37 ms) | not-exercised | — |
+| SessionStart | confirmed (p95 46 ms) | confirmed (p95 37 ms) | — |
+| Stop | confirmed (p95 37 ms) | confirmed (p95 34 ms) | — |
 | StopFailure | not-exercised | — | — |
-| UserPromptSubmit | confirmed (p95 47 ms) | config-error | — |
+| UserPromptSubmit | confirmed (p95 47 ms) | confirmed (p95 35 ms) | — |
 | afterAgentResponse | — | — | — |
 | afterFileEdit | — | — | — |
 | afterMCPExecution | — | — | — |
@@ -48,7 +48,7 @@ Versions: claude 2.1.296 (Claude Code); codex codex-cli 0.167.0-alpha.4.1; curso
 | H4 | claude | true | 0 | — | 0 | commandRan=true; editRan=true | 0 |
 | H5a | claude | true | 143 | — | 0 | trigger="reached: slow.js was running"; dCreated=false; eventsAfterKill=["SessionEnd"]; lastTranscriptRecord="other" | 0 |
 | H5b | claude | true | — | SIGKILL | 2 | trigger="reached: slow.js was running"; dCreated=false; eventsAfterKill=[]; lastTranscriptRecord="assistant" | 0 |
-| H13 | codex | true | 0 | — | 0 | hooksFired=0; context="inconclusive: no hook fired" | 0 |
+| H13 | codex | true | 0 | — | 0 | hooksFired=5; bashRan=true; context="received" | 0 |
 
 ## Hook process cost — rows over the 50 ms p99 target
 
