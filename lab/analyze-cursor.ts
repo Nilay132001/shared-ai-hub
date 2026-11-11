@@ -16,7 +16,9 @@ import { configuredEvents } from './configs.ts';
 const { values } = parseArgs({ options: { run: { type: 'string' }, phase: { type: 'string', default: 'smoke' } } });
 const run = validateToken('run id', values.run ?? '');
 const phase = values.phase as CursorPhase;
+if (!(phase in CURSOR_EXPECTS)) throw new Error('--phase must be smoke, main, slow or crash');
 const root = checkLabDir(DEFAULT_LAB_ROOT, run, 'cursor-lab');
+if (!existsSync(join(root, 'setup.json'))) throw new Error('setup.json is missing in the Cursor lab; run prepare-cursor.ts first');
 const setup = JSON.parse(readFileSync(join(root, 'setup.json'), 'utf8')) as { ok: boolean; initialHead: string };
 const lab: LabRepo = { root, repo: join(root, 'repo'), remote: join(root, 'remote'), fakeTranscripts: join(root, 'fake-transcripts'),
   bin: join(root, 'bin'), initialHead: setup.initialHead };
@@ -54,10 +56,18 @@ if (phase === 'main') {
 if (phase === 'slow') checks.commandRan = has('slow.out');
 if (phase === 'crash') checks.commandRan = has('crash.out');
 
+function cursorVersion(): string {
+  try {
+    return execFileSync('defaults', ['read', '/Applications/Cursor.app/Contents/Info', 'CFBundleShortVersionString']).toString().trim();
+  } catch {
+    return 'unknown';
+  }
+}
+
 const out = {
   scenario: `cursor-${phase}`, stage: phase === 'smoke' ? 'smoke' : 'core', app: 'cursor', labName: 'cursor-lab',
   ran: existsSync(logFile),
-  version: execFileSync('defaults', ['read', '/Applications/Cursor.app/Contents/Info', 'CFBundleShortVersionString']).toString().trim(),
+  version: cursorVersion(),
   summary: summarize(records), corruptLines: corrupt, configured: configuredEvents('cursor', cursorPlan(phase, '', '')),
   expects: CURSOR_EXPECTS[phase], unsupportedEvents: [], check: checks,
   sessionIds: [...new Set(records.map((r) => r.sessionId).filter(Boolean))],

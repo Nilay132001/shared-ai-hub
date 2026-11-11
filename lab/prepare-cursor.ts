@@ -1,5 +1,5 @@
 // lab/prepare-cursor.ts
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +43,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     root = lab.root;
   } else {
     root = checkLabDir(DEFAULT_LAB_ROOT, run, 'cursor-lab');
+    const setupFile = join(root, 'setup.json');
+    const prior = existsSync(setupFile) ? (JSON.parse(readFileSync(setupFile, 'utf8')) as { ok?: boolean }) : null;
+    if (!prior?.ok) throw new Error('H2 precondition failed or setup incomplete in the Cursor lab repo; use a fresh run id');
   }
   const repo = checkLabDir(DEFAULT_LAB_ROOT, run, 'cursor-lab', 'repo');
   const budget = join(fileURLToPath(new URL('..', import.meta.url)), 'lab-results', run, 'budget.json');
