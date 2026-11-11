@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_LAB_ROOT, checkLabDir, safeWriteFile, validateToken } from './lib/paths.ts';
 import { reserveRun } from './lib/budget.ts';
 import { CANARY, makeLabRepo, prepareUnpushedCommit } from './make-lab-repo.ts';
-import { writeCursorHooks, writeCanaryFile, type HookPlan } from './configs.ts';
+import { writeCursorHooks, type HookPlan } from './configs.ts';
 import { CONTEXT_WORD } from './scenarios.ts';
 
 export type CursorPhase = 'smoke' | 'main' | 'slow' | 'crash';
@@ -52,8 +52,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   mkdirSync(dirname(budget), { recursive: true }); // inside the hub repo, not the lab
   for (let i = 0; i < PHASE_PROMPTS[phase]; i++) reserveRun(budget, 'cursor', `cursor-${phase}`, { maxRuns: 12 });
   const recorder = fileURLToPath(new URL('./hook-recorder.ts', import.meta.url));
-  const plan = cursorPlan(phase, recorder, join(root, `hooks-${phase}.log`));
-  writeCanaryFile(root, plan);
-  writeCursorHooks(root, repo, plan);
+  writeCursorHooks(root, repo, cursorPlan(phase, recorder, join(root, `hooks-${phase}.log`)));
   console.log(repo);
 }

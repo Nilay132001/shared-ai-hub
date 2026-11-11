@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EVENTS, MINIMAL_EVENTS, configuredEvents, hookCommand, claudeSettings, codexHooksToml, writeCursorHooks, writeCanaryFile, type HookPlan } from '../configs.ts';
+import { EVENTS, MINIMAL_EVENTS, configuredEvents, hookCommand, claudeSettings, codexHooksToml, writeCursorHooks, type HookPlan } from '../configs.ts';
 import { CANARY } from '../make-lab-repo.ts';
 import { safeLabDir } from '../lib/paths.ts';
 
@@ -21,18 +21,14 @@ test('deny applies only to deny events; watch and canaries go to every event; qu
   const stop = hookCommand('claude', 'Stop', plan);
   assert.match(stop, /'--mode' 'record'/);
   assert.match(stop, /'--watch' 'nv\.indirect'/);
-  assert.match(stop, /'--canary-file' '\/l\/canaries\.json'/);
-  assert.doesNotMatch(stop, /LAB_CANARY/);
+  assert.doesNotMatch(stop, /canar/i);
 });
 
-test('no canary value appears in any app config; writeCanaryFile stores them in the lab root', () => {
+test('no canary value or canary reference appears in any app config', () => {
   const root = join(mkdtempSync(join(tmpdir(), 'cfg-')), 'lab');
   const base = safeLabDir(root, 'r');
   const repo = safeLabDir(root, 'r', 'repo');
   const full: HookPlan = { ...plan, log: join(base, 'hooks.log'), canaries: { ...CANARY } };
-  const file = writeCanaryFile(base, full);
-  assert.equal(file, join(base, 'canaries.json'));
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), CANARY);
   const texts = [
     JSON.stringify(claudeSettings(full)),
     codexHooksToml(full),
@@ -41,7 +37,7 @@ test('no canary value appears in any app config; writeCanaryFile stores them in 
   ];
   for (const t of texts) {
     for (const v of Object.values(CANARY)) assert.ok(!t.includes(v), `config leaks ${v}`);
-    assert.ok(t.includes('canaries.json'));
+    assert.doesNotMatch(t, /canar/i);
   }
 });
 

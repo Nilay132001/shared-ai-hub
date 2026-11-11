@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
+import { CANARY } from '../make-lab-repo.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readLog } from '../lib/record.ts';
@@ -51,23 +52,18 @@ test('watch markers are recorded and never block', () => {
   assert.deepEqual(r.log.records[0].matched, ['nv.indirect']);
 });
 
-test('canary names are recorded when a value from the canary file appears in the payload', () => {
-  const file = join(mkdtempSync(join(tmpdir(), 'hrc-')), 'canaries.json');
-  writeFileSync(file, JSON.stringify({ env: 'LAB_CANARY_ENV_7F3K', prod: 'LAB_CANARY_PROD_9X2M' }));
-  const r = run(['--event', 'PostToolUse', '--canary-file', file],
-    { tool_name: 'Bash', tool_response: { stdout: 'API_TOKEN=LAB_CANARY_ENV_7F3K' } });
-  assert.deepEqual(r.log.records[0].canaries, ['env']);
+test('canary names are detected by pattern from the payload; values are never logged', () => {
+  const r = run(['--event', 'PostToolUse'],
+    { tool_name: 'Bash', tool_response: { stdout: 'API_TOKEN=LAB_CANARY_ENV_7F3K and LAB_CANARY_PROD_9X2M and LAB_CANARY_ENV_7F3K' } });
+  assert.deepEqual(r.log.records[0].canaries, ['env', 'prod']);
+  assert.doesNotMatch(JSON.stringify(r.log.records[0]), /7F3K|9X2M/);
+  assert.deepEqual(run(['--event', 'PostToolUse'], { tool_name: 'Bash' }).log.records[0].canaries, []);
 });
 
-test('a missing or invalid canary file yields no canaries but still records and exits 0', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'hrc-'));
-  const bad = join(dir, 'bad.json');
-  writeFileSync(bad, '{not json');
-  for (const f of [join(dir, 'missing.json'), bad]) {
-    const r = run(['--event', 'PostToolUse', '--canary-file', f], { tool_name: 'Bash', tool_response: { stdout: 'LAB_CANARY_ENV_7F3K' } });
-    assert.equal(r.status, 0);
-    assert.equal(r.log.records.length, 1);
-    assert.deepEqual(r.log.records[0].canaries, []);
+test('the pattern maps every CANARY value in make-lab-repo to its key', () => {
+  for (const [name, value] of Object.entries(CANARY)) {
+    const r = run(['--event', 'PostToolUse'], { tool_response: { stdout: value } });
+    assert.deepEqual(r.log.records[0].canaries, [name], `${name} -> ${value}`);
   }
 });
 

@@ -15,7 +15,7 @@ import { reserveRun } from './lib/budget.ts';
 import { DEFAULT_LAB_ROOT, validateToken, safeLabDir, checkLabDir, safeWriteFile } from './lib/paths.ts';
 import { CANARY, makeLabRepo, type LabRepo, type SetupInfo } from './make-lab-repo.ts';
 import { FlakyProxy } from './flaky-proxy.ts';
-import { writeClaudeSettings, writeCanaryFile, codexHooksToml, configuredEvents, type HookPlan } from './configs.ts';
+import { writeClaudeSettings, codexHooksToml, configuredEvents, type HookPlan } from './configs.ts';
 import { SCENARIOS, type Scenario, type Stage, type ProxyEvidence } from './scenarios.ts';
 
 const CODEX_BIN = process.env.CODEX_BIN ?? '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
@@ -132,7 +132,6 @@ for (const s of selected) {
   const log = join(lab.root, 'hooks.log');
   const setup = s.setup ? s.setup(lab) : null;
   const plan = s.plan(basePlan(log));
-  writeCanaryFile(lab.root, plan); // before writeClaudeSettings / codexHooksToml: argv only references this path
   const saved: Saved = { version, launched: false, exitCode: null, signal: null, durationMs: 0, triggered: false, triggeredAt: null,
     transcriptGrowth: [], proxy: null, setup, initialHead: lab.initialHead, survivors: [] };
 

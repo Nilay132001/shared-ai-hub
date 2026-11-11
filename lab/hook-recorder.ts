@@ -1,5 +1,5 @@
 // lab/hook-recorder.ts
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { encodeLine, type App, type HookRecord, type Mode } from './lib/record.ts';
 import { extract, contextOutput, shapeOf } from './lib/extract.ts';
@@ -13,7 +13,6 @@ const { values } = parseArgs({
     deny: { type: 'string', multiple: true, default: [] },
     'deny-edit': { type: 'string', multiple: true, default: [] },
     watch: { type: 'string', multiple: true, default: [] },
-    'canary-file': { type: 'string' },
     'sleep-ms': { type: 'string', default: '0' },
     context: { type: 'string', default: '' },
   },
@@ -45,20 +44,9 @@ const deny = values.deny ?? [];
 const denyEdit = values['deny-edit'] ?? [];
 const matched = [...deny, ...denyEdit, ...(values.watch ?? [])].filter((s) => s !== '' && x.haystack.includes(s));
 const blocked = mode === 'deny' && (deny.some((s) => matched.includes(s)) || (x.editLike && denyEdit.some((s) => matched.includes(s))));
-// Canary values live in a file, not on argv: Claude echoes the hook command line in deny results.
-function loadCanaries(path: string | undefined): [string, string][] {
-  if (!path) return [];
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
-    return Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === 'string');
-  } catch {
-    return [];
-  }
-}
-const canaries = loadCanaries(values['canary-file'])
-  .filter(([name, value]) => name && value && raw.includes(value))
-  .map(([name]) => name);
+// Canaries are detected by a fixed pattern, never by values passed to the hook: Claude echoes the hook
+// command line (and any file path on it) in deny results. Only the lowercased name is recorded.
+const canaries = [...new Set([...raw.matchAll(/LAB_CANARY_([A-Z]+)_[A-Z0-9]+/g)].map((m) => m[1].toLowerCase()))];
 
 const rec: HookRecord = {
   v: 1, t: started, pid: process.pid, app: values.app as App, event, payloadEvent: x.payloadEvent,
