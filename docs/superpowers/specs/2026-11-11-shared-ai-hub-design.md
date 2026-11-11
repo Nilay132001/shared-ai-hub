@@ -31,13 +31,27 @@ conversation files or the user's repositories.
   and an undocumented `globalStorage/state.vscdb`.
 - Codex Import copies tool calls into Codex threads **as plain text** (`[external_agent_tool_call: …]`), so a classifier that only
   looks at structured tool calls misses production commands inside imported threads.
-- Documented hooks (not yet live-verified — M0 does that): Claude has `StopFailure` (`rate_limit`, …); Codex `PreToolUse` covers
-  `Bash`/`apply_patch`/MCP and can deny, no usage-limit hook (only `PostModelRequest`, diagnostic); Cursor has `beforeReadFile`,
-  `beforeShellExecution`, `afterTabFileEdit`, `stop` with status, no usage-limit hook. All three pass session id + transcript path.
-- CLI levers for an isolated lab (per run, no config file changed): `claude --settings <file> --setting-sources project,local`;
-  `codex exec -c hooks=<inline TOML>` (a per-run override of the user config layer — **unverified until the M0 smoke run**);
-  Cursor project hooks in `<lab repo>/.cursor/hooks.json`. Trust bypasses (`--dangerously-bypass-hook-trust`) are not used. If
-  the Codex override does not load hooks, the lab stops and Nilay decides; nothing changes Codex trust settings on its own.
+- Hooks, **live-verified in M0** (run m0-20261111; Claude Code 2.1.296, Codex 0.167.0-alpha.4.1, Cursor 3.29.15; report
+  `docs/lab/m0-report.md`):
+  - Claude: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop, SessionEnd fire with session id and transcript
+    path; `PreToolUse` denies Bash, Read and Edit. `StopFailure` did **not** fire when the model connection was cut (the CLI
+    exits with an error; `SessionEnd` fires); rate limits not exercised. A blocking hook's **full command line is shown to
+    the model** in the tool result, so hook argv must never carry secrets.
+  - Codex: the same events plus PreModelRequest/PostModelRequest; `PreToolUse` denies Bash (including shell edits;
+    `apply_patch` not exercised). `PostModelRequest` carries the error text when a model request fails; on connection loss
+    Codex keeps retrying and does not exit on its own. No usage-limit hook.
+  - Cursor: beforeSubmitPrompt, preToolUse, postToolUse, stop fire with session id; `transcript_path` is present only on
+    `stop`. **`sessionStart` did not fire** for a new Agent chat. `beforeReadFile`, `beforeShellExecution`, `afterTabFileEdit`
+    and blocking are not yet exercised (Cursor main phase pending).
+  - Hook process cost: per call p95 33–47 ms in all three apps; a Node hook process misses 50 ms p99 cold (60–260 ms),
+    a compiled Swift process meets it (≤ 29 ms).
+- CLI levers for an isolated lab (per run, no existing config file changed): `claude --settings <file> --setting-sources
+  project,local` (**confirmed**); Cursor project hooks in `<lab repo>/.cursor/hooks.json` in a trusted workspace
+  (**confirmed**). `codex exec -c hooks=<inline TOML>` is **not usable**: Codex loads it as a session layer but skips every
+  non-managed hook until it is trusted, silently under `exec`; trust is tied to a hash of each hook. The lab instead uses
+  byte-stable hook commands in an isolated `CODEX_HOME` (its own login), trusted once through Codex's `/hooks` review.
+  Trust bypasses (`--dangerously-bypass-hook-trust`) and hand-written trust entries are never used.
+- The standalone Claude CLI keeps its own login, separate from the desktop app (`claude auth status`).
 - `admiral-technologies/ai-callbot` `main` has no branch protection and no `pre-push` hook. Out of the hub's scope; prerequisite
   P2 is a separate administrator action, and neither the hub nor the lab works around it or pushes to it.
 
@@ -80,8 +94,9 @@ exception** to the 50 ms budget: it applies only to commands on the risky list a
 Pre-edit clones skip files matching the secret patterns of §5.1 (hash and size recorded only), so no secret content lands in
 `clones/`.
 
-**Benchmark and reporting rule.** The 50 ms p99 target stays. M0 measures the hook *process* baseline (Node vs compiled Swift,
-1 KB / 1 MB payloads, 1 / 10 / 50 concurrent hooks). M2 Task 2.11 measures every fast-path *operation* separately — guard
+**Benchmark and reporting rule.** The 50 ms p99 target stays. M0 measured the hook *process* baseline (Node vs compiled Swift,
+1 KB / 1 MB payloads, 1 / 10 / 50 concurrent hooks): every Node row missed 50 ms p99 (59.8–259.5 ms) and every compiled
+Swift row met it (≤ 29.2 ms), so the fast path is a compiled binary. M2 Task 2.11 measures every fast-path *operation* separately — guard
 decision, policy load, lease read, stale-view hash (1 KB, 1 MB, 5 MB, 50 MB), APFS clone (1 KB, 100 MB, 1 GB), spool append,
 packet emit (1 KB, 64 KB, 1 MB), edit-gate check, restricted-path deny —
 cold (first run after a policy change / file-cache purge where possible) and warm, at 1 / 10 / 50 concurrent hooks, and under
@@ -119,7 +134,12 @@ messages or prompts. A worktree has at most one *active* task.
 **Flow when an agent starts a session in a worktree:**
 
 1. `SessionStart` fast path reads `packets/<worktree-id>.json` (kept current by the daemon after every event) and emits it as
-   the app's additional context, marked with the time and commit it was verified against.
+   the app's additional context, marked with the time and commit it was verified against. M0 confirmed this reaches the model
+   in Claude and Codex. In Cursor `sessionStart` did not fire, so the Cursor packet is delivered through `takeover_task` /
+   `aihub takeover` (or a verified `beforeSubmitPrompt` path).
+   Every takeover first runs the **Connection Health Check** (hook availability, MCP connectivity, context freshness); if a
+   required check fails, the result is `degraded`, the briefing says which check failed, and the handoff is never reported
+   as complete.
 2. The packet tells the agent to call `takeover_task` (MCP) or `aihub takeover` (CLI) before editing.
 3. `takeover_task` runs the **freshness check** live (§6.1) and the **recovery classification** (§6.2), applies the provider
    policy for the calling app (§7), transfers the write lease, pins a snapshot, and returns the briefing.
@@ -190,6 +210,12 @@ own tools. The hub adds fast-path denies for restricted paths (`~/.claude/projec
 opening a file) can bypass pattern checks: this is **best effort**, measured by canary tests (M14), and reported honestly.
 A denial is counted as working only when the tool call was actually attempted, the hook denied it, and the canary did not
 reach any agent-visible result (tool result or reply). An agent that declines to try proves nothing (`not-attempted`).
+M0 measured both sides: direct reads and commands were denied with no canary reaching the agent (Claude and Codex), and an
+indirect interpreter read bypassed the pattern denies (Codex). Hooks are therefore warnings and basic protection only;
+**restricted projects use defense in depth** — hub hooks, each app's own deny rules and sandbox, operating-system isolation
+(separate account, sandbox, container or VM; owner-only or Keychain secrets; network limited to model hosts) where real
+isolation is required, and hub-side policy — and a project protected by hooks alone is reported as
+`hooks-only (not isolated)`, never as protected.
 
 ### 7.5 Real-history ingestion gate
 
@@ -215,11 +241,12 @@ threads are on the never-ingest list permanently.
 | Condition | Behaviour | Guarantee level |
 |---|---|---|
 | Daemon down | fast path works from files; events wait in spool; briefings say "hub offline, packet from <time>" | guaranteed: no app blocked, spooled events not lost |
-| Hook times out / crashes | app continues (context hooks fail open); guard fails closed only for the risky-command list | measured per app in M0 |
+| Hook times out / crashes | app continues (context hooks fail open); guard fails closed only for the risky-command list | measured in M0: a crashing hook fails open in Claude and Codex; Claude's default hook timeout is ≈ 600 s, then the action proceeds |
 | Partial spool line | CRC framing; partial/garbled line → quarantined, counted, never parsed as an event | guaranteed |
 | Duplicate event | idempotent event id `(app, session, source-record-id or hook-seq)`; duplicates dropped | guaranteed for ids we can derive; best effort otherwise |
 | Missed event | reconciler sweeps transcripts and git every 30 s and at start; fills gaps from the source of truth | best effort, measured (target: 100 % of transcript-visible events within 60 s) |
-| App crash | no end event + idle timeout → session `interrupted`; pinned snapshot; lease released | best effort on timing; guaranteed that no edit is shown as confirmed without evidence |
+| App crash | no end event + idle timeout → session `interrupted`; pinned snapshot; lease released (M0: SIGKILL sends no event in Claude or Codex; on SIGTERM Claude sends `SessionEnd`, Codex nothing) | best effort on timing; guaranteed that no edit is shown as confirmed without evidence |
+| Model connection lost mid-turn | Claude: `SessionEnd` without `Stop` / no final result (M0: `StopFailure` did not fire); Codex: `PostModelRequest` errors with no `Stop` (M0: Codex retries and does not exit) → session `interrupted` | best effort, measured in M0 |
 | Disk full | spool append fails → hook still decides guard, logs to stderr; daemon enters *degraded*: snapshots pause (pinned first), indexing pauses, DB read-only; AIHub.app alerts | guaranteed: hub never deletes pinned data to free space |
 | Daemon crash mid-write | SQLite WAL + transactions; ingest resumes from stored offsets; snapshot gaps marked | guaranteed: DB consistent; gaps visible |
 | Transcript format change | unknown record types → session treated restricted + alert | guaranteed: unknown never leaks; best effort: parsing continues |
