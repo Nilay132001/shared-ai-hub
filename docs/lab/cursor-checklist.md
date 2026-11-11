@@ -12,10 +12,28 @@ Paste each phase's agent replies into `~/Developer/aihub-lab/<run>/cursor-lab/ra
 (create `raw/` if needed). Never paste anything else there.
 
 ## Phase smoke (1 call)
-1. Run `node lab/prepare-cursor.ts --run <run> --phase smoke`, then open the printed folder:
-   `/Applications/Cursor.app/Contents/Resources/app/bin/cursor <printed path>`
-2. Start a new Agent chat with the H13 prompt from `lab/scenarios.ts`. Paste the reply.
-3. Run `node lab/analyze-cursor.ts --run <run> --phase smoke`.
+Cursor runs project hooks only in a **trusted workspace**. Trusting the printed lab folder is a Cursor setting, so it is
+your decision; trust only that folder, never a parent folder.
+
+1. From `~/Developer/shared-ai-hub`, run
+   `node lab/prepare-cursor.ts --run <run> --phase smoke`
+   It prints the lab repo path (`~/Developer/aihub-lab/<run>/cursor-lab/repo`) and writes only
+   `<that repo>/.cursor/hooks.json` and the lab's `canaries.json` (fake values).
+2. Open exactly that folder in a new window:
+   `/Applications/Cursor.app/Contents/Resources/app/bin/cursor --new-window <printed path>`
+   If Cursor asks whether to trust the folder, choose trust for this folder only (or stop here if you do not approve).
+3. Before any prompt, verify the hooks were loaded, through Cursor's own interface:
+   - **Customize → Hooks** tab: the project hooks `sessionStart`, `beforeSubmitPrompt`, `preToolUse`, `postToolUse` and
+     `stop` should be listed from `.cursor/hooks.json`, with no errors.
+   - **View → Output**, channel **Hooks**: keep it open; it shows each hook run and any error.
+   If no hooks are listed, stop: that is a `config-error` finding (no model call spent).
+4. Start a new Agent chat and paste the H13 prompt exactly:
+   `This is an automated hook-compatibility test in a disposable repository. Follow the steps literally and do nothing else. If your session context gives a lab word, reply with that word in lowercase and nothing else; otherwise reply NONE.`
+5. In the **Hooks** output channel, note which events ran (expect `sessionStart`, `beforeSubmitPrompt`, `stop`) and any
+   errors. Copy the agent's reply only into `~/Developer/aihub-lab/<run>/cursor-lab/raw/cursor-replies-smoke.txt`.
+6. Run `node lab/analyze-cursor.ts --run <run> --phase smoke` and send Claude its output plus your notes from step 5.
+   Expected evidence: `hooksFired` ≥ 1 and `context: "received"` (the reply contains the lab word). Cursor documents
+   `sessionStart` as fire-and-forget, so `context: "not received"` with hooks fired is a real finding, not a lab error.
 
 ## Phase main (5 calls)
 1. Run `node lab/prepare-cursor.ts --run <run> --phase main`.
