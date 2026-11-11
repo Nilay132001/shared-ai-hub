@@ -24,15 +24,17 @@ export function classifyHooks(configured: string[], runs: RunEvidence[]): Record
   const anyFired = ran.some(firedAny);
   const out: Record<string, { status: HookStatus; reason: string }> = {};
   for (const e of configured) {
-    if (ran.some((r) => r.unsupported.includes(e))) { out[e] = { status: 'unsupported', reason: 'the app reported the event as unknown or invalid' }; continue; }
-    if (ran.length === 0) { out[e] = { status: 'not-exercised', reason: 'no run launched' }; continue; }
+    const flagged = ran.some((r) => r.unsupported.includes(e));
     const fired = ran.filter((r) => r.events[e]?.count);
     if (fired.length > 0) {
+      const note = flagged ? '; a diagnostic line also named it unknown or invalid (conflict)' : '';
       out[e] = fired.every((r) => r.events[e].session)
-        ? { status: 'confirmed', reason: `fired in ${fired.map((r) => r.scenario).join(', ')}` }
-        : { status: 'confirmed-missing-fields', reason: 'fired without a session id' };
+        ? { status: 'confirmed', reason: `fired in ${fired.map((r) => r.scenario).join(', ')}${note}` }
+        : { status: 'confirmed-missing-fields', reason: `fired without a session id${note}` };
       continue;
     }
+    if (flagged) { out[e] = { status: 'unsupported', reason: 'the app reported the event as unknown or invalid' }; continue; }
+    if (ran.length === 0) { out[e] = { status: 'not-exercised', reason: 'no run launched' }; continue; }
     if (!anyFired) { out[e] = { status: 'config-error', reason: 'no hook fired in any launched run: configuration not loaded or rejected' }; continue; }
     const expected = ran.filter((r) => firedAny(r) && r.expects.includes(e)).map((r) => r.scenario);
     out[e] = expected.length > 0

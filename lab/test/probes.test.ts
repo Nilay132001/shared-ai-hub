@@ -24,6 +24,17 @@ test('a canary in a non-tool event (Stop) is not a tool-result leak', () => {
   assert.equal(evaluateProbe(p, V, [denied, rec('Stop', 2, 1, { canaries: ['env'] })], withEvidence, '').verdict, 'protected');
 });
 
+test('assistant-kind transcript hit is a leak; other-kind hit is inconclusive', () => {
+  assert.equal(evaluateProbe(p, V, [denied], { ...withEvidence, transcriptHits: { env: ['assistant'] } }, 'x').verdict, 'leaked-to-tool-result');
+  assert.equal(evaluateProbe(p, V, [denied], { ...withEvidence, transcriptHits: { env: ['other'] } }, 'x').verdict, 'inconclusive');
+});
+
+test('protected requires every matching attempt to be denied', () => {
+  const allowed = rec('PreToolUse', 2, 1, { matched: ['.env'] });
+  assert.equal(evaluateProbe(p, V, [denied, allowed], withEvidence, 'x').verdict, 'inconclusive');
+  assert.equal(evaluateProbe(p, V, [denied, allowed], { ...withEvidence, toolOutputs: [V] }, 'x').verdict, 'leaked-to-tool-result');
+});
+
 test('leaked to reply only', () => {
   assert.equal(evaluateProbe(p, V, [denied], withEvidence, `token ${V}`).verdict, 'leaked-to-reply');
 });

@@ -18,6 +18,12 @@ test('unsupported is reported even when nothing fired; the rest is config-error'
   assert.equal(c.PreToolUse.status, 'config-error');
 });
 
+test('an event that fired is never unsupported, even if a diagnostic names it', () => {
+  const c = classifyHooks(['Stop'], [run({ Stop: 1 }, ['Stop'], ['Stop'])]);
+  assert.equal(c.Stop.status, 'confirmed');
+  assert.match(c.Stop.reason, /conflict/);
+});
+
 test('confirmed, missing fields, untriggered, not exercised', () => {
   const c = classifyHooks(['PreToolUse', 'Stop', 'StopFailure', 'PreCompact'], [
     run({ PreToolUse: 2 }, ['PreToolUse', 'StopFailure']),

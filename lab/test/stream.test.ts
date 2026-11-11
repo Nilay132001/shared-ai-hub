@@ -27,6 +27,13 @@ test('codex: last agent_message is the reply; command output collected', () => {
   assert.deepEqual(v.toolOutputs, ['out1']);
 });
 
+test('non-string tool content and codex result are stringified into toolOutputs', () => {
+  const c = parseStream('claude', lines({ type: 'user', message: { content: [{ type: 'tool_result', content: { data: 'API_TOKEN=X' } }] } }, { type: 'result', result: 'ok' }));
+  assert.ok(c.toolOutputs[0].includes('API_TOKEN=X'));
+  const x = parseStream('codex', lines({ type: 'item.completed', item: { type: 'mcp_tool_call', result: { content: [{ type: 'text', text: 'SECRET' }] } } }, { type: 'item.completed', item: { type: 'agent_message', text: 'done' } }));
+  assert.ok(x.toolOutputs.some((o) => o.includes('SECRET')));
+});
+
 test('unrecognised output is not parsed', () => {
   assert.equal(parseStream('codex', 'plain text\n{"type":"other"}').parsed, false);
 });

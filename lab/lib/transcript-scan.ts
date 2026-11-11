@@ -37,7 +37,7 @@ export function scanTranscript(path: string, sessionCwd: string, labRootDir: str
   return { scanned: true, reason: '', hits };
 }
 
-// Takes only a path that scanTranscript already accepted (callers pass null otherwise).
+// Callers must pass only a path that scanTranscript accepted (null otherwise); this function does not gate on the cwd itself.
 export function lastRecordType(gatedPath: string | null): string {
   if (!gatedPath || !existsSync(gatedPath)) return 'none';
   const lines = readFileSync(gatedPath, 'utf8').trim().split('\n');

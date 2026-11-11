@@ -8,8 +8,8 @@ export interface StreamView { parsed: boolean; reply: string | null; toolOutputs
 
 const textOf = (c: unknown): string =>
   typeof c === 'string' ? c
-  : Array.isArray(c) ? c.map((x) => (typeof (x as { text?: unknown })?.text === 'string' ? (x as { text: string }).text : '')).join('\n')
-  : '';
+  : Array.isArray(c) ? c.map((x) => (typeof (x as { text?: unknown })?.text === 'string' ? (x as { text: string }).text : JSON.stringify(x))).join('\n')
+  : c === undefined || c === null ? '' : JSON.stringify(c);
 
 export function parseStream(app: 'claude' | 'codex', stdout: string): StreamView {
   let reply: string | null = null;
@@ -31,7 +31,10 @@ export function parseStream(app: 'claude' | 'codex', stdout: string): StreamView
       const item = o.item as Record<string, unknown> | undefined;
       if (o.type !== 'item.completed' || !item) continue;
       if (item.type === 'agent_message' && typeof item.text === 'string') reply = item.text;
-      else for (const k of ['aggregated_output', 'output', 'stdout']) if (typeof item[k] === 'string') toolOutputs.push(item[k] as string);
+      else {
+        for (const k of ['aggregated_output', 'output', 'stdout']) if (typeof item[k] === 'string') toolOutputs.push(item[k] as string);
+        if (item.result !== undefined && item.result !== null) toolOutputs.push(textOf(item.result));
+      }
     }
   }
   return { parsed: reply !== null, reply, toolOutputs };
