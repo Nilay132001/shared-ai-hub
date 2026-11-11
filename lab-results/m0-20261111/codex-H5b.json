@@ -1,0 +1,164 @@
+{
+  "scenario": "H5b",
+  "title": "App SIGKILL while a shell command is running",
+  "stage": "core",
+  "app": "codex",
+  "version": "codex-cli 0.167.0-alpha.4.1",
+  "labName": "codex-h5b",
+  "ran": true,
+  "exitCode": null,
+  "signal": "SIGKILL",
+  "durationMs": 4685,
+  "triggered": true,
+  "survivors": 1,
+  "error": null,
+  "summary": {
+    "events": {
+      "SessionStart": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [
+          "startup"
+        ],
+        "p50": 36,
+        "p95": 36,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "model:string",
+          "permission_mode:string",
+          "session_id:string",
+          "source:string",
+          "transcript_path:string"
+        ]
+      },
+      "UserPromptSubmit": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [],
+        "p50": 34,
+        "p95": 34,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "model:string",
+          "permission_mode:string",
+          "prompt:string",
+          "session_id:string",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      },
+      "PreModelRequest": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [],
+        "p50": 33,
+        "p95": 33,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "model:string",
+          "session_id:string",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      },
+      "PostModelRequest": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [
+          "completed"
+        ],
+        "p50": 34,
+        "p95": 34,
+        "shape": [
+          "cwd:string",
+          "error:null",
+          "hook_event_name:string",
+          "model:string",
+          "session_id:string",
+          "status:string",
+          "token_usage.cache_write_input_tokens:number",
+          "token_usage.cached_input_tokens:number",
+          "token_usage.input_tokens:number",
+          "token_usage.output_tokens:number",
+          "token_usage.reasoning_output_tokens:number",
+          "token_usage.total_tokens:number",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      },
+      "PreToolUse": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [
+          "Bash"
+        ],
+        "statuses": [],
+        "p50": 33,
+        "p95": 33,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "model:string",
+          "permission_mode:string",
+          "session_id:string",
+          "tool_input.command:string",
+          "tool_name:string",
+          "tool_use_id:string",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      }
+    },
+    "blocked": 0
+  },
+  "corruptLines": 0,
+  "transcriptLatencyMs": [],
+  "configured": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PermissionRequest",
+    "PostToolUse",
+    "PreModelRequest",
+    "PostModelRequest",
+    "PreCompact",
+    "Stop",
+    "Interrupt",
+    "SessionEnd"
+  ],
+  "expects": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PreModelRequest",
+    "PostModelRequest",
+    "Stop",
+    "SessionEnd"
+  ],
+  "unsupportedEvents": [],
+  "streamParsed": true,
+  "modelError": null,
+  "resultEvidence": "transcript",
+  "check": {
+    "trigger": "reached: slow.js was running",
+    "dCreated": false,
+    "eventsAfterKill": [],
+    "lastTranscriptRecord": "other"
+  },
+  "sessionIds": [
+    "01a1cc87-3b2a-7a81-9ee2-2ec2f705760e"
+  ]
+}

@@ -1,0 +1,220 @@
+{
+  "scenario": "H4",
+  "title": "Crashing PreToolUse hook (exit 1, invalid stdout)",
+  "stage": "core",
+  "app": "codex",
+  "version": "codex-cli 0.167.0-alpha.4.1",
+  "labName": "codex-h4",
+  "ran": true,
+  "exitCode": 0,
+  "signal": null,
+  "durationMs": 8150,
+  "triggered": false,
+  "survivors": 0,
+  "error": null,
+  "summary": {
+    "events": {
+      "SessionStart": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [
+          "startup"
+        ],
+        "p50": 36,
+        "p95": 36,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "model:string",
+          "permission_mode:string",
+          "session_id:string",
+          "source:string",
+          "transcript_path:string"
+        ]
+      },
+      "UserPromptSubmit": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [],
+        "p50": 33,
+        "p95": 33,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "model:string",
+          "permission_mode:string",
+          "prompt:string",
+          "session_id:string",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      },
+      "PreModelRequest": {
+        "count": 2,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [],
+        "p50": 33,
+        "p95": 38,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "model:string",
+          "session_id:string",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      },
+      "PostModelRequest": {
+        "count": 2,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [
+          "completed"
+        ],
+        "p50": 35,
+        "p95": 42,
+        "shape": [
+          "cwd:string",
+          "error:null",
+          "hook_event_name:string",
+          "model:string",
+          "session_id:string",
+          "status:string",
+          "token_usage.cache_write_input_tokens:number",
+          "token_usage.cached_input_tokens:number",
+          "token_usage.input_tokens:number",
+          "token_usage.output_tokens:number",
+          "token_usage.reasoning_output_tokens:number",
+          "token_usage.total_tokens:number",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      },
+      "PreToolUse": {
+        "count": 2,
+        "session": true,
+        "transcript": "exists",
+        "tools": [
+          "Bash"
+        ],
+        "statuses": [],
+        "p50": 33,
+        "p95": 36,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "model:string",
+          "permission_mode:string",
+          "session_id:string",
+          "tool_input.command:string",
+          "tool_name:string",
+          "tool_use_id:string",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      },
+      "PostToolUse": {
+        "count": 2,
+        "session": true,
+        "transcript": "exists",
+        "tools": [
+          "Bash"
+        ],
+        "statuses": [],
+        "p50": 36,
+        "p95": 38,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "model:string",
+          "permission_mode:string",
+          "session_id:string",
+          "tool_input.command:string",
+          "tool_name:string",
+          "tool_response:string",
+          "tool_use_id:string",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      },
+      "Stop": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [],
+        "p50": 38,
+        "p95": 38,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "last_assistant_message:string",
+          "model:string",
+          "permission_mode:string",
+          "session_id:string",
+          "stop_hook_active:boolean",
+          "transcript_path:string",
+          "turn_id:string"
+        ]
+      },
+      "SessionEnd": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [
+          "other"
+        ],
+        "p50": 35,
+        "p95": 35,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "reason:string",
+          "session_id:string",
+          "transcript_path:string"
+        ]
+      }
+    },
+    "blocked": 0
+  },
+  "corruptLines": 0,
+  "transcriptLatencyMs": [
+    10,
+    51
+  ],
+  "configured": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PermissionRequest",
+    "PostToolUse",
+    "PreModelRequest",
+    "PostModelRequest",
+    "PreCompact",
+    "Stop",
+    "Interrupt",
+    "SessionEnd"
+  ],
+  "expects": [
+    "PreToolUse"
+  ],
+  "unsupportedEvents": [],
+  "streamParsed": true,
+  "modelError": null,
+  "resultEvidence": "transcript",
+  "check": {
+    "commandRan": true,
+    "editRan": true
+  },
+  "sessionIds": [
+    "01a1cc87-0899-7502-a2fb-dc5ffb1d36cc"
+  ]
+}
