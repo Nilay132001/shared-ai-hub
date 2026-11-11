@@ -4,11 +4,11 @@
   "stage": "smoke",
   "app": "claude",
   "version": "2.1.296 (Claude Code)",
-  "labName": "claude-h13-r1794430436513",
+  "labName": "claude-h13-r1794430702732",
   "ran": true,
-  "exitCode": 1,
+  "exitCode": 0,
   "signal": null,
-  "durationMs": 1090,
+  "durationMs": 3670,
   "triggered": false,
   "survivors": 0,
   "error": null,
@@ -38,8 +38,8 @@
         "transcript": "missing",
         "tools": [],
         "statuses": [],
-        "p50": 36,
-        "p95": 36,
+        "p50": 35,
+        "p95": 35,
         "shape": [
           "cwd:string",
           "hook_event_name:string",
@@ -47,6 +47,28 @@
           "prompt:string",
           "prompt_id:string",
           "session_id:string",
+          "transcript_path:string"
+        ]
+      },
+      "Stop": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [],
+        "p50": 34,
+        "p95": 34,
+        "shape": [
+          "background_tasks:array",
+          "cwd:string",
+          "effort.level:string",
+          "hook_event_name:string",
+          "last_assistant_message:string",
+          "permission_mode:string",
+          "prompt_id:string",
+          "session_crons:array",
+          "session_id:string",
+          "stop_hook_active:boolean",
           "transcript_path:string"
         ]
       }
@@ -69,13 +91,13 @@
   ],
   "unsupportedEvents": [],
   "streamParsed": true,
-  "modelError": "Failed to authenticate: OAuth session expired and could not be refreshed",
+  "modelError": null,
   "resultEvidence": "transcript",
   "check": {
-    "hooksFired": 2,
-    "context": "inconclusive: model call failed"
+    "hooksFired": 3,
+    "context": "received"
   },
   "sessionIds": [
-    "cec551c9-9a40-4620-bc64-8b46fa4b54d0"
+    "7f9ec4e4-e0b2-42e7-a17f-b7980d3bb0da"
   ]
 }

@@ -19,6 +19,41 @@
       "app": "claude",
       "scenario": "H13",
       "at": "2026-11-11T20:53:56.619Z"
+    },
+    {
+      "app": "claude",
+      "scenario": "H13",
+      "at": "2026-11-11T20:58:22.834Z"
+    },
+    {
+      "app": "claude",
+      "scenario": "H1",
+      "at": "2026-11-11T20:58:43.081Z"
+    },
+    {
+      "app": "claude",
+      "scenario": "H2",
+      "at": "2026-11-11T20:58:50.319Z"
+    },
+    {
+      "app": "claude",
+      "scenario": "H4",
+      "at": "2026-11-11T20:58:58.856Z"
+    },
+    {
+      "app": "claude",
+      "scenario": "H5a",
+      "at": "2026-11-11T20:59:02.839Z"
+    },
+    {
+      "app": "claude",
+      "scenario": "H5b",
+      "at": "2026-11-11T20:59:05.648Z"
+    },
+    {
+      "app": "claude",
+      "scenario": "H12",
+      "at": "2026-11-11T20:59:07.713Z"
     }
   ]
 }

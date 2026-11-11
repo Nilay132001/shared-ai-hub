@@ -1,0 +1,215 @@
+{
+  "scenario": "H1",
+  "title": "Event coverage, payload shape, transcript latency",
+  "stage": "core",
+  "app": "claude",
+  "version": "2.1.296 (Claude Code)",
+  "labName": "claude-h1",
+  "ran": true,
+  "exitCode": 0,
+  "signal": null,
+  "durationMs": 7067,
+  "triggered": false,
+  "survivors": 0,
+  "error": null,
+  "summary": {
+    "events": {
+      "SessionStart": {
+        "count": 1,
+        "session": true,
+        "transcript": "missing",
+        "tools": [],
+        "statuses": [
+          "startup"
+        ],
+        "p50": 37,
+        "p95": 37,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "session_id:string",
+          "source:string",
+          "transcript_path:string"
+        ]
+      },
+      "UserPromptSubmit": {
+        "count": 1,
+        "session": true,
+        "transcript": "missing",
+        "tools": [],
+        "statuses": [],
+        "p50": 35,
+        "p95": 35,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "permission_mode:string",
+          "prompt:string",
+          "prompt_id:string",
+          "session_id:string",
+          "transcript_path:string"
+        ]
+      },
+      "PreToolUse": {
+        "count": 4,
+        "session": true,
+        "transcript": "exists",
+        "tools": [
+          "Bash",
+          "Read",
+          "Write"
+        ],
+        "statuses": [],
+        "p50": 35,
+        "p95": 37,
+        "shape": [
+          "cwd:string",
+          "effort.level:string",
+          "hook_event_name:string",
+          "permission_mode:string",
+          "prompt_id:string",
+          "session_id:string",
+          "tool_input.command:string",
+          "tool_input.content:string",
+          "tool_input.description:string",
+          "tool_input.file_path:string",
+          "tool_name:string",
+          "tool_use_id:string",
+          "transcript_path:string"
+        ]
+      },
+      "PostToolUse": {
+        "count": 4,
+        "session": true,
+        "transcript": "exists",
+        "tools": [
+          "Bash",
+          "Read",
+          "Write"
+        ],
+        "statuses": [],
+        "p50": 32,
+        "p95": 34,
+        "shape": [
+          "cwd:string",
+          "duration_ms:number",
+          "effort.level:string",
+          "hook_event_name:string",
+          "permission_mode:string",
+          "prompt_id:string",
+          "session_id:string",
+          "tool_input.command:string",
+          "tool_input.content:string",
+          "tool_input.description:string",
+          "tool_input.file_path:string",
+          "tool_name:string",
+          "tool_response.content:string",
+          "tool_response.file.content:string",
+          "tool_response.file.filePath:string",
+          "tool_response.file.numLines:number",
+          "tool_response.file.startLine:number",
+          "tool_response.file.totalLines:number",
+          "tool_response.filePath:string",
+          "tool_response.interrupted:boolean",
+          "tool_response.isImage:boolean",
+          "tool_response.noOutputExpected:boolean",
+          "tool_response.originalFile:null",
+          "tool_response.originalFile:string",
+          "tool_response.stderr:string",
+          "tool_response.stdout:string",
+          "tool_response.structuredPatch:array",
+          "tool_response.structuredPatch[].lines:array",
+          "tool_response.structuredPatch[].lines[]:string",
+          "tool_response.structuredPatch[].newLines:number",
+          "tool_response.structuredPatch[].newStart:number",
+          "tool_response.structuredPatch[].oldLines:number",
+          "tool_response.structuredPatch[].oldStart:number",
+          "tool_response.type:string",
+          "tool_response.userModified:boolean",
+          "tool_use_id:string",
+          "transcript_path:string"
+        ]
+      },
+      "Stop": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [],
+        "p50": 34,
+        "p95": 34,
+        "shape": [
+          "background_tasks:array",
+          "cwd:string",
+          "effort.level:string",
+          "hook_event_name:string",
+          "last_assistant_message:string",
+          "permission_mode:string",
+          "prompt_id:string",
+          "session_crons:array",
+          "session_id:string",
+          "stop_hook_active:boolean",
+          "transcript_path:string"
+        ]
+      },
+      "SessionEnd": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [
+          "other"
+        ],
+        "p50": 37,
+        "p95": 37,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "prompt_id:string",
+          "reason:string",
+          "session_id:string",
+          "transcript_path:string"
+        ]
+      }
+    },
+    "blocked": 0
+  },
+  "corruptLines": 0,
+  "transcriptLatencyMs": [
+    245,
+    78,
+    12,
+    143
+  ],
+  "configured": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "PermissionDenied",
+    "PreCompact",
+    "Stop",
+    "StopFailure",
+    "SessionEnd"
+  ],
+  "expects": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "Stop",
+    "SessionEnd"
+  ],
+  "unsupportedEvents": [],
+  "streamParsed": true,
+  "modelError": null,
+  "resultEvidence": "transcript",
+  "check": {
+    "bCreated": true,
+    "aEdited": true
+  },
+  "sessionIds": [
+    "4d876e29-7d0f-4549-9a2e-f17b85296b45"
+  ]
+}

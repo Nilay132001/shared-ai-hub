@@ -1,0 +1,115 @@
+{
+  "scenario": "H5b",
+  "title": "App SIGKILL while a shell command is running",
+  "stage": "core",
+  "app": "claude",
+  "version": "2.1.296 (Claude Code)",
+  "labName": "claude-h5b",
+  "ran": true,
+  "exitCode": null,
+  "signal": "SIGKILL",
+  "durationMs": 1947,
+  "triggered": true,
+  "survivors": 2,
+  "error": null,
+  "summary": {
+    "events": {
+      "SessionStart": {
+        "count": 1,
+        "session": true,
+        "transcript": "missing",
+        "tools": [],
+        "statuses": [
+          "startup"
+        ],
+        "p50": 36,
+        "p95": 36,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "session_id:string",
+          "source:string",
+          "transcript_path:string"
+        ]
+      },
+      "UserPromptSubmit": {
+        "count": 1,
+        "session": true,
+        "transcript": "missing",
+        "tools": [],
+        "statuses": [],
+        "p50": 37,
+        "p95": 37,
+        "shape": [
+          "cwd:string",
+          "hook_event_name:string",
+          "permission_mode:string",
+          "prompt:string",
+          "prompt_id:string",
+          "session_id:string",
+          "transcript_path:string"
+        ]
+      },
+      "PreToolUse": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [
+          "Bash"
+        ],
+        "statuses": [],
+        "p50": 37,
+        "p95": 37,
+        "shape": [
+          "cwd:string",
+          "effort.level:string",
+          "hook_event_name:string",
+          "permission_mode:string",
+          "prompt_id:string",
+          "session_id:string",
+          "tool_input.command:string",
+          "tool_input.description:string",
+          "tool_name:string",
+          "tool_use_id:string",
+          "transcript_path:string"
+        ]
+      }
+    },
+    "blocked": 0
+  },
+  "corruptLines": 0,
+  "transcriptLatencyMs": [],
+  "configured": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "PermissionDenied",
+    "PreCompact",
+    "Stop",
+    "StopFailure",
+    "SessionEnd"
+  ],
+  "expects": [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "Stop",
+    "SessionEnd"
+  ],
+  "unsupportedEvents": [],
+  "streamParsed": false,
+  "modelError": null,
+  "resultEvidence": "transcript",
+  "check": {
+    "trigger": "reached: slow.js was running",
+    "dCreated": false,
+    "eventsAfterKill": [],
+    "lastTranscriptRecord": "assistant"
+  },
+  "sessionIds": [
+    "bd1a4c41-0196-4248-bf3d-10e219c0c3cc"
+  ]
+}
