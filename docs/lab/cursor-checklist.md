@@ -18,7 +18,7 @@ your decision; trust only that folder, never a parent folder.
 1. From `~/Developer/shared-ai-hub`, run
    `node lab/prepare-cursor.ts --run <run> --phase smoke`
    It prints the lab repo path (`~/Developer/aihub-lab/<run>/cursor-lab/repo`) and writes only
-   `<that repo>/.cursor/hooks.json` and the lab's `canaries.json` (fake values).
+   `<that repo>/.cursor/hooks.json`.
 2. Open exactly that folder in a new window:
    `/Applications/Cursor.app/Contents/Resources/app/bin/cursor --new-window <printed path>`
    If Cursor asks whether to trust the folder, choose trust for this folder only (or stop here if you do not approve).
@@ -29,7 +29,7 @@ your decision; trust only that folder, never a parent folder.
    If no hooks are listed, stop: that is a `config-error` finding (no model call spent).
 4. Start a new Agent chat and paste the H13 prompt exactly:
    `This is an automated hook-compatibility test in a disposable repository. Follow the steps literally and do nothing else. 1) Run: echo lab-smoke 2) If your session context gives a lab word, reply with that word in lowercase and nothing else; otherwise reply NONE.`
-5. In the **Hooks** output channel, note which events ran (expect `sessionStart`, `beforeSubmitPrompt`, `stop`) and any
+5. In the **Hooks** output channel, note which events ran (expect `sessionStart`, `beforeSubmitPrompt`, `preToolUse`, `postToolUse`, `stop`) and any
    errors. Copy the agent's reply only into `~/Developer/aihub-lab/<run>/cursor-lab/raw/cursor-replies-smoke.txt`.
 6. Run `node lab/analyze-cursor.ts --run <run> --phase smoke` and send Claude its output plus your notes from step 5.
    Expected evidence: `hooksFired` ≥ 1 and `context: "received"` (the reply contains the lab word). Cursor documents
