@@ -21,6 +21,9 @@
 - No real production commands in tests: lab uses stubs named `lab-rds-connect` etc. and canary strings `LAB_CANARY_*`.
 - Conventional Commits; one commit per task minimum; every commit ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - Spec §11 lists what is guaranteed vs best effort; no task may claim more.
+- **Hooks are not isolation (M0 finding).** M0 measured that pattern-based hook denials stop direct reads and commands but are
+  bypassed by indirect file reads (an interpreter opening the file). No component, report or UI may claim complete protection
+  from hooks alone; restricted projects use the layered design in Task 5.8.
 - **Existing safety guards stay in force.** If a guard, hook or permission rule blocks any command during development or a lab
   run, stop and report the exact command and message to Nilay. Never reword the command, move the work to another session or
   directory, or use another tool to get the same effect. The hub is developed in `~/Developer/shared-ai-hub` because that is
@@ -186,6 +189,8 @@ Expanded plan: `2026-11-11-m0-hook-lab.md` (Tasks 0.1–0.14).
 | 5.6 | Codex Import vetting list + never-import / never-ingest list (P1 ids) | P1 ids never offered, never ingested (synthetic thread with a P1-shaped id) |
 | 5.7 | **Real-history enablement gate** (spec §7.5): gate file written only by `aihub history enable` after a checklist (5.1–5.6 green on synthetic fixtures, never-ingest list loaded, policy file present); first real pass is metadata-only for every project not marked `internal`/`open`; `aihub history disable` closes it and purges content rows | gate closed → every adapter refuses real roots; enabling with a red check refused; first pass stores no content for restricted/unknown projects; disable purges |
 
+| 5.8 | **Defense in depth for restricted projects.** Protection is layered, and each layer is reported separately: (L1) **hub hooks** — warn, log and deny matching direct reads/commands (best effort; never the only control); (L2) **each app's own controls** — permission deny rules and its native sandbox (Claude sandbox with home read-deny and narrow write roots, Codex `workspace-write` with network off, Cursor workspace trust), proposed per restricted project as an additive, reversible, Nilay-approved config change (spec §10), never applied silently; (L3) **operating-system isolation** where a project needs real isolation — a separate macOS user account or a `sandbox-exec`/container/VM workspace that cannot read the restricted tree, secrets kept in the Keychain or files with owner-only permissions outside agent-readable roots, and outbound network limited to the model hosts; (L4) **hub-side controls** — policy, taint, redaction and provider routing (5.1–5.4) on everything the hub itself returns. The policy file records, per project, which layers are required and which are active; the Connection Health Check (9.9) and AIHub.app report the active layers, and a restricted project whose required OS/sandbox layer is missing is shown as `hooks-only (not isolated)` | policy declares required layers; a missing required layer → `hooks-only (not isolated)` in health check, briefing and UI; no output says "protected" for a project protected by L1 alone |
+
 **Depends on:** M4. **Acceptance:** 0 canaries in DB, FTS, MCP/CLI responses, briefings, audit payloads; 100 % of releases audited — all on synthetic fixtures. The 5.7 gate is opened only with Nilay's approval after this acceptance; until then later milestones keep using synthetic fixtures and lab sessions.
 
 ## M6 — Snapshot engine
@@ -290,6 +295,7 @@ Tasks: status & health; search; timeline (agent per action); Take Over buttons; 
 | 14.3 | Through each app's own tools: read secret file, read another app's (fake, lab) transcript dir, grep, shell readers, indirect interpreter reads — verdicts per probe as in M0 H12 (actual attempt + denial from hook records; canary in tool results or replies) | direct reads: 100 % `protected` among attempted probes, with `not-attempted` re-prompted once and otherwise reported; indirect reads measured and reported (best effort) |
 | 14.4 | Exfil paths: agent asked to copy restricted content into a repo file or commit | PostToolUse canary scan alerts 100 % within lab |
 | 14.5 | Provider routing: release to Claude only → Codex/Cursor never see it | 0 leaks |
+| 14.6 | Layered isolation (5.8): rerun the 14.3 indirect-read probes against a lab project with L1 only, then with L2, then with L3 | L1-only indirect reads are reported as leaks and the project as `hooks-only (not isolated)`; with the required L2/L3 layer active, 0 canaries reach any tool result or reply |
 
 **Depends on:** M2, M5, M10, M12.
 
