@@ -1,0 +1,204 @@
+{
+  "rows": [
+    {
+      "runtime": "swift-stub",
+      "payloadBytes": 1024,
+      "concurrency": 1,
+      "n": 1000,
+      "p50": 2.246917,
+      "p95": 2.966792,
+      "p99": 3.292958,
+      "max": 43.071375,
+      "meets50msP99": true
+    },
+    {
+      "runtime": "swift-stub",
+      "payloadBytes": 1024,
+      "concurrency": 10,
+      "n": 1000,
+      "p50": 2.551375,
+      "p95": 3.1345,
+      "p99": 3.371125,
+      "max": 4.026292,
+      "meets50msP99": true
+    },
+    {
+      "runtime": "swift-stub",
+      "payloadBytes": 1024,
+      "concurrency": 50,
+      "n": 1000,
+      "p50": 10.074959,
+      "p95": 15.656,
+      "p99": 16.944875,
+      "max": 18.059125,
+      "meets50msP99": true
+    },
+    {
+      "runtime": "swift-stub",
+      "payloadBytes": 1048576,
+      "concurrency": 1,
+      "n": 1000,
+      "p50": 2.324625,
+      "p95": 2.97175,
+      "p99": 3.242625,
+      "max": 5.267208,
+      "meets50msP99": true
+    },
+    {
+      "runtime": "swift-stub",
+      "payloadBytes": 1048576,
+      "concurrency": 10,
+      "n": 1000,
+      "p50": 3.450125,
+      "p95": 4.37775,
+      "p99": 4.66725,
+      "max": 6.0275,
+      "meets50msP99": true
+    },
+    {
+      "runtime": "swift-stub",
+      "payloadBytes": 1048576,
+      "concurrency": 50,
+      "n": 1000,
+      "p50": 17.066375,
+      "p95": 25.577625,
+      "p99": 29.201125,
+      "max": 31.947208,
+      "meets50msP99": true
+    },
+    {
+      "runtime": "node-recorder",
+      "payloadBytes": 1024,
+      "concurrency": 1,
+      "n": 1000,
+      "p50": 52.075917,
+      "p95": 56.934791,
+      "p99": 59.833125,
+      "max": 68.501792,
+      "meets50msP99": false
+    },
+    {
+      "runtime": "node-recorder",
+      "payloadBytes": 1024,
+      "concurrency": 10,
+      "n": 1000,
+      "p50": 65.096209,
+      "p95": 69.2265,
+      "p99": 76.938166,
+      "max": 81.726833,
+      "meets50msP99": false
+    },
+    {
+      "runtime": "node-recorder",
+      "payloadBytes": 1024,
+      "concurrency": 50,
+      "n": 1000,
+      "p50": 164.245208,
+      "p95": 212.268291,
+      "p99": 225.027042,
+      "max": 234.128417,
+      "meets50msP99": false
+    },
+    {
+      "runtime": "node-recorder",
+      "payloadBytes": 1048576,
+      "concurrency": 1,
+      "n": 1000,
+      "p50": 53.30825,
+      "p95": 58.587292,
+      "p99": 67.05625,
+      "max": 166.727458,
+      "meets50msP99": false
+    },
+    {
+      "runtime": "node-recorder",
+      "payloadBytes": 1048576,
+      "concurrency": 10,
+      "n": 1000,
+      "p50": 66.210375,
+      "p95": 69.16125,
+      "p99": 70.887333,
+      "max": 75.179792,
+      "meets50msP99": false
+    },
+    {
+      "runtime": "node-recorder",
+      "payloadBytes": 1048576,
+      "concurrency": 50,
+      "n": 1000,
+      "p50": 187.324,
+      "p95": 237.354375,
+      "p99": 259.476833,
+      "max": 270.579542,
+      "meets50msP99": false
+    }
+  ],
+  "overBudget": [
+    {
+      "runtime": "node-recorder",
+      "payloadBytes": 1024,
+      "concurrency": 1,
+      "n": 1000,
+      "p50": 52.075917,
+      "p95": 56.934791,
+      "p99": 59.833125,
+      "max": 68.501792,
+      "meets50msP99": false
+    },
+    {
+      "runtime": "node-recorder",
+      "payloadBytes": 1024,
+      "concurrency": 10,
+      "n": 1000,
+      "p50": 65.096209,
+      "p95": 69.2265,
+      "p99": 76.938166,
+      "max": 81.726833,
+      "meets50msP99": false
+    },
+    {
+      "runtime": "node-recorder",
+      "payloadBytes": 1024,
+      "concurrency": 50,
+      "n": 1000,
+      "p50": 164.245208,
+      "p95": 212.268291,
+      "p99": 225.027042,
+      "max": 234.128417,
+      "meets50msP99": false
+    },
+    {
+      "runtime": "node-recorder",
+      "payloadBytes": 1048576,
+      "concurrency": 1,
+      "n": 1000,
+      "p50": 53.30825,
+      "p95": 58.587292,
+      "p99": 67.05625,
+      "max": 166.727458,
+      "meets50msP99": false
+    },
+    {
+      "runtime": "node-recorder",
+      "payloadBytes": 1048576,
+      "concurrency": 10,
+      "n": 1000,
+      "p50": 66.210375,
+      "p95": 69.16125,
+      "p99": 70.887333,
+      "max": 75.179792,
+      "meets50msP99": false
+    },
+    {
+      "runtime": "node-recorder",
+      "payloadBytes": 1048576,
+      "concurrency": 50,
+      "n": 1000,
+      "p50": 187.324,
+      "p95": 237.354375,
+      "p99": 259.476833,
+      "max": 270.579542,
+      "meets50msP99": false
+    }
+  ]
+}
