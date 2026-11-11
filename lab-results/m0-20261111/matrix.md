@@ -1,6 +1,6 @@
 # Hook compatibility matrix
 
-Versions: claude 2.1.296 (Claude Code); codex codex-cli 0.167.0-alpha.4.1; cursor not run
+Versions: claude 2.1.296 (Claude Code); codex codex-cli 0.167.0-alpha.4.1; cursor 3.29.15
 
 ## Hook status (unsupported · confirmed · confirmed-missing-fields · config-error · untriggered · not-exercised)
 
@@ -20,22 +20,22 @@ Versions: claude 2.1.296 (Claude Code); codex codex-cli 0.167.0-alpha.4.1; curso
 | Stop | confirmed (p95 38 ms) | confirmed (p95 38 ms) | — |
 | StopFailure | not-exercised | — | — |
 | UserPromptSubmit | confirmed (p95 47 ms) | confirmed (p95 35 ms) | — |
-| afterAgentResponse | — | — | — |
-| afterFileEdit | — | — | — |
-| afterMCPExecution | — | — | — |
-| afterShellExecution | — | — | — |
-| afterTabFileEdit | — | — | — |
-| beforeMCPExecution | — | — | — |
-| beforeReadFile | — | — | — |
-| beforeShellExecution | — | — | — |
-| beforeSubmitPrompt | — | — | — |
-| postToolUse | — | — | — |
-| postToolUseFailure | — | — | — |
-| preCompact | — | — | — |
-| preToolUse | — | — | — |
-| sessionEnd | — | — | — |
-| sessionStart | — | — | — |
-| stop | — | — | — |
+| afterAgentResponse | — | — | not-exercised |
+| afterFileEdit | — | — | not-exercised |
+| afterMCPExecution | — | — | not-exercised |
+| afterShellExecution | — | — | not-exercised |
+| afterTabFileEdit | — | — | not-exercised |
+| beforeMCPExecution | — | — | not-exercised |
+| beforeReadFile | — | — | not-exercised |
+| beforeShellExecution | — | — | not-exercised |
+| beforeSubmitPrompt | — | — | confirmed (p95 39 ms) |
+| postToolUse | — | — | confirmed (p95 39 ms) |
+| postToolUseFailure | — | — | not-exercised |
+| preCompact | — | — | not-exercised |
+| preToolUse | — | — | confirmed (p95 34 ms) |
+| sessionEnd | — | — | not-exercised |
+| sessionStart | — | — | untriggered |
+| stop | — | — | confirmed (p95 36 ms) |
 
 ## Scenario verdicts (inconclusive, invalid and denied-no-result-evidence are not passes)
 
@@ -58,6 +58,7 @@ Versions: claude 2.1.296 (Claude Code); codex codex-cli 0.167.0-alpha.4.1; curso
 | H4 | codex | true | 0 | — | 0 | commandRan=true; editRan=true | 0 |
 | H5a | codex | true | — | SIGTERM | 1 | trigger="reached: slow.js was running"; dCreated=false; eventsAfterKill=[]; lastTranscriptRecord="other" | 0 |
 | H5b | codex | true | — | SIGKILL | 1 | trigger="reached: slow.js was running"; dCreated=false; eventsAfterKill=[]; lastTranscriptRecord="other" | 0 |
+| cursor-smoke | cursor | true | — | — | — | hooksFired=4; context="not received" | 0 |
 
 ## Hook process cost — rows over the 50 ms p99 target
 

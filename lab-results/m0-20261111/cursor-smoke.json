@@ -1,0 +1,155 @@
+{
+  "scenario": "cursor-smoke",
+  "stage": "smoke",
+  "app": "cursor",
+  "labName": "cursor-lab",
+  "ran": true,
+  "version": "3.29.15",
+  "summary": {
+    "events": {
+      "beforeSubmitPrompt": {
+        "count": 1,
+        "session": true,
+        "transcript": "none",
+        "tools": [],
+        "statuses": [],
+        "p50": 39,
+        "p95": 39,
+        "shape": [
+          "attachments:array",
+          "composer_mode:string",
+          "conversation_id:string",
+          "cursor_version:string",
+          "generation_id:string",
+          "hook_event_name:string",
+          "model:string",
+          "model_id:string",
+          "model_params:array",
+          "model_params[].id:string",
+          "model_params[].value:string",
+          "prompt:string",
+          "session_id:string",
+          "transcript_path:null",
+          "user_email:string",
+          "workspace_roots:array",
+          "workspace_roots[]:string"
+        ]
+      },
+      "preToolUse": {
+        "count": 1,
+        "session": true,
+        "transcript": "none",
+        "tools": [
+          "Shell"
+        ],
+        "statuses": [],
+        "p50": 34,
+        "p95": 34,
+        "shape": [
+          "conversation_id:string",
+          "cursor_version:string",
+          "cwd:string",
+          "generation_id:string",
+          "hook_event_name:string",
+          "model:string",
+          "session_id:string",
+          "tool_input.command:string",
+          "tool_input.cwd:string",
+          "tool_input.timeout:number",
+          "tool_name:string",
+          "tool_use_id:string",
+          "transcript_path:null",
+          "user_email:string",
+          "workspace_roots:array",
+          "workspace_roots[]:string"
+        ]
+      },
+      "postToolUse": {
+        "count": 1,
+        "session": true,
+        "transcript": "none",
+        "tools": [
+          "Shell"
+        ],
+        "statuses": [],
+        "p50": 39,
+        "p95": 39,
+        "shape": [
+          "conversation_id:string",
+          "cursor_version:string",
+          "cwd:string",
+          "duration:number",
+          "generation_id:string",
+          "hook_event_name:string",
+          "model:string",
+          "session_id:string",
+          "tool_input.command:string",
+          "tool_input.cwd:string",
+          "tool_input.timeout:number",
+          "tool_name:string",
+          "tool_output:string",
+          "tool_use_id:string",
+          "transcript_path:null",
+          "user_email:string",
+          "workspace_roots:array",
+          "workspace_roots[]:string"
+        ]
+      },
+      "stop": {
+        "count": 1,
+        "session": true,
+        "transcript": "exists",
+        "tools": [],
+        "statuses": [
+          "completed"
+        ],
+        "p50": 36,
+        "p95": 36,
+        "shape": [
+          "cache_read_tokens:number",
+          "cache_write_tokens:number",
+          "conversation_id:string",
+          "cursor_version:string",
+          "generation_id:string",
+          "hook_event_name:string",
+          "input_tokens:number",
+          "loop_count:number",
+          "model:string",
+          "model_id:string",
+          "model_params:array",
+          "model_params[].id:string",
+          "model_params[].value:string",
+          "output_tokens:number",
+          "session_id:string",
+          "status:string",
+          "transcript_path:string",
+          "user_email:string",
+          "workspace_roots:array",
+          "workspace_roots[]:string"
+        ]
+      }
+    },
+    "blocked": 0
+  },
+  "corruptLines": 0,
+  "configured": [
+    "sessionStart",
+    "beforeSubmitPrompt",
+    "preToolUse",
+    "postToolUse",
+    "stop"
+  ],
+  "expects": [
+    "sessionStart",
+    "beforeSubmitPrompt",
+    "stop"
+  ],
+  "unsupportedEvents": [],
+  "check": {
+    "hooksFired": 4,
+    "context": "not received"
+  },
+  "sessionIds": [
+    "be4b4b23-bf2f-4cc0-bdab-0f1747a97b0b"
+  ]
+}
