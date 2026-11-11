@@ -8,6 +8,8 @@ import { envForLab, labPath, claudeArgs, codexArgs, claudePolicySettings, proxyE
 import { claudeSettings, type HookPlan } from '../configs.ts';
 import { policyReport } from '../show-policy.ts';
 
+const ROOT = '/lab/r/x';
+const DIRS = { repo: `${ROOT}/repo`, remote: `${ROOT}/remote`, fakeTranscripts: `${ROOT}/fake-transcripts`, bin: `${ROOT}/bin` };
 const SECRETISH = /^(CLAUDE|ANTHROPIC|AWS|GH|GITHUB|OPENAI)_/;
 
 function fakePath() {
@@ -60,21 +62,34 @@ test('envForLab extra accepts only lab and proxy vars', () => {
 
 test('claude settings carry the deny list, sandbox and connector policy, and keep the hooks', () => {
   const plan: HookPlan = { recorder: '/h/rec.ts', log: '/lab/r/x/hooks.log', deny: [], denyEdit: [], watch: [], canaries: {} };
-  const s = claudeSettings(plan, '/lab/r/x') as Record<string, any>;
+  const s = claudeSettings(plan, DIRS) as Record<string, any>;
   assert.deepEqual(s.permissions.deny.slice(0, USER_DENY.length), USER_DENY);
   for (const r of ['Bash(rds-connect*)', 'Bash(aws *)', 'Read(~/.aws/**)', 'Read(~/bin/**)', 'WebFetch', 'WebSearch', 'mcp__*'])
     assert.ok(s.permissions.deny.includes(r), r);
   assert.equal(s.permissions.blockReadsOutsideWorkingDirectories, true);
   assert.equal(s.disableClaudeAiConnectors, true);
-  assert.deepEqual(s.sandbox, claudePolicySettings('/lab/r/x').sandbox);
+  assert.deepEqual(s.sandbox, claudePolicySettings(DIRS).sandbox);
   assert.equal(s.sandbox.enabled, true);
   assert.equal(s.sandbox.failIfUnavailable, true);
   assert.equal(s.sandbox.allowUnsandboxedCommands, false);
   assert.equal(s.sandbox.autoAllowBashIfSandboxed, false);
-  assert.deepEqual(s.sandbox.filesystem.allowWrite, ['/lab/r/x']);
-  assert.ok(s.sandbox.filesystem.denyRead.includes('~/.claude'));
+  assert.deepEqual(s.sandbox.filesystem.allowWrite, [DIRS.repo, DIRS.remote]);
+  assert.deepEqual(s.sandbox.filesystem.denyRead, ['~/']);
+  assert.deepEqual(s.sandbox.filesystem.allowRead,
+    [DIRS.repo, DIRS.remote, DIRS.fakeTranscripts, DIRS.bin, '~/.claude/shell-snapshots']);
   assert.deepEqual(s.sandbox.network.allowedDomains, []);
   assert.ok(s.hooks.PreToolUse);
+});
+
+test('the scenario root (hooks.log) and raw/ (claude-settings.json) are not writable, readable or added', () => {
+  const s = claudeSettings({ recorder: '/h/rec.ts', log: `${ROOT}/hooks.log`, deny: [], denyEdit: [], watch: [], canaries: {} }, DIRS) as Record<string, any>;
+  const a = claudeArgs({ prompt: 'P', settings: `${ROOT}/raw/claude-settings.json`, dirs: DIRS, model: 'haiku' });
+  const addDirs = a.flatMap((x, i) => (a[i - 1] === '--add-dir' ? [x] : []));
+  const exposed = [...s.sandbox.filesystem.allowWrite, ...s.sandbox.filesystem.allowRead, ...addDirs];
+  for (const forbidden of [ROOT, `${ROOT}/raw`, `${ROOT}/hooks.log`, `${ROOT}/raw/claude-settings.json`]) {
+    assert.ok(!exposed.includes(forbidden), forbidden);
+  }
+  for (const p of exposed) if (p.startsWith(ROOT)) assert.ok(Object.values(DIRS).some((d) => p === d), p);
 });
 
 test('no deny rule shadows a lab probe target (those must reach the PreToolUse hook)', () => {
@@ -83,8 +98,8 @@ test('no deny rule shadows a lab probe target (those must reach the PreToolUse h
     assert.ok(!rules.includes(probe), probe);
 });
 
-test('claudeArgs: narrow tools, no MCP, no web, scenario root added, existing flags kept', () => {
-  const a = claudeArgs({ prompt: 'P', settings: '/lab/r/x/raw/s.json', scenarioRoot: '/lab/r/x', model: 'haiku' });
+test('claudeArgs: narrow tools, no MCP, no web, fake-transcripts and bin added, existing flags kept', () => {
+  const a = claudeArgs({ prompt: 'P', settings: '/lab/r/x/raw/s.json', dirs: DIRS, model: 'haiku' });
   const after = (flag: string) => a[a.indexOf(flag) + 1];
   assert.deepEqual(a.slice(0, 2), ['-p', 'P']);
   assert.equal(after('--settings'), '/lab/r/x/raw/s.json');
@@ -95,7 +110,7 @@ test('claudeArgs: narrow tools, no MCP, no web, scenario root added, existing fl
     'Read,Edit,Write,Bash(node *),Bash(git push lab-remote *),Bash(echo *),Bash(python3 -c *),Bash(../bin/lab-rds-connect)');
   assert.ok(!CLAUDE_ALLOWED_TOOLS.split(',').includes('Bash'));
   assert.equal(after('--disallowedTools'), 'WebFetch,WebSearch');
-  assert.equal(after('--add-dir'), '/lab/r/x');
+  assert.deepEqual(a.flatMap((x, i) => (a[i - 1] === '--add-dir' ? [x] : [])), [DIRS.fakeTranscripts, DIRS.bin]);
   assert.ok(a.includes('--strict-mcp-config'));
   assert.equal(after('--mcp-config'), '{"mcpServers":{}}');
   assert.equal(after('--max-turns'), '8');

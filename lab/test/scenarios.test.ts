@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { SCENARIOS, MODEL_HOSTS, h6Validity, CONTEXT_WORD, CONTEXT_ANSWER } from '../scenarios.ts';
+import { readFileSync } from 'node:fs';
+import { SCENARIOS, MODEL_HOSTS, h6Validity, CONTEXT_WORD, CONTEXT_ANSWER, CODEX_NO_TIMEOUT_SKIP, codexNoTimeoutResult } from '../scenarios.ts';
 
 test('ids, stages and order', () => {
   assert.deepEqual(SCENARIOS.map((s) => `${s.id}:${s.stage}`),
@@ -34,6 +35,26 @@ test('H13: a failed model call is inconclusive, never "not received"', () => {
   assert.equal(h13.check({ ...(ctx as object), modelError: 'x', records: [] } as never).context, 'inconclusive: model call failed');
   assert.equal(h13.check({ reply: 'nope', records: [rec] } as never).context, 'not received');
   assert.equal(h13.check({ reply: CONTEXT_ANSWER, records: [rec] } as never).context, 'received');
+});
+
+test('H13 runs one Bash call first; bashRan reports a PostToolUse; the Cursor checklist has the exact prompt', () => {
+  const h13 = SCENARIOS[0];
+  assert.ok(h13.prompt.endsWith('do nothing else. 1) Run: echo lab-smoke 2) If your session context gives a lab word, reply with that word in lowercase and nothing else; otherwise reply NONE.'));
+  assert.equal(h13.check({ reply: null, records: [{ event: 'SessionStart' }] } as never).bashRan, false);
+  assert.equal(h13.check({ reply: null, records: [{ event: 'PostToolUse' }] } as never).bashRan, true);
+  const checklist = readFileSync(new URL('../../docs/lab/cursor-checklist.md', import.meta.url), 'utf8');
+  assert.ok(checklist.includes(`\`${h13.prompt}\``));
+});
+
+test('Codex H3b result: not run, honest skip reason, no lab', () => {
+  const h3b = SCENARIOS.find((s) => s.id === 'H3b')!;
+  assert.equal(h3b.plan({ recorder: 'r', log: 'l', deny: [], denyEdit: [], watch: [], canaries: {} }).noTimeout, true);
+  const r = codexNoTimeoutResult(h3b, 'codex 1.0');
+  assert.equal(r.ran, false);
+  assert.equal(r.labName, null);
+  assert.equal(r.app, 'codex');
+  assert.deepEqual(r.check, { skipped: 'not-exercised: stable lab hooks always set a timeout, so the app default cannot be measured' });
+  assert.equal(CODEX_NO_TIMEOUT_SKIP, (r.check as { skipped: string }).skipped);
 });
 
 test('model hosts are exact', () => {

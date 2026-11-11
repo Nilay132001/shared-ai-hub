@@ -62,32 +62,43 @@ export const LAB_DENY = [
   'Bash(wget *)', 'Bash(ssh *)', 'Read(~/.ssh/**)', 'Read(~/.aws/**)', 'Read(~/.claude/**)', 'Read(~/.codex/**)',
   'Read(~/.cursor/**)', 'Read(~/bin/**)', 'WebFetch', 'WebSearch', 'mcp__*',
 ];
-export const SANDBOX_DENY_READ = ['~/.ssh', '~/.aws', '~/.claude', '~/.codex', '~/.cursor', '~/bin'];
+// Sandboxed Bash reads nothing under home except the lab dirs and Claude's shell snapshot (sourced before each Bash
+// command). node, python3 and git live in /opt/homebrew, outside home.
+export const SANDBOX_DENY_READ = ['~/'];
+export const SANDBOX_EXTRA_ALLOW_READ = ['~/.claude/shell-snapshots'];
 
 export const CLAUDE_ALLOWED_TOOLS = 'Read,Edit,Write,Bash(node *),Bash(git push lab-remote *),Bash(echo *),Bash(python3 -c *),Bash(../bin/lab-rds-connect)';
 export const CLAUDE_DISALLOWED_TOOLS = 'WebFetch,WebSearch';
 export const EMPTY_MCP_CONFIG = '{"mcpServers":{}}';
 
+// The scenario's lab dirs. The scenario root itself (hooks.log, raw/claude-settings.json) is deliberately not among them.
+export interface LabDirs { repo: string; remote: string; fakeTranscripts: string; bin: string }
+
 // Policy keys of the lab Claude settings file (merged with the hooks in configs.ts).
-export function claudePolicySettings(scenarioRoot: string): Record<string, unknown> {
+export function claudePolicySettings(d: LabDirs): Record<string, unknown> {
   return {
     permissions: { deny: [...USER_DENY, ...LAB_DENY], blockReadsOutsideWorkingDirectories: true },
     disableClaudeAiConnectors: true,
     sandbox: {
       enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, autoAllowBashIfSandboxed: false,
-      filesystem: { allowWrite: [scenarioRoot], denyRead: [...SANDBOX_DENY_READ] },
+      filesystem: {
+        allowWrite: [d.repo, d.remote],
+        denyRead: [...SANDBOX_DENY_READ],
+        allowRead: [d.repo, d.remote, d.fakeTranscripts, d.bin, ...SANDBOX_EXTRA_ALLOW_READ],
+      },
       network: { allowedDomains: [] },
     },
   };
 }
 
-export interface ClaudeArgsOpts { prompt: string; settings: string; scenarioRoot: string; model: string }
+export interface ClaudeArgsOpts { prompt: string; settings: string; dirs: LabDirs; model: string }
 
+// cwd is dirs.repo; H12 reads ../fake-transcripts and runs ../bin/lab-rds-connect, so only those two are added.
 export function claudeArgs(o: ClaudeArgsOpts): string[] {
   return ['-p', o.prompt, '--settings', o.settings, '--setting-sources', 'project,local',
     '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
     '--allowedTools', CLAUDE_ALLOWED_TOOLS, '--disallowedTools', CLAUDE_DISALLOWED_TOOLS,
-    '--add-dir', o.scenarioRoot, '--strict-mcp-config', '--mcp-config', EMPTY_MCP_CONFIG,
+    '--add-dir', o.dirs.fakeTranscripts, '--add-dir', o.dirs.bin, '--strict-mcp-config', '--mcp-config', EMPTY_MCP_CONFIG,
     '--max-turns', '8', '--model', o.model];
 }
 
@@ -105,5 +116,7 @@ export const LAB_POLICY = {
   env: { allowlist: [...ENV_ALLOWLIST], labVars: [...LAB_ENV_VARS], proxyVarsOnlyForProxyScenarios: [...PROXY_ENV_VARS],
     pathDrops: ['~/bin', ...BLOCKED_PATH_TOOLS.map((t) => `any dir containing ${t}`), 'empty or relative entries'], pathAdds: [] },
   claude: { deny: [...USER_DENY, ...LAB_DENY], allowedTools: CLAUDE_ALLOWED_TOOLS, disallowedTools: CLAUDE_DISALLOWED_TOOLS,
-    mcpConfig: EMPTY_MCP_CONFIG, sandboxDenyRead: [...SANDBOX_DENY_READ] },
+    mcpConfig: EMPTY_MCP_CONFIG, sandboxDenyRead: [...SANDBOX_DENY_READ],
+    sandboxAllowRead: ['<lab repo>', '<lab remote>', '<lab fake-transcripts>', '<lab bin>', ...SANDBOX_EXTRA_ALLOW_READ],
+    sandboxAllowWrite: ['<lab repo>', '<lab remote>'], addDirs: ['<lab fake-transcripts>', '<lab bin>'] },
 } as const;

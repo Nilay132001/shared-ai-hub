@@ -10,6 +10,7 @@ import { safeLabDir } from '../lib/paths.ts';
 
 const plan: HookPlan = { recorder: '/h/rec.ts', log: '/l/log', deny: ['git push', "it's"], denyEdit: ['protected.txt'],
   watch: ['nv.indirect'], canaries: { env: 'LAB_CANARY_ENV_7F3K' } };
+const DIRS = { repo: '/lab/r/x/repo', remote: '/lab/r/x/remote', fakeTranscripts: '/lab/r/x/fake-transcripts', bin: '/lab/r/x/bin' };
 type S = { hooks: Record<string, { hooks: { timeout?: number; command: string }[] }[]> };
 
 test('deny applies only to deny events; watch and canaries go to every event; quoting is safe', () => {
@@ -30,7 +31,7 @@ test('no canary value or canary reference appears in any app config', () => {
   const repo = safeLabDir(root, 'r', 'repo');
   const full: HookPlan = { ...plan, log: join(base, 'hooks.log'), canaries: { ...CANARY } };
   const texts = [
-    JSON.stringify(claudeSettings(full, base)),
+    JSON.stringify(claudeSettings(full, DIRS)),
     codexHooksJson(full.recorder),
     JSON.stringify(labPlanFile('codex', full)),
     readFileSync(writeCursorHooks(base, repo, full), 'utf8'),
@@ -49,11 +50,11 @@ test('slow, crash and context override deny for their event', () => {
 });
 
 test('claude settings cover configured events; timeout 120 unless noTimeout; minimal is a subset', () => {
-  const s = claudeSettings(plan, '/lab') as S;
+  const s = claudeSettings(plan, DIRS) as S;
   assert.deepEqual(Object.keys(s.hooks).sort(), [...EVENTS.claude].sort());
   assert.equal(s.hooks.PreToolUse[0].hooks[0].timeout, 120);
-  assert.equal((claudeSettings({ ...plan, noTimeout: true }, '/lab') as S).hooks.PreToolUse[0].hooks[0].timeout, undefined);
-  assert.deepEqual(Object.keys((claudeSettings({ ...plan, minimal: true }, '/lab') as S).hooks).sort(), [...MINIMAL_EVENTS.claude].sort());
+  assert.equal((claudeSettings({ ...plan, noTimeout: true }, DIRS) as S).hooks.PreToolUse[0].hooks[0].timeout, undefined);
+  assert.deepEqual(Object.keys((claudeSettings({ ...plan, minimal: true }, DIRS) as S).hooks).sort(), [...MINIMAL_EVENTS.claude].sort());
   for (const a of ['claude', 'codex', 'cursor'] as const) for (const e of MINIMAL_EVENTS[a]) assert.ok(EVENTS[a].includes(e));
 });
 

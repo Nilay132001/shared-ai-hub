@@ -16,7 +16,7 @@ import { DEFAULT_LAB_ROOT, validateToken, safeLabDir, checkLabDir, safeWriteFile
 import { CANARY, makeLabRepo, type LabRepo, type SetupInfo } from './make-lab-repo.ts';
 import { FlakyProxy } from './flaky-proxy.ts';
 import { RECORDER, writeClaudeSettings, labPlanFile, configuredEvents, type HookPlan } from './configs.ts';
-import { SCENARIOS, type Scenario, type Stage, type ProxyEvidence } from './scenarios.ts';
+import { SCENARIOS, codexNoTimeoutResult, type Scenario, type Stage, type ProxyEvidence } from './scenarios.ts';
 import { CODEX_BIN, claudeArgs, codexArgs, envForLab, proxyEnv } from './lab-policy.ts';
 import { PLAN_FILE } from './lib/plan.ts';
 import { verifyCodexHome } from './prepare-codex-home.ts';
@@ -115,7 +115,9 @@ function existingLab(labName: string): { lab: LabRepo; rawDir: string; saved: Sa
 // it is missing or differs from what prepare-codex-home.ts writes. Credentials are not read.
 const codexHome = launching && app === 'codex' ? verifyCodexHome(DEFAULT_LAB_ROOT, RECORDER) : '';
 
-const version = launching ? execFileSync(app === 'claude' ? 'claude' : CODEX_BIN, ['--version']).toString().trim() : '';
+const version = !launching ? ''
+  : app === 'claude' ? execFileSync('claude', ['--version']).toString().trim()
+  : execFileSync(CODEX_BIN, ['--version'], { env: envForLab(process.env, { CODEX_HOME: codexHome }) }).toString().trim();
 const selected = SCENARIOS.filter((s) => s.stage === stage && (!values.scenario || s.id.toLowerCase() === values.scenario.toLowerCase()));
 if (values.scenario && selected.length === 0) throw new Error(`scenario ${values.scenario} is not in stage ${stage}`);
 
@@ -125,6 +127,7 @@ for (const s of selected) {
 
   if (values.reanalyze) {
     if (!prior) { console.log(`${app} ${s.id}: no result to re-analyze`); continue; }
+    if (!prior.labName) { console.log(`${app} ${s.id}: not exercised, nothing to re-analyze`); continue; }
     const { lab, rawDir, saved } = existingLab(prior.labName);
     writeFileSync(resultFile, JSON.stringify(safeAnalyze(s, lab, prior.labName, rawDir, saved), null, 2));
     console.log(`${app} ${s.id}: re-analyzed from raw output (no model call)`);
@@ -132,8 +135,9 @@ for (const s of selected) {
   }
   if (prior && !values.rerun) { console.log(`${app} ${s.id}: result exists, skipped (use --rerun)`); continue; }
   if (app === 'codex' && s.plan(basePlan('')).noTimeout) {
-    // The stable hooks.json always carries a timeout; "no timeout field" cannot be expressed per run.
-    console.log(`${app} ${s.id}: no-timeout scenarios are not expressible with the stable Codex hooks; not launched (no model call)`);
+    // The stable hooks.json always carries a timeout; "no timeout field" cannot be expressed per run. No lab, no budget.
+    writeFileSync(resultFile, JSON.stringify(codexNoTimeoutResult(s, version), null, 2));
+    console.log(`${app} ${s.id}: not exercised (stable lab hooks always set a timeout); result written, not launched (no model call)`);
     continue;
   }
 
@@ -153,24 +157,24 @@ for (const s of selected) {
     continue;
   }
 
+  const codexEnv: Record<string, string> = app === 'codex'
+    ? { CODEX_HOME: codexHome, HOOKLAB_PLAN: safeWriteFile(lab.root, join(lab.root, PLAN_FILE), JSON.stringify(labPlanFile(app, plan), null, 2)) }
+    : {};
+
   reserveRun(budgetFile, app, s.id, { maxRuns: Number(values['max-runs']),
     raiseTo: values['raise-budget'] ? Number(values['raise-budget']) : undefined });
 
   let proxy: FlakyProxy | null = null;
-  let extraEnv: Record<string, string> = {};
+  let extraEnv: Record<string, string> = { ...codexEnv };
   if (s.useProxy) {
     proxy = new FlakyProxy();
-    extraEnv = proxyEnv(await proxy.start());
-  }
-  if (app === 'codex') {
-    const planPath = safeWriteFile(lab.root, join(lab.root, PLAN_FILE), JSON.stringify(labPlanFile(app, plan), null, 2));
-    extraEnv = { ...extraEnv, CODEX_HOME: codexHome, HOOKLAB_PLAN: planPath };
+    extraEnv = { ...extraEnv, ...proxyEnv(await proxy.start()) };
   }
   // Allowlisted child environment (lab-policy.ts), never a copy of process.env.
   const env = envForLab(process.env, extraEnv);
 
   const [cmd, args] = app === 'claude'
-    ? ['claude', claudeArgs({ prompt: s.prompt, settings: writeClaudeSettings(lab.root, rawDir, plan), scenarioRoot: lab.root,
+    ? ['claude', claudeArgs({ prompt: s.prompt, settings: writeClaudeSettings(lab.root, rawDir, plan, lab), dirs: lab,
         model: process.env.LAB_CLAUDE_MODEL ?? 'haiku' })] as const
     : [CODEX_BIN, codexArgs({ remote: lab.remote, repo: lab.repo, prompt: s.prompt })] as const;
 

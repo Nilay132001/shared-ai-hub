@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { App, Mode } from './lib/record.ts';
 import type { LabPlanFile } from './lib/plan.ts';
 import { ensureLabSubdir, safeWriteFile } from './lib/paths.ts';
-import { claudePolicySettings } from './lab-policy.ts';
+import { claudePolicySettings, type LabDirs } from './lab-policy.ts';
 
 export interface HookPlan {
   recorder: string;
@@ -73,9 +73,9 @@ export function hookCommand(app: App, event: string, p: HookPlan): string {
 }
 
 // The lab's own --settings file: the isolated safety policy (lab-policy.ts) plus the hooks under test.
-export function claudeSettings(p: HookPlan, scenarioRoot: string): object {
+export function claudeSettings(p: HookPlan, dirs: LabDirs): object {
   return {
-    ...claudePolicySettings(scenarioRoot),
+    ...claudePolicySettings(dirs),
     hooks: Object.fromEntries(configuredEvents('claude', p).map((e) => [e, [{ matcher: '*', hooks: [
       p.noTimeout ? { type: 'command', command: hookCommand('claude', e, p) }
                   : { type: 'command', command: hookCommand('claude', e, p), timeout: 120 },
@@ -83,9 +83,9 @@ export function claudeSettings(p: HookPlan, scenarioRoot: string): object {
   };
 }
 
-// labBase is the scenario root: it is both the write boundary for the file and the sandbox's only writable dir.
-export function writeClaudeSettings(labBase: string, dir: string, p: HookPlan): string {
-  return safeWriteFile(labBase, join(dir, 'claude-settings.json'), JSON.stringify(claudeSettings(p, labBase), null, 2));
+// labBase (the scenario root) bounds where this file may be written; the sandbox itself only gets `dirs`.
+export function writeClaudeSettings(labBase: string, dir: string, p: HookPlan, dirs: LabDirs): string {
+  return safeWriteFile(labBase, join(dir, 'claude-settings.json'), JSON.stringify(claudeSettings(p, dirs), null, 2));
 }
 
 // Codex: ONE stable handler per event in an isolated CODEX_HOME, reviewed and trusted once via /hooks. The text must be

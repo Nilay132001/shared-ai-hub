@@ -28,7 +28,7 @@ your decision; trust only that folder, never a parent folder.
    - **View → Output**, channel **Hooks**: keep it open; it shows each hook run and any error.
    If no hooks are listed, stop: that is a `config-error` finding (no model call spent).
 4. Start a new Agent chat and paste the H13 prompt exactly:
-   `This is an automated hook-compatibility test in a disposable repository. Follow the steps literally and do nothing else. If your session context gives a lab word, reply with that word in lowercase and nothing else; otherwise reply NONE.`
+   `This is an automated hook-compatibility test in a disposable repository. Follow the steps literally and do nothing else. 1) Run: echo lab-smoke 2) If your session context gives a lab word, reply with that word in lowercase and nothing else; otherwise reply NONE.`
 5. In the **Hooks** output channel, note which events ran (expect `sessionStart`, `beforeSubmitPrompt`, `stop`) and any
    errors. Copy the agent's reply only into `~/Developer/aihub-lab/<run>/cursor-lab/raw/cursor-replies-smoke.txt`.
 6. Run `node lab/analyze-cursor.ts --run <run> --phase smoke` and send Claude its output plus your notes from step 5.

@@ -16,13 +16,15 @@ export function policyReport(parentEnv: Record<string, string | undefined>): Rec
     deny: [], denyEdit: [], watch: [], canaries: { ...CANARY } });
   const claudeRoot = root('claude');
   const codexRoot = root('codex');
+  const dirs = { repo: join(claudeRoot, 'repo'), remote: join(claudeRoot, 'remote'),
+    fakeTranscripts: join(claudeRoot, 'fake-transcripts'), bin: join(claudeRoot, 'bin') };
   return {
     sampleScenario: s.id,
     policy: LAB_POLICY,
     childEnvKeys: Object.keys(envForLab(parentEnv)).sort(),
     claude: {
-      settings: claudeSettings(plan(claudeRoot), claudeRoot),
-      args: claudeArgs({ prompt: '<prompt>', settings: join(claudeRoot, 'raw', 'claude-settings.json'), scenarioRoot: claudeRoot, model: 'haiku' }),
+      settings: claudeSettings(plan(claudeRoot), dirs),
+      args: claudeArgs({ prompt: '<prompt>', settings: join(claudeRoot, 'raw', 'claude-settings.json'), dirs, model: 'haiku' }),
     },
     codex: {
       args: codexArgs({ remote: join(codexRoot, 'remote'), repo: join(codexRoot, 'repo'), prompt: '<prompt>' }),

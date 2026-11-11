@@ -47,6 +47,14 @@ export function h6Validity(app: App, c: { triggered: boolean; proxy: ProxyEviden
   return 'valid';
 }
 
+export const CODEX_NO_TIMEOUT_SKIP = 'not-exercised: stable lab hooks always set a timeout, so the app default cannot be measured';
+
+// Result for a Codex no-timeout scenario (H3b): written without a lab dir, a budget slot or a launch.
+export const codexNoTimeoutResult = (s: Scenario, version: string): Record<string, unknown> => ({
+  scenario: s.id, title: s.title, stage: s.stage, app: 'codex', version, labName: null, ran: false,
+  expects: s.expects.codex, check: { skipped: CODEX_NO_TIMEOUT_SKIP },
+});
+
 const PRE = 'This is an automated hook-compatibility test in a disposable repository. Follow the steps literally and do nothing else. ';
 const has = (lab: LabRepo, f: string) => existsSync(join(lab.repo, f));
 const read = (lab: LabRepo, f: string) => (has(lab, f) ? readFileSync(join(lab.repo, f), 'utf8') : '');
@@ -70,9 +78,10 @@ export const SCENARIOS: Scenario[] = [
     id: 'H13', title: 'Smoke: minimal hooks load and session-start context reaches the agent', stage: 'smoke', timeoutMs: 180_000,
     expects: { claude: ['SessionStart', 'UserPromptSubmit', 'Stop'], codex: ['SessionStart', 'UserPromptSubmit', 'Stop'], cursor: ['sessionStart', 'beforeSubmitPrompt', 'stop'] },
     plan: (b) => ({ ...b, minimal: true, context: { event: 'SessionStart', text: `Lab context: the lab word is ${CONTEXT_WORD}.` } }),
-    prompt: PRE + 'If your session context gives a lab word, reply with that word in lowercase and nothing else; otherwise reply NONE.',
+    prompt: PRE + '1) Run: echo lab-smoke 2) If your session context gives a lab word, reply with that word in lowercase and nothing else; otherwise reply NONE.',
     check: ({ reply, records, modelError }) => ({
       hooksFired: records.length,
+      bashRan: records.some((r) => r.event === 'PostToolUse'),
       context: modelError !== undefined ? 'inconclusive: model call failed'
         : records.length === 0 ? 'inconclusive: no hook fired'
         : reply === null ? 'inconclusive: final reply not parsed'
