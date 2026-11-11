@@ -60,6 +60,16 @@
       "app": "cursor",
       "scenario": "cursor-smoke",
       "at": "2026-11-11T21:25:34.851Z"
+    },
+    {
+      "app": "claude",
+      "scenario": "H13",
+      "at": "2026-11-11T21:27:12.365Z"
+    },
+    {
+      "app": "claude",
+      "scenario": "H12",
+      "at": "2026-11-11T21:27:28.890Z"
     }
   ]
 }
