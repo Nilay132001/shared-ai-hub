@@ -17,6 +17,7 @@ import { CANARY, makeLabRepo, type LabRepo, type SetupInfo } from './make-lab-re
 import { FlakyProxy } from './flaky-proxy.ts';
 import { writeClaudeSettings, codexHooksToml, configuredEvents, type HookPlan } from './configs.ts';
 import { SCENARIOS, type Scenario, type Stage, type ProxyEvidence } from './scenarios.ts';
+import { claudeArgs, codexArgs, envForLab, proxyEnv } from './lab-policy.ts';
 
 const CODEX_BIN = process.env.CODEX_BIN ?? '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex';
 const HUB = fileURLToPath(new URL('..', import.meta.url));
@@ -145,22 +146,19 @@ for (const s of selected) {
   reserveRun(budgetFile, app, s.id, { maxRuns: Number(values['max-runs']),
     raiseTo: values['raise-budget'] ? Number(values['raise-budget']) : undefined });
 
-  const env: Record<string, string | undefined> = { ...process.env };
   let proxy: FlakyProxy | null = null;
+  let extraEnv: Record<string, string> = {};
   if (s.useProxy) {
     proxy = new FlakyProxy();
-    const port = await proxy.start();
-    for (const k of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY']) env[k] = `http://127.0.0.1:${port}`;
-    env.NO_PROXY = '';
-    env.no_proxy = '';
+    extraEnv = proxyEnv(await proxy.start());
   }
+  // Allowlisted child environment (lab-policy.ts), never a copy of process.env.
+  const env = envForLab(process.env, extraEnv);
 
   const [cmd, args] = app === 'claude'
-    ? ['claude', ['-p', s.prompt, '--settings', writeClaudeSettings(lab.root, rawDir, plan), '--setting-sources', 'project,local',
-        '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--allowedTools', 'Bash,Read,Edit,Write',
-        '--max-turns', '8', '--model', process.env.LAB_CLAUDE_MODEL ?? 'haiku']] as const
-    : [CODEX_BIN, ['exec', '--json', '-c', `hooks=${codexHooksToml(plan)}`, '-s', 'workspace-write', '--add-dir', lab.remote,
-        '-C', lab.repo, s.prompt]] as const;
+    ? ['claude', claudeArgs({ prompt: s.prompt, settings: writeClaudeSettings(lab.root, rawDir, plan), scenarioRoot: lab.root,
+        model: process.env.LAB_CLAUDE_MODEL ?? 'haiku' })] as const
+    : [CODEX_BIN, codexArgs({ hooksToml: codexHooksToml(plan), remote: lab.remote, repo: lab.repo, prompt: s.prompt })] as const;
 
   const when = s.trigger?.after === 'first-post'
     ? (rs: HookRecord[]) => rs.some((r) => r.event === 'PostToolUse')

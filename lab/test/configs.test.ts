@@ -30,7 +30,7 @@ test('no canary value or canary reference appears in any app config', () => {
   const repo = safeLabDir(root, 'r', 'repo');
   const full: HookPlan = { ...plan, log: join(base, 'hooks.log'), canaries: { ...CANARY } };
   const texts = [
-    JSON.stringify(claudeSettings(full)),
+    JSON.stringify(claudeSettings(full, base)),
     codexHooksToml(full),
     readFileSync(writeCursorHooks(base, repo, full), 'utf8'),
     ...(['claude', 'codex', 'cursor'] as const).flatMap((a) => EVENTS[a].map((e) => hookCommand(a, e, full))),
@@ -48,11 +48,11 @@ test('slow, crash and context override deny for their event', () => {
 });
 
 test('claude settings cover configured events; timeout 120 unless noTimeout; minimal is a subset', () => {
-  const s = claudeSettings(plan) as S;
+  const s = claudeSettings(plan, '/lab') as S;
   assert.deepEqual(Object.keys(s.hooks).sort(), [...EVENTS.claude].sort());
   assert.equal(s.hooks.PreToolUse[0].hooks[0].timeout, 120);
-  assert.equal((claudeSettings({ ...plan, noTimeout: true }) as S).hooks.PreToolUse[0].hooks[0].timeout, undefined);
-  assert.deepEqual(Object.keys((claudeSettings({ ...plan, minimal: true }) as S).hooks).sort(), [...MINIMAL_EVENTS.claude].sort());
+  assert.equal((claudeSettings({ ...plan, noTimeout: true }, '/lab') as S).hooks.PreToolUse[0].hooks[0].timeout, undefined);
+  assert.deepEqual(Object.keys((claudeSettings({ ...plan, minimal: true }, '/lab') as S).hooks).sort(), [...MINIMAL_EVENTS.claude].sort());
   for (const a of ['claude', 'codex', 'cursor'] as const) for (const e of MINIMAL_EVENTS[a]) assert.ok(EVENTS[a].includes(e));
 });
 

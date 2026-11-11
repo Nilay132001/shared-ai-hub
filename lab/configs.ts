@@ -2,6 +2,7 @@
 import { join } from 'node:path';
 import type { App, Mode } from './lib/record.ts';
 import { ensureLabSubdir, safeWriteFile } from './lib/paths.ts';
+import { claudePolicySettings } from './lab-policy.ts';
 
 export interface HookPlan {
   recorder: string;
@@ -60,8 +61,10 @@ export function hookCommand(app: App, event: string, p: HookPlan): string {
   return ['node', p.recorder, '--app', app, '--event', event, '--log', p.log, '--mode', mode, ...extra].map(q).join(' ');
 }
 
-export function claudeSettings(p: HookPlan): object {
+// The lab's own --settings file: the isolated safety policy (lab-policy.ts) plus the hooks under test.
+export function claudeSettings(p: HookPlan, scenarioRoot: string): object {
   return {
+    ...claudePolicySettings(scenarioRoot),
     hooks: Object.fromEntries(configuredEvents('claude', p).map((e) => [e, [{ matcher: '*', hooks: [
       p.noTimeout ? { type: 'command', command: hookCommand('claude', e, p) }
                   : { type: 'command', command: hookCommand('claude', e, p), timeout: 120 },
@@ -69,8 +72,9 @@ export function claudeSettings(p: HookPlan): object {
   };
 }
 
+// labBase is the scenario root: it is both the write boundary for the file and the sandbox's only writable dir.
 export function writeClaudeSettings(labBase: string, dir: string, p: HookPlan): string {
-  return safeWriteFile(labBase, join(dir, 'claude-settings.json'), JSON.stringify(claudeSettings(p), null, 2));
+  return safeWriteFile(labBase, join(dir, 'claude-settings.json'), JSON.stringify(claudeSettings(p, labBase), null, 2));
 }
 
 // TOML basic strings accept every escape JSON.stringify emits, so JSON-quoted strings are valid TOML strings.
