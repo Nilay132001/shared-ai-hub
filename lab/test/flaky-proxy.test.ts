@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, connect, type Socket } from 'node:net';
 import { once } from 'node:events';
-import { FlakyProxy } from '../flaky-proxy.ts';
+import { FlakyProxy, parseTarget } from '../flaky-proxy.ts';
 
 async function echoServer() {
   const s = createServer((c) => c.pipe(c));
@@ -41,6 +41,54 @@ test('records hosts before trip, open tunnels cut, and refusals after', async ()
   await proxy.stop();
   assert.deepEqual(proxy.cutHosts, { '127.0.0.1': 1 }); // stop() after a trip does not count again
   echo.close();
+});
+
+test('upstream connect failure answers 502 and closes', async () => {
+  const dead = createServer();
+  dead.listen(0, '127.0.0.1');
+  await once(dead, 'listening');
+  const deadPort = (dead.address() as { port: number }).port;
+  dead.close();
+  await once(dead, 'close');
+  const proxy = new FlakyProxy();
+  const port = await proxy.start();
+  const s = connect(port, '127.0.0.1');
+  await once(s, 'connect');
+  s.write(`CONNECT 127.0.0.1:${deadPort} HTTP/1.1\r\nHost: x\r\n\r\n`);
+  assert.match(await readOnce(s), /502/);
+  await once(s, 'close');
+  await proxy.stop();
+});
+
+test('when the upstream closes, the client is closed too', async () => {
+  const up = createServer((c) => { c.write('hi'); setTimeout(() => c.destroy(), 20); });
+  up.listen(0, '127.0.0.1');
+  await once(up, 'listening');
+  const proxy = new FlakyProxy();
+  const port = await proxy.start();
+  const s = connect(port, '127.0.0.1');
+  await once(s, 'connect');
+  s.write(`CONNECT 127.0.0.1:${(up.address() as { port: number }).port} HTTP/1.1\r\nHost: x\r\n\r\n`);
+  s.resume();
+  await once(s, 'close');
+  await proxy.stop();
+  up.close();
+});
+
+test('stop() does not hang on an open idle connection', async () => {
+  const proxy = new FlakyProxy();
+  const port = await proxy.start();
+  const s = connect(port, '127.0.0.1');
+  await once(s, 'connect');
+  await proxy.stop();
+  s.destroy();
+});
+
+test('parseTarget handles host:port, bare hosts and bracketed IPv6', () => {
+  assert.deepEqual(parseTarget('api.anthropic.com:443'), { host: 'api.anthropic.com', port: '443' });
+  assert.deepEqual(parseTarget('[::1]:443'), { host: '::1', port: '443' });
+  assert.deepEqual(parseTarget('[::1]'), { host: '::1', port: '' });
+  assert.deepEqual(parseTarget('example.com'), { host: 'example.com', port: '' });
 });
 
 test('an unused proxy reports no hosts', async () => {

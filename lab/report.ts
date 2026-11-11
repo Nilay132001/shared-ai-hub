@@ -14,7 +14,7 @@ import type { BenchRow } from './bench/run-bench.ts';
 export interface LabResult {
   scenario: string; app: string; version: string; stage: string; summary?: Summary; check?: Record<string, unknown>;
   expects?: string[]; unsupportedEvents?: string[]; ran: boolean; exitCode?: number | null; signal?: string | null; corruptLines?: number;
-  survivors?: number; error?: string | null; analysisError?: string;
+  survivors?: number; error?: string | null; analysisError?: string; modelError?: string | null;
 }
 
 const APPS: App[] = ['claude', 'codex', 'cursor'];
@@ -27,7 +27,7 @@ function checksCell(r: LabResult): string {
 export function renderMatrix(results: LabResult[], bench: BenchRow[]): string {
   const eventsOf = (r: LabResult): NonNullable<LabResult['summary']>['events'] => r.summary?.events ?? {};
   const evidence = (app: App): RunEvidence[] => results.filter((r) => r.app === app && !r.analysisError).map((r) => ({
-    scenario: r.scenario, expects: r.expects ?? [], unsupported: r.unsupportedEvents ?? [], ran: r.ran,
+    scenario: r.scenario, expects: r.expects ?? [], unsupported: r.unsupportedEvents ?? [], ran: r.ran, modelFailed: !!r.modelError,
     events: Object.fromEntries(Object.entries(eventsOf(r)).map(([e, s]) => [e, { count: s.count, session: s.session }])),
   }));
   const status = Object.fromEntries(APPS.map((a) => [a, classifyHooks(EVENTS[a], evidence(a))]));

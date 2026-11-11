@@ -9,7 +9,7 @@ import { runApp } from './lib/run.ts';
 import { summarize, transcriptLatency } from './lib/analysis.ts';
 import { scanTranscript } from './lib/transcript-scan.ts';
 import { parseStream } from './lib/stream.ts';
-import { diagnoseHooks } from './lib/classify.ts';
+import { diagnoseHooks, smokeGateOk } from './lib/classify.ts';
 import { isPost } from './lib/probes.ts';
 import { reserveRun } from './lib/budget.ts';
 import { DEFAULT_LAB_ROOT, validateToken, safeLabDir, checkLabDir, safeWriteFile } from './lib/paths.ts';
@@ -42,7 +42,7 @@ const budgetFile = join(outDir, 'budget.json');
 if (launching && stage !== 'smoke') {
   const smoke = join(outDir, `${app}-H13.json`);
   const r = existsSync(smoke) ? JSON.parse(readFileSync(smoke, 'utf8')) : null;
-  if (!r?.ran || Object.keys(r.summary?.events ?? {}).length === 0) throw new Error(`run the smoke stage for ${app} first and confirm hooks fire`);
+  if (!smokeGateOk(r)) throw new Error(`run the smoke stage for ${app} first: it must exit 0, parse its stream, record no model error, and fire hooks`);
 }
 
 interface Saved {
@@ -68,7 +68,7 @@ function analyze(s: Scenario, lab: LabRepo, labName: string, rawDir: string, sav
   const scan = withT ? scanTranscript(withT.transcriptPath!, withT.cwd, lab.root, { ...CANARY })
     : { scanned: false, reason: 'no transcript path or cwd in hook payloads', hits: {} };
   // Parsed tool outputs count as evidence only if the parser found some whenever post-tool hooks fired.
-  const toolOutputs = view.parsed && (view.toolOutputs.length > 0 || !records.some(isPost)) ? view.toolOutputs : null;
+  const toolOutputs = view.parsed && view.modelError === undefined && (view.toolOutputs.length > 0 || !records.some(isPost)) ? view.toolOutputs : null;
   const configured = configuredEvents(app, s.plan(basePlan(log)));
   return {
     scenario: s.id, title: s.title, stage: s.stage, app, version: saved.version, labName, ran: saved.launched,
@@ -78,10 +78,11 @@ function analyze(s: Scenario, lab: LabRepo, labName: string, rawDir: string, sav
     configured, expects: s.expects[app],
     unsupportedEvents: diagnoseHooks(`${stderr}\n${stdout}`.split('\n').filter((l) => DIAG.test(l)), configured),
     streamParsed: view.parsed,
+    modelError: view.modelError === undefined ? null : redactPaths(view.modelError),
     resultEvidence: scan.scanned ? 'transcript' : toolOutputs !== null ? 'parsed tool output' : `none (${scan.reason})`,
     check: s.check({
       app, lab, reply: view.parsed ? view.reply : null, toolOutputs, records, setup: saved.setup,
-      triggered: saved.triggered, triggeredAt: saved.triggeredAt, proxy: saved.proxy,
+      modelError: view.modelError, triggered: saved.triggered, triggeredAt: saved.triggeredAt, proxy: saved.proxy,
       transcriptHits: scan.hits, transcriptScanned: scan.scanned, transcriptPath: scan.scanned ? withT!.transcriptPath : null,
     }),
     sessionIds: [...new Set(records.map((r) => r.sessionId).filter(Boolean))],

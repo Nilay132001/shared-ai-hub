@@ -6,9 +6,19 @@ export interface RunEvidence {
   events: Record<string, { count: number; session: boolean }>;
   unsupported: string[];   // from diagnoseHooks over the run's stderr + stdout
   ran: boolean;            // the app was actually launched
+  modelFailed?: boolean;   // the model call failed: events that did not fire say nothing about the hooks
 }
 
-const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Cursor is launched by hand: a phase ran if it left a hook log or Nilay pasted its replies.
+export const cursorRan = (logExists: boolean, repliesPresent: boolean): boolean => logExists || repliesPresent;
+
+// The smoke result must show a clean run before core/long may spend budget.
+export function smokeGateOk(r: { ran?: boolean; exitCode?: number | null; streamParsed?: boolean; modelError?: string | null; summary?: { events?: object } } | null): boolean {
+  return !!r && r.ran === true && Object.keys(r.summary?.events ?? {}).length > 0
+    && r.exitCode === 0 && r.streamParsed === true && !r.modelError;
+}
+
+const esc =(s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const BAD = /\b(unknown|invalid|unsupported|unrecognized|unrecognised|not supported)\b/i;
 
 export function diagnoseHooks(lines: string[], events: string[]): string[] {
@@ -36,10 +46,13 @@ export function classifyHooks(configured: string[], runs: RunEvidence[]): Record
     if (flagged) { out[e] = { status: 'unsupported', reason: 'the app reported the event as unknown or invalid' }; continue; }
     if (ran.length === 0) { out[e] = { status: 'not-exercised', reason: 'no run launched' }; continue; }
     if (!anyFired) { out[e] = { status: 'config-error', reason: 'no hook fired in any launched run: configuration not loaded or rejected' }; continue; }
-    const expected = ran.filter((r) => firedAny(r) && r.expects.includes(e)).map((r) => r.scenario);
+    const expected = ran.filter((r) => !r.modelFailed && firedAny(r) && r.expects.includes(e)).map((r) => r.scenario);
+    const failed = ran.filter((r) => r.modelFailed && r.expects.includes(e)).map((r) => r.scenario);
     out[e] = expected.length > 0
       ? { status: 'untriggered', reason: `expected in ${expected.join(', ')}, where other hooks fired` }
-      : { status: 'not-exercised', reason: 'no run with working hooks was designed to trigger it' };
+      : failed.length > 0
+        ? { status: 'not-exercised', reason: `model call failed in ${failed.join(', ')}, so the event could not be triggered` }
+        : { status: 'not-exercised', reason: 'no run with working hooks was designed to trigger it' };
   }
   return out;
 }

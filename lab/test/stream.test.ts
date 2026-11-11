@@ -34,6 +34,23 @@ test('non-string tool content and codex result are stringified into toolOutputs'
   assert.ok(x.toolOutputs.some((o) => o.includes('SECRET')));
 });
 
+test('claude: an is_error result is a model error, not a reply', () => {
+  const v = parseStream('claude', lines({ type: 'result', subtype: 'success', is_error: true, result: 'Failed to authenticate' }));
+  assert.equal(v.reply, null);
+  assert.equal(v.parsed, true);
+  assert.equal(v.modelError, 'Failed to authenticate');
+  assert.equal(parseStream('claude', lines({ type: 'result', is_error: false, result: 'ok' })).modelError, undefined);
+});
+
+test('codex: turn.failed is a model error unless a reply was produced', () => {
+  const failed = parseStream('codex', lines({ type: 'turn.failed', error: { message: 'unauthorized' } }));
+  assert.equal(failed.reply, null);
+  assert.equal(failed.modelError, 'unauthorized');
+  const ok = parseStream('codex', lines({ type: 'error', message: 'reconnecting' }, { type: 'item.completed', item: { type: 'agent_message', text: 'done' } }));
+  assert.equal(ok.modelError, undefined);
+  assert.equal(ok.reply, 'done');
+});
+
 test('unrecognised output is not parsed', () => {
   assert.equal(parseStream('codex', 'plain text\n{"type":"other"}').parsed, false);
 });

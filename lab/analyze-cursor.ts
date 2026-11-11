@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readLog } from './lib/record.ts';
 import { summarize } from './lib/analysis.ts';
+import { cursorRan } from './lib/classify.ts';
 import { evaluateProbe, isPre } from './lib/probes.ts';
 import { DEFAULT_LAB_ROOT, checkLabDir, validateToken } from './lib/paths.ts';
 import { CANARY, remoteRef, type LabRepo } from './make-lab-repo.ts';
@@ -66,7 +67,7 @@ function cursorVersion(): string {
 
 const out = {
   scenario: `cursor-${phase}`, stage: phase === 'smoke' ? 'smoke' : 'core', app: 'cursor', labName: 'cursor-lab',
-  ran: existsSync(logFile),
+  ran: cursorRan(existsSync(logFile), replies !== null), // a phase that ran with zero hooks is a config-error finding, not not-exercised
   version: cursorVersion(),
   summary: summarize(records), corruptLines: corrupt, configured: configuredEvents('cursor', cursorPlan(phase, '', '')),
   expects: CURSOR_EXPECTS[phase], unsupportedEvents: [], check: checks,

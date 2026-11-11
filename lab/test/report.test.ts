@@ -22,6 +22,13 @@ test('matrix shows status classes with durations, verdicts, and over-budget benc
   assert.match(md, /node-recorder .*p99 70 ms/);
 });
 
+test('a failed model call shows not-exercised, not untriggered', () => {
+  const r = { ...mk('claude', 'H13', { SessionStart: 1 }, {}, ['SessionStart', 'Stop']), modelError: 'Failed to authenticate' };
+  const md = renderMatrix([r], []);
+  assert.match(md, /\| SessionStart \| confirmed/);
+  assert.match(md, /\| Stop \| not-exercised \|/);
+});
+
 test('matrix tolerates minimal analysis-error results and shows survivors', () => {
   const broken = {
     scenario: 'H9', title: 'broken', stage: 'core', app: 'claude', version: 'v', labName: 'lab', ran: true, analysisError: 'boom',

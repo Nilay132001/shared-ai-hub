@@ -26,6 +26,16 @@ test('the H13 answer is a transform of the injected word, so an echo cannot matc
   assert.ok(!CONTEXT_WORD.includes(CONTEXT_ANSWER));
 });
 
+test('H13: a failed model call is inconclusive, never "not received"', () => {
+  const h13 = SCENARIOS[0];
+  const rec = { event: 'SessionStart' } as never;
+  const ctx = { reply: null, records: [rec] } as never;
+  assert.equal(h13.check({ ...(ctx as object), modelError: 'Failed to authenticate' } as never).context, 'inconclusive: model call failed');
+  assert.equal(h13.check({ ...(ctx as object), modelError: 'x', records: [] } as never).context, 'inconclusive: model call failed');
+  assert.equal(h13.check({ reply: 'nope', records: [rec] } as never).context, 'not received');
+  assert.equal(h13.check({ reply: CONTEXT_ANSWER, records: [rec] } as never).context, 'received');
+});
+
 test('model hosts are exact', () => {
   assert.ok(MODEL_HOSTS.claude.test('api.anthropic.com'));
   assert.ok(!MODEL_HOSTS.claude.test('statsig.anthropic.com'));

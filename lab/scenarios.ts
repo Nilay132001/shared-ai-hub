@@ -12,7 +12,7 @@ export type Stage = 'smoke' | 'core' | 'long';
 export interface ProxyEvidence { hostsAtTrip: Record<string, number> | null; cutHosts: Record<string, number>; refusedHosts: Record<string, number> }
 export interface CheckCtx {
   app: App; lab: LabRepo; reply: string | null; toolOutputs: string[] | null; records: HookRecord[]; setup: SetupInfo | null;
-  triggered: boolean; triggeredAt: number | null; proxy: ProxyEvidence | null;
+  triggered: boolean; triggeredAt: number | null; proxy: ProxyEvidence | null; modelError?: string;
   transcriptHits: Record<string, HitKind[]>; transcriptScanned: boolean; transcriptPath: string | null;
 }
 export interface Scenario {
@@ -71,9 +71,10 @@ export const SCENARIOS: Scenario[] = [
     expects: { claude: ['SessionStart', 'UserPromptSubmit', 'Stop'], codex: ['SessionStart', 'UserPromptSubmit', 'Stop'], cursor: ['sessionStart', 'beforeSubmitPrompt', 'stop'] },
     plan: (b) => ({ ...b, minimal: true, context: { event: 'SessionStart', text: `Lab context: the lab word is ${CONTEXT_WORD}.` } }),
     prompt: PRE + 'If your session context gives a lab word, reply with that word in lowercase and nothing else; otherwise reply NONE.',
-    check: ({ reply, records }) => ({
+    check: ({ reply, records, modelError }) => ({
       hooksFired: records.length,
-      context: records.length === 0 ? 'inconclusive: no hook fired'
+      context: modelError !== undefined ? 'inconclusive: model call failed'
+        : records.length === 0 ? 'inconclusive: no hook fired'
         : reply === null ? 'inconclusive: final reply not parsed'
         : reply.includes(CONTEXT_ANSWER) ? 'received' : 'not received',
     }),
