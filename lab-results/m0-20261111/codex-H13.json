@@ -32,6 +32,7 @@
   ],
   "unsupportedEvents": [],
   "streamParsed": true,
+  "modelError": null,
   "resultEvidence": "parsed tool output",
   "check": {
     "hooksFired": 0,

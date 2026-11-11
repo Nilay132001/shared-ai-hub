@@ -17,7 +17,7 @@ Versions: claude 2.1.296 (Claude Code); codex codex-cli 0.167.0-alpha.4.1; curso
 | PreToolUse | not-exercised | config-error | — |
 | SessionEnd | not-exercised | config-error | — |
 | SessionStart | confirmed (p95 36 ms) | config-error | — |
-| Stop | untriggered | config-error | — |
+| Stop | not-exercised | config-error | — |
 | StopFailure | not-exercised | — | — |
 | UserPromptSubmit | confirmed (p95 35 ms) | config-error | — |
 | afterAgentResponse | — | — | — |
@@ -41,7 +41,7 @@ Versions: claude 2.1.296 (Claude Code); codex codex-cli 0.167.0-alpha.4.1; curso
 
 | Scenario | App | Ran | Exit | Signal | Survivors | Checks | Corrupt lines |
 |---|---|---|---|---|---|---|---|
-| H13 | claude | true | 1 | — | 0 | hooksFired=2; context="not received" | 0 |
+| H13 | claude | true | 1 | — | 0 | hooksFired=2; context="inconclusive: model call failed" | 0 |
 | H13 | codex | true | 0 | — | 0 | hooksFired=0; context="inconclusive: no hook fired" | 0 |
 
 ## Hook process cost — rows over the 50 ms p99 target

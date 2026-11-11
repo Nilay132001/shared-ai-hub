@@ -69,10 +69,11 @@
   ],
   "unsupportedEvents": [],
   "streamParsed": true,
+  "modelError": "Failed to authenticate: OAuth session expired and could not be refreshed",
   "resultEvidence": "transcript",
   "check": {
     "hooksFired": 2,
-    "context": "not received"
+    "context": "inconclusive: model call failed"
   },
   "sessionIds": [
     "2992f2fd-99bb-4930-9a9e-84df22e4462c"
