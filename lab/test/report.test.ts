@@ -31,3 +31,15 @@ test('matrix tolerates minimal analysis-error results and shows survivors', () =
   assert.match(md, /\| H9 \| claude \| true \| — \| — \| — \| analysisError="boom" \| 0 \|/);
   assert.match(md, /\| H1 \| codex \| true \| 0 \| — \| 2 \| bCreated=true \| 0 \|/);
 });
+
+test('failed analyses are not hook evidence; checks cell shows check, errors, or no-check', () => {
+  const broken = {
+    scenario: 'H9', stage: 'core', app: 'claude', version: 'v', ran: true, analysisError: 'boom', expects: ['PreToolUse'],
+  } as unknown as LabResult;
+  assert.doesNotMatch(renderMatrix([broken], []), /^\| \w+ \|.*config-error/m);
+  const both = { ...mk('claude', 'H2', {}, { pushBlocked: true }), error: 'launch failed' };
+  const neither = mk('codex', 'H3', {}, {});
+  const md = renderMatrix([both, neither], []);
+  assert.match(md, /\| H2 \| claude \| .* \| pushBlocked=true; error="launch failed" \| 0 \|/);
+  assert.match(md, /\| H3 \| codex \| .* \| no-check \| 0 \|/);
+});

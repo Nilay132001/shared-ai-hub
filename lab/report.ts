@@ -19,9 +19,14 @@ export interface LabResult {
 
 const APPS: App[] = ['claude', 'codex', 'cursor'];
 
+function checksCell(r: LabResult): string {
+  const entries = Object.entries({ ...(r.check ?? {}), ...(r.analysisError ? { analysisError: r.analysisError } : {}), ...(r.error ? { error: r.error } : {}) });
+  return entries.length ? entries.map(([k, v]) => `${k}=${JSON.stringify(v)}`).join('; ').replace(/\|/g, '\\|') : 'no-check';
+}
+
 export function renderMatrix(results: LabResult[], bench: BenchRow[]): string {
   const eventsOf = (r: LabResult): NonNullable<LabResult['summary']>['events'] => r.summary?.events ?? {};
-  const evidence = (app: App): RunEvidence[] => results.filter((r) => r.app === app).map((r) => ({
+  const evidence = (app: App): RunEvidence[] => results.filter((r) => r.app === app && !r.analysisError).map((r) => ({
     scenario: r.scenario, expects: r.expects ?? [], unsupported: r.unsupportedEvents ?? [], ran: r.ran,
     events: Object.fromEntries(Object.entries(eventsOf(r)).map(([e, s]) => [e, { count: s.count, session: s.session }])),
   }));
@@ -42,7 +47,7 @@ export function renderMatrix(results: LabResult[], bench: BenchRow[]): string {
     '## Scenario verdicts (inconclusive, invalid and denied-no-result-evidence are not passes)', '',
     '| Scenario | App | Ran | Exit | Signal | Survivors | Checks | Corrupt lines |', '|---|---|---|---|---|---|---|---|',
     ...results.map((r) => `| ${r.scenario} | ${r.app} | ${r.ran} | ${r.exitCode ?? '—'} | ${r.signal ?? '—'} | ${r.survivors ?? '—'} | ${
-      Object.entries(r.check ?? { analysisError: r.analysisError }).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join('; ').replace(/\|/g, '\\|')} | ${r.corruptLines ?? 0} |`), '',
+      checksCell(r)} | ${r.corruptLines ?? 0} |`), '',
     '## Hook process cost — rows over the 50 ms p99 target', '',
     ...bench.filter((b) => !b.meets50msP99).map((b) => `- ${b.runtime} payload ${b.payloadBytes} B × ${b.concurrency} concurrent: p50 ${b.p50} ms, p95 ${b.p95} ms, p99 ${b.p99} ms, max ${b.max} ms`),
     ...(bench.every((b) => b.meets50msP99) ? ['- none'] : []), '',
