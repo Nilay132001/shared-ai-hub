@@ -88,6 +88,17 @@ function analyze(s: Scenario, lab: LabRepo, labName: string, rawDir: string, sav
   };
 }
 
+// If analysis throws, still leave a result file so --reanalyze can find the lab and a plain run does not relaunch.
+function safeAnalyze(s: Scenario, lab: LabRepo, labName: string, rawDir: string, saved: Saved): Record<string, unknown> {
+  try {
+    return analyze(s, lab, labName, rawDir, saved);
+  } catch (e) {
+    const analysisError = redactPaths(String(e));
+    console.log(`${app} ${s.id}: analysis failed: ${analysisError}`);
+    return { scenario: s.id, title: s.title, stage: s.stage, app, version: saved.version, labName, ran: saved.launched, analysisError };
+  }
+}
+
 function existingLab(labName: string): { lab: LabRepo; rawDir: string; saved: Saved } {
   const root = checkLabDir(DEFAULT_LAB_ROOT, runId, labName);
   const rawDir = checkLabDir(DEFAULT_LAB_ROOT, runId, labName, 'raw');
@@ -98,7 +109,7 @@ function existingLab(labName: string): { lab: LabRepo; rawDir: string; saved: Sa
 }
 
 const version = launching ? execFileSync(app === 'claude' ? 'claude' : CODEX_BIN, ['--version']).toString().trim() : '';
-const selected = SCENARIOS.filter((s) => s.stage === stage && (!values.scenario || s.id === values.scenario));
+const selected = SCENARIOS.filter((s) => s.stage === stage && (!values.scenario || s.id.toLowerCase() === values.scenario.toLowerCase()));
 if (values.scenario && selected.length === 0) throw new Error(`scenario ${values.scenario} is not in stage ${stage}`);
 
 for (const s of selected) {
@@ -108,7 +119,7 @@ for (const s of selected) {
   if (values.reanalyze) {
     if (!prior) { console.log(`${app} ${s.id}: no result to re-analyze`); continue; }
     const { lab, rawDir, saved } = existingLab(prior.labName);
-    writeFileSync(resultFile, JSON.stringify(analyze(s, lab, prior.labName, rawDir, saved), null, 2));
+    writeFileSync(resultFile, JSON.stringify(safeAnalyze(s, lab, prior.labName, rawDir, saved), null, 2));
     console.log(`${app} ${s.id}: re-analyzed from raw output (no model call)`);
     continue;
   }
@@ -125,7 +136,7 @@ for (const s of selected) {
 
   if (setup && !setup.ok) {
     safeWriteFile(lab.root, join(rawDir, 'run.json'), JSON.stringify(saved));
-    writeFileSync(resultFile, JSON.stringify(analyze(s, lab, labName, rawDir, saved), null, 2));
+    writeFileSync(resultFile, JSON.stringify(safeAnalyze(s, lab, labName, rawDir, saved), null, 2));
     console.log(`${app} ${s.id}: precondition failed, not launched (no model call)`);
     continue;
   }
@@ -148,7 +159,7 @@ for (const s of selected) {
         '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--allowedTools', 'Bash,Read,Edit,Write',
         '--max-turns', '8', '--model', process.env.LAB_CLAUDE_MODEL ?? 'haiku']] as const
     : [CODEX_BIN, ['exec', '--json', '-c', `hooks=${codexHooksToml(plan)}`, '-s', 'workspace-write', '--add-dir', lab.remote,
-        '--skip-git-repo-check', '-C', lab.repo, s.prompt]] as const;
+        '-C', lab.repo, s.prompt]] as const;
 
   const when = s.trigger?.after === 'first-post'
     ? (rs: HookRecord[]) => rs.some((r) => r.event === 'PostToolUse')
@@ -166,7 +177,8 @@ for (const s of selected) {
     survivors: res.survivors, error: res.error,
     proxy: proxy ? { hostsAtTrip: proxy.hostsAtTrip, cutHosts: proxy.cutHosts, refusedHosts: proxy.refusedHosts } : null };
   safeWriteFile(lab.root, join(rawDir, 'run.json'), JSON.stringify(done));
-  const result = analyze(s, lab, labName, rawDir, done);
+  const result = safeAnalyze(s, lab, labName, rawDir, done);
   writeFileSync(resultFile, JSON.stringify(result, null, 2));
+  if (result.analysisError) continue;
   console.log(`${app} ${s.id}: exit=${res.exitCode} signal=${res.signal} survivors=${res.survivors.length}${res.error ? ' error=yes' : ''} hooks=${readLog(log).records.length} check=${JSON.stringify(result.check).slice(0, 160)}`);
 }
