@@ -4,12 +4,15 @@ Source: ~/Developer/claudegpt-companion, companiond/, commit 4acadfbc9810596dfe0
 Copied byte-for-byte; never edited here. The Companion repository was not modified (`git status --porcelain` empty
 before and after). Companion's own tests for these modules are copied alongside and run in this repo's check.
 
-Excluded and why:
-- src/jail/redactor.ts, src/jail/redact.ts and test/jail/redactor.test.ts. The Companion test "the jail's injection point
-  is the redactor, and every jail context uses it" scans every file in src/jail/ for a `redact: redactToolOutput`
-  assignment, which lives in jail/main.ts (jail code, out of scope and not copied). Here it fails with
-  `AssertionError: main.ts sets redact: redactToolOutput` (redactor.test.ts:197). redact.ts imports redactor.ts, so it is
-  excluded with it.
+Excluded and why: none
+
+Redactor tests: Companion's test/jail/redactor.test.ts is vendored as test/jail/redactor.companion-test.ts (same bytes,
+renamed so scripts/check.sh does not auto-discover it). It runs only through packages/core/test/vendor-redactor.test.ts,
+which skips exactly one test, "the jail's injection point is the redactor, and every jail context uses it". That test
+scans every file in src/jail/ for a `redact: redactToolOutput` assignment, which lives in jail/main.ts (jail code, out
+of scope, not vendored), so it fails here. The wrapper asserts exit 0 and 0 failures with the skip, that the skip removes exactly one test (this Node drops
+skip-pattern matches from the TAP totals instead of reporting them as skipped), and that without the skip that title is
+the only failure.
 
 | File | sha256 |
 |---|---|
@@ -21,6 +24,9 @@ Excluded and why:
 | src/transcript/tail.ts | 12f884e59af76594f50e8413389d502a87ab43eeb1b9f845be2511c388cfa9c4 |
 | src/transcript/reader.ts | d1fb3dee2cc85f13bb5cc23f0b1abe4dd4d5ad6b6fc497018ec08ccd059c8f96 |
 | src/transcript/subagents.ts | 2a528034a98424e8771c70b344cbba501f1812c10f412c773123dd65dcaacc96 |
+| src/jail/redactor.ts | 3acd602be08b1f6b5508c9b46ccd095c1c3bdb9dcaa16117daef134f5a364d60 |
+| src/jail/redact.ts | ef680c65a0d87fe3019b58dff9b0c676184bf72ff8ab917f0ed9ac4b164527ad |
+| test/jail/redactor.companion-test.ts | c8b0804b566e2676c4e6b07be3a591a62fdd934cbf26183d2c798abad420b3f2 |
 | src/jail/denyList.ts | 1926054f619419349e56b7ffcd59e718702c46bf65a50e8edf4d07ce942b5ee2 |
 | src/jail/fold.ts | ac88fcd83e270602876ccdf6c3f9044ebc4585346a14e543776f84186e0a7755 |
 | src/git/safeGit.ts | 228c215b8c283f678cbd5793552f124c690155be4c1de1a4451652b7d5473312 |
