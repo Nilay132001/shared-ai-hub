@@ -46,11 +46,19 @@ export function ulidTime(id: string): number {
   return t;
 }
 
-export const worktreeId = (path: string): WorktreeId => sha256(realpathSync(path)) as WorktreeId;
+export const worktreeId = (path: string): WorktreeId => sha256(realpathSync.native(path)) as WorktreeId;
 
 export type EventSource = { recordId: string } | { hookSeq: number };
 
 export function eventId(app: App, sessionId: string, source: EventSource): EventId {
-  const tail = 'recordId' in source ? `record:${source.recordId}` : `hook:${source.hookSeq}`;
+  if (sessionId.includes('\0')) throw new Error('eventId: sessionId must not contain NUL');
+  let tail: string;
+  if ('recordId' in source) {
+    if (source.recordId.includes('\0')) throw new Error('eventId: recordId must not contain NUL');
+    tail = `record:${source.recordId}`;
+  } else {
+    if (!Number.isSafeInteger(source.hookSeq) || source.hookSeq < 0) throw new Error(`eventId: invalid hookSeq ${source.hookSeq}`);
+    tail = `hook:${source.hookSeq}`;
+  }
   return sha256(`${app}\0${sessionId}\0${tail}`) as EventId;
 }

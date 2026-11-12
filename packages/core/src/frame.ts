@@ -8,6 +8,7 @@ const hex8 = (n: number) => (n >>> 0).toString(16).padStart(8, '0');
 const CRC = /^[0-9a-f]{8}$/;
 
 export function encodeFrame(value: object): string {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('encodeFrame: value must be a plain object');
   const json = JSON.stringify(value);
   if (json === undefined) throw new Error('encodeFrame: value is not JSON-serialisable');
   return `${json}\t${hex8(crc32(json))}\n`;

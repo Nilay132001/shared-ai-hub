@@ -16,7 +16,7 @@ const KV = /^([a-z_]+)\s*=\s*(.+)$/;
 const STR = /^"((?:[^"\\]|\\.)*)"$/;
 
 const unescape = (s: string) => s.replace(/\\(["\\])/g, '$1');
-const canonical = (p: string): string => { try { return realpathSync(p); } catch { return resolve(p); } };
+const canonical = (p: string): string => { try { return realpathSync.native(p); } catch { return resolve(p); } };
 
 function parseValue(raw: string): string | string[] | boolean | undefined {
   const v = raw.trim();

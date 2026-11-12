@@ -21,6 +21,13 @@ test('a listed repo gets its policy; defaults fill optional keys', () => {
   assert.deepEqual(policyFor(cfg, '/r/b'), { access: 'open', providers: [], crossProjectReads: false });
 });
 
+test('cross_project_reads true and false parse into crossProjectReads', () => {
+  const cfg = parseProjectsToml('[projects."/r/a"]\naccess = "open"\ncross_project_reads = true\n\n[projects."/r/b"]\naccess = "open"\ncross_project_reads = false\n');
+  assert.deepEqual(cfg.errors, []);
+  assert.equal(policyFor(cfg, '/r/a').crossProjectReads, true);
+  assert.equal(policyFor(cfg, '/r/b').crossProjectReads, false);
+});
+
 for (const [name, text] of [
   ['bad access value', '[projects."/r/a"]\naccess = "public"\n'],
   ['unknown key', '[projects."/r/a"]\naccess = "open"\ncolour = "red"\n'],

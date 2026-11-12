@@ -49,6 +49,16 @@ test('decodeFrames counts corrupt lines by reason and keeps the good ones', () =
   assert.deepEqual(r.reasons, { 'bad-crc': 1, truncated: 1 });
 });
 
+test('encodeFrame matches the M0 lab encoder byte for byte', () => {
+  assert.equal(encodeFrame(sample), encodeLine(sample));
+});
+
+test('encodeFrame rejects arrays and non-objects', () => {
+  assert.throws(() => encodeFrame([1] as unknown as object), /plain object/);
+  assert.throws(() => encodeFrame(null as unknown as object), /plain object/);
+  assert.throws(() => encodeFrame('s' as unknown as object), /plain object/);
+});
+
 test('reads M0 lab hook logs unchanged (same wire format)', () => {
   const r = decodeFrame(encodeLine(sample));
   assert.equal(r.ok, true);
