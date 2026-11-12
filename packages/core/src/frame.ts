@@ -19,7 +19,8 @@ export function decodeFrame<T = unknown>(line: string): Decoded<T> {
   if (l === '') return { ok: false, reason: 'empty' };
   const i = l.lastIndexOf('\t');
   if (i < 0 || !CRC.test(l.slice(i + 1))) {
-    // a tab followed by a full 8-hex CRC is required; anything shorter is a cut-off line
+    // a full 8-hex CRC after the last tab is required. A tab followed by 0-7 lowercase hex digits is a CRC cut off
+    // mid-write (bad-crc); anything else (no tab, or a tail that is not hex-only or is too long) is truncated.
     return i >= 0 && /^[0-9a-f]{0,7}$/.test(l.slice(i + 1)) ? { ok: false, reason: 'bad-crc' } : { ok: false, reason: 'truncated' };
   }
   const json = l.slice(0, i);

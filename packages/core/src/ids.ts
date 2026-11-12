@@ -50,8 +50,10 @@ export const worktreeId = (path: string): WorktreeId => sha256(realpathSync.nati
 
 export type EventSource = { recordId: string } | { hookSeq: number };
 
-export function eventId(app: App, sessionId: string, source: EventSource): EventId {
+export function eventId(app: App, sessionId: string, event: string, source: EventSource): EventId {
   if (sessionId.includes('\0')) throw new Error('eventId: sessionId must not contain NUL');
+  if (event === '') throw new Error('eventId: event must not be empty');
+  if (event.includes('\0')) throw new Error('eventId: event must not contain NUL');
   let tail: string;
   if ('recordId' in source) {
     if (source.recordId.includes('\0')) throw new Error('eventId: recordId must not contain NUL');
@@ -60,5 +62,5 @@ export function eventId(app: App, sessionId: string, source: EventSource): Event
     if (!Number.isSafeInteger(source.hookSeq) || source.hookSeq < 0) throw new Error(`eventId: invalid hookSeq ${source.hookSeq}`);
     tail = `hook:${source.hookSeq}`;
   }
-  return sha256(`${app}\0${sessionId}\0${tail}`) as EventId;
+  return sha256(`${app}\0${sessionId}\0${event}\0${tail}`) as EventId;
 }

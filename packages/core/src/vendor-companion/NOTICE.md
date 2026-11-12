@@ -2,7 +2,8 @@
 
 Source: ~/Developer/claudegpt-companion, companiond/, commit 4acadfbc9810596dfe0244f74978cfd3baef0fac, copied 2026-11-11.
 Copied byte-for-byte; never edited here. The Companion repository was not modified (`git status --porcelain` empty
-before and after). Companion's own tests for these modules are copied alongside and run in this repo's check.
+before and after). Companion's own tests for these modules (every test file that exists for them, including test/claude/readFs.test.ts) are
+copied alongside and run in this repo's check; modules with no Companion test of their own have none here.
 
 Excluded and why: none
 
@@ -32,6 +33,7 @@ the only failure.
 | src/git/safeGit.ts | 228c215b8c283f678cbd5793552f124c690155be4c1de1a4451652b7d5473312 |
 | src/git/configGate.ts | 31cc408151bb8035abc0dd025ee967c05f596e82c563c7f220a567b39bde60d3 |
 | src/worktree/resolver.ts | 583cf4a56aa95aaf1da441d5b8e40af88f42e4497eff137382b8a18ef75d722a |
+| test/claude/readFs.test.ts | 6660df10689d0bcc67c2593723aba3b42785d03b19481259d7eff87a5f0f2344 |
 | test/lineBuffer.test.ts | 38a9eac9e01ddae48116947e89ffa45f442139f37876ae9cfa665f3a75ee3788 |
 | test/transcript/parser.test.ts | e523e6c38b1bb596e7be52d4c5cfc3ea6f07cee6917bc76fc4e47af3079fc241 |
 | test/transcript/reader.test.ts | c96d611b7d652269cb4a65c7036d0780bc70afb5ac688847a2469268631ab6a9 |

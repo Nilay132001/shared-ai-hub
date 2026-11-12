@@ -1,7 +1,7 @@
 // packages/core/test/ids.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { eventId, ulid, ulidTime, worktreeId } from '../src/ids.ts';
@@ -46,20 +46,38 @@ test('worktreeId: same input → same id; symlinked path → same id; different 
   assert.throws(() => worktreeId(join(d, 'missing')));
 });
 
+test('worktreeId: a case-variant path gives the same id on a case-insensitive filesystem', (t) => {
+  const d = mkdtempSync(join(tmpdir(), 'aihub-ids-case-'));
+  mkdirSync(join(d, 'CaseProbe'));
+  if (!existsSync(join(d, 'caseprobe'))) { t.skip('case-sensitive filesystem'); return; }
+  mkdirSync(join(d, 'WorkTree'));
+  assert.equal(worktreeId(join(d, 'worktree')), worktreeId(join(d, 'WorkTree')));
+});
+
 test('eventId: deterministic per (app, session, source) and distinct otherwise', () => {
-  const a = eventId('claude', 's1', { recordId: 'r1' });
+  const a = eventId('claude', 's1', 'PreToolUse', { recordId: 'r1' });
   assert.match(a, /^[0-9a-f]{64}$/);
-  assert.equal(eventId('claude', 's1', { recordId: 'r1' }), a);
-  assert.notEqual(eventId('codex', 's1', { recordId: 'r1' }), a);
-  assert.notEqual(eventId('claude', 's2', { recordId: 'r1' }), a);
-  assert.notEqual(eventId('claude', 's1', { recordId: 'r2' }), a);
-  assert.notEqual(eventId('claude', 's1', { hookSeq: 1 }), eventId('claude', 's1', { recordId: '1' }));
-  assert.equal(eventId('cursor', 's', { hookSeq: 7 }), eventId('cursor', 's', { hookSeq: 7 }));
+  assert.equal(eventId('claude', 's1', 'PreToolUse', { recordId: 'r1' }), a);
+  assert.notEqual(eventId('codex', 's1', 'PreToolUse', { recordId: 'r1' }), a);
+  assert.notEqual(eventId('claude', 's2', 'PreToolUse', { recordId: 'r1' }), a);
+  assert.notEqual(eventId('claude', 's1', 'PreToolUse', { recordId: 'r2' }), a);
+  assert.notEqual(eventId('claude', 's1', 'PreToolUse', { hookSeq: 1 }), eventId('claude', 's1', 'PreToolUse', { recordId: '1' }));
+  assert.equal(eventId('cursor', 's', 'PreToolUse', { hookSeq: 7 }), eventId('cursor', 's', 'PreToolUse', { hookSeq: 7 }));
+});
+
+test('eventId: same (app, session, recordId) with different events gives different ids', () => {
+  const pre = eventId('claude', 's1', 'PreToolUse', { recordId: 'r1' });
+  const post = eventId('claude', 's1', 'PostToolUse', { recordId: 'r1' });
+  assert.notEqual(pre, post);
+  assert.equal(post, eventId('claude', 's1', 'PostToolUse', { recordId: 'r1' }));
+  assert.notEqual(eventId('claude', 's1', 'PreToolUse', { hookSeq: 3 }), eventId('claude', 's1', 'PostToolUse', { hookSeq: 3 }));
 });
 
 test('eventId: rejects NUL in ids and invalid hookSeq', () => {
-  assert.throws(() => eventId('claude', 's\0x', { recordId: 'r' }));
-  assert.throws(() => eventId('claude', 's', { recordId: 'r\0x' }));
-  for (const bad of [-1, 1.5, NaN, Infinity, 2 ** 53]) assert.throws(() => eventId('claude', 's', { hookSeq: bad }), `hookSeq ${bad}`);
-  assert.doesNotThrow(() => eventId('claude', 's', { hookSeq: 0 }));
+  assert.throws(() => eventId('claude', 's\0x', 'PreToolUse', { recordId: 'r' }));
+  assert.throws(() => eventId('claude', 's', 'PreToolUse', { recordId: 'r\0x' }));
+  for (const bad of [-1, 1.5, NaN, Infinity, 2 ** 53]) assert.throws(() => eventId('claude', 's', 'PreToolUse', { hookSeq: bad }), `hookSeq ${bad}`);
+  assert.throws(() => eventId('claude', 's', 'Pre\0Tool', { recordId: 'r' }));
+  assert.throws(() => eventId('claude', 's', '', { recordId: 'r' }));
+  assert.doesNotThrow(() => eventId('claude', 's', 'PreToolUse', { hookSeq: 0 }));
 });

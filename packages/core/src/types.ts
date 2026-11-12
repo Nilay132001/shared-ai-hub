@@ -26,7 +26,7 @@ export interface Provenance { kind: ProvenanceKind; source: SessionRef; recordId
 
 export interface HubEvent {
   v: 1;
-  id: EventId;                 // ids.eventId(app, sessionId, source)
+  id: EventId;                 // ids.eventId(app, sessionId, event, source)
   at: number;                  // epoch ms
   app: App;
   session: SessionRef;
