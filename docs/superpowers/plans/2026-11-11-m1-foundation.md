@@ -550,6 +550,11 @@ export function policyFor(cfg: ProjectsConfig, repoPath: string): ProjectPolicy 
   within one process even inside one millisecond); `ulidTime(id: string): number`;
   `worktreeId(path: string): WorktreeId` (= sha256 hex of `realpath(path)`; throws if the path does not exist);
   `type EventSource = { recordId: string } | { hookSeq: number }`;
+  > **Amended after the M1 final review (commit 9604e19):** the shipped signature is
+  > `eventId(app, sessionId, event, source)`, hashing `` `${app}\0${sessionId}\0${event}\0${tail}` ``, so the Pre and
+  > Post hooks of one tool call never share an id; it rejects an empty event and `\0` in any field. The code below is the
+  > original plan text.
+
   `eventId(app: App, sessionId: string, source: EventSource): EventId` (= sha256 hex of
   `` `${app}\0${sessionId}\0record:${recordId}` `` or `` `…\0hook:${hookSeq}` ``).
 
