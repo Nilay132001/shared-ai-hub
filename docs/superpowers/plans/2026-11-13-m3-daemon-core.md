@@ -21,7 +21,8 @@ lock exists), bind the RPC socket at once (so `ping`/`status` answer during star
 components in order (db → disk → ingest → reconciler); ingest runs in capped passes that yield to the event loop and
 the first reconcile tick is not awaited. Every DB write path commits its data and its source offset in one
 transaction, so a crash at any instant keeps a whole batch or none of it, and re-reading after a crash is harmless
-because event ids are primary keys. Logging never throws (a full disk drops log lines, it never crashes the daemon).
+because event ids are unique (`events.id UNIQUE`; `events` is append-only with an AUTOINCREMENT `seq` cursor).
+Logging never throws (a full disk drops log lines, it never crashes the daemon).
 Nothing in M3 deletes a file: stale sockets are replaced by `rename(2)`, and uninstall moves the plist into the hub's
 `backups/`.
 
@@ -97,6 +98,9 @@ Published M3 contract: `contracts/m3-interfaces.md` (draft v2, same folder).
 | D19 | **Log size cap (Nilay 2026-11-13).** `logs/aihubd.log` is capped at 10 MiB: one "log size cap reached" line, then every later line is dropped and counted (`logDropped`, `logCapped` in `status`). No rotation, nothing deleted; rotation is decided before M15. `launchd.out.log`/`launchd.err.log` only receive one line per start, so the restart guard bounds them too | Same ruling; a drop counter instead of rotation keeps the no-deletion rule |
 | D20 | **Configurable disk thresholds (Nilay 2026-11-13).** `config/daemon.json` = `{"v": 1, "diskThresholds": {…}}` (any subset of the `DiskThresholds` keys; strict: unknown keys or non-positive values refuse the start), overridden as a whole by `AIHUB_DISK_THRESHOLDS`; defaults as D11 | "Use the proposed configurable disk thresholds initially." |
 | D21 | **Installed-copy architecture (Nilay 2026-11-13: "Keep the installed-copy architecture for the daemon").** `aihub daemon install` copies `packages/{core,daemon}/src` (`.ts` only, no tests, no vendored Companion tree) into `<hub home>/app/<16-hex content hash>/` (staging dir + rename) and the plist runs `<app>/packages/daemon/src/main.ts` with the `node` that ran the install. Same sources → same directory (idempotent); new sources → a new directory (the old one is kept, never deleted) | Moving, editing or cleaning up the repo checkout or a worktree never changes or breaks the running daemon |
+| D22 | **Component RPC registration (m3-interfaces v4, for M6+).** `DaemonComponent.rpc?: Record<string, RpcHandler>`; every method is named `<component name>.<verb>` (component names `^[a-z][a-z0-9-]*$`, verbs `^[a-z][a-zA-Z0-9-]*$`); registered as soon as the factory returns, answering `unavailable` until that component's `start()` has finished; a bad name, a duplicate method or a duplicate component name is a start failure (counted by the restart guard). `ping` and `status` stay reserved (a namespaced name contains a dot, so it can never shadow them) | Requested by the M6 planner (snapshot methods); agreed with the coordinator 2026-11-13 |
+| D23 | **`events` is append-only with a stable cursor.** v1 `events` = `seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, …`; triggers `events_no_update` / `events_no_delete` abort every UPDATE and DELETE, and `PRAGMA recursive_triggers = ON` (set by `openDb`) makes an `INSERT OR REPLACE` conflict fire the DELETE trigger too. Dedupe stays `INSERT OR IGNORE` on the unique `id`. Consumers read `WHERE seq > ? ORDER BY seq` and keep their cursor in `ingest_offsets` (M6: key `snapshots:events`) | An implicit rowid may be renumbered by VACUUM and a deleted maximum rowid can be reused; AUTOINCREMENT never reuses or renumbers. Changing v1 now (M3 not implemented yet) is cheaper than a migration after M6 starts (coordinator 2026-11-13) |
+| D24 | **Migration-append rule.** A released migration is never edited; a later milestone appends `{version: previous + 1, sql}` (the next free number when it is implemented, recorded in its contract), adds `test/fixtures/schema-v<N>.sql` as its golden and a migrate-up test from the previous golden. A test enforces versions 1, 2, 3, … without gaps, each with a golden file | Several milestones (M4, M5, M6) may add migrations; numbering is decided at implementation time, not in plans |
 | D17 | Ingest runs in passes of ≤ 2000 lines, continuing on the next event-loop turn (`setImmediate`) while a backlog remains; the first pass and the first reconcile tick are not awaited by `start()` | A large backlog (downtime, inode reset, unrotated spool) never blocks `ping`/`status` past the client's 2 s timeout (review I7). Measured: first ping 157–181 ms after spawn, max status latency 140 ms during a 100 k-line backlog |
 
 ## Dependencies
@@ -173,7 +177,8 @@ No existing file is modified. `scripts/check.sh` already discovers every `*.test
   - `rpcCall(socketPath, method, params?, timeoutMs?): Promise<unknown>` (rejects with `RpcCallError{code}`; codes
     include `timeout`, `bad-reply`, errno names).
   - `startDaemon({home, now?, components?, restartPolicy?, resetRestartGuard?, logMaxBytes?}): Promise<DaemonHandle>`
-    (throws `AlreadyRunningError` or `CrashLoopError`); `DaemonComponent {name, start, stop, status}`;
+    (throws `AlreadyRunningError` or `CrashLoopError`); `DaemonComponent {name, start, stop, status, rpc?}`;
+    `registerComponentRpc(components, handlers, isStarted)` (D22);
     `DaemonContext {paths, log, now}`; `DAEMON_VERSION`. `status` = `{version, pid, state: starting|running|stopping,
     startedAt, uptimeMs, home, logDropped, logCapped, restartGuard: {uncleanInWindow, limit, windowMs}, components}`.
   - `aihubd [--reset-restart-guard]` = `node packages/daemon/src/main.ts`; exit 0 after SIGTERM/SIGINT, 3 if already
@@ -331,7 +336,8 @@ test('client: a reply that is not JSON rejects with bad-reply instead of throwin
 
 - [ ] **Step 3: Write the failing daemon tests** (start twice → second exits 3; socket 0600; kill -9 recovery; five
 racing starts; restart guard trips after 5 real kill -9 crashes with one log line and recovers with
-`--reset-restart-guard`; configuration error exits 0 under launchd)
+`--reset-restart-guard`; configuration error exits 0 under launchd; component RPC `<name>.<verb>` methods are
+`unavailable` before start and served after; bad names fail registration and count as an unclean start)
 
 **File: `packages/daemon/test/daemon.test.ts`**
 
@@ -340,6 +346,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { daemonPaths, MAX_SOCKET_PATH_BYTES } from '../src/daemon-paths.ts';
+import { registerComponentRpc, startDaemon } from '../src/daemon.ts';
+import type { DaemonComponent } from '../src/daemon.ts';
+import { RpcCallError } from '../src/client.ts';
 import { rpcCall } from '../src/client.ts';
 import { spawnDaemon, tempHome, waitForPing } from './helpers.ts';
 
@@ -455,6 +464,48 @@ test('a configuration error under launchd exits 0 (no respawn loop); without lau
   assert.match(a.stderr(), /configuration error/);
   const b = spawnDaemon(longHome);
   assert.equal(await b.exited, 1);
+});
+
+const fake = (name: string, rpc: DaemonComponent['rpc'], start: () => Promise<void> = async () => {}): DaemonComponent =>
+  ({ name, start, stop() {}, status: () => ({}), rpc });
+
+test('component RPC: `<name>.<verb>` methods are served after start, `unavailable` before, `unknown-method` otherwise', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const home = tempHome();
+  const p = daemonPaths(home);
+  const starting = startDaemon({ home, components: () => [fake('demo', { 'demo.echo': (x) => ({ echo: x }) }, () => gate)] });
+  await waitForPing(p.socket);
+  await assert.rejects(rpcCall(p.socket, 'demo.echo', { a: 1 }), (e: unknown) => e instanceof RpcCallError && e.code === 'unavailable');
+  await assert.rejects(rpcCall(p.socket, 'demo.nope'), (e: unknown) => e instanceof RpcCallError && e.code === 'unknown-method');
+  release();
+  const d = await starting;
+  try {
+    assert.deepEqual(await rpcCall(p.socket, 'demo.echo', { a: 1 }), { echo: { a: 1 } });
+    assert.equal(((await rpcCall(p.socket, 'ping')) as { pong: boolean }).pong, true, 'reserved methods still work');
+  } finally {
+    await d.stop();
+  }
+});
+
+test('component RPC names are validated: missing or wrong namespace, bad verb, duplicate method or component → registration fails', () => {
+  const reg = (cs: DaemonComponent[]) => registerComponentRpc(cs, { ping: () => 1, status: () => 2 }, () => true);
+  const h = () => 1;
+  assert.throws(() => reg([fake('demo', { echo: h })]), /must be named demo\.<verb>/);
+  assert.throws(() => reg([fake('demo', { 'other.echo': h })]), /must be named demo\.<verb>/);
+  assert.throws(() => reg([fake('demo', { 'demo.': h })]), /must be named/);
+  assert.throws(() => reg([fake('demo', { 'demo.a.b': h })]), /must be named/);
+  assert.throws(() => reg([fake('Demo', {})]), /component name/);
+  assert.throws(() => reg([fake('demo', {}), fake('demo', {})]), /duplicate component name/);
+  assert.throws(() => registerComponentRpc([fake('demo', { 'demo.x': h })], { 'demo.x': h }, () => true), /already registered/);
+  assert.doesNotThrow(() => reg([fake('snapshots', { 'snapshots.create': h, 'snapshots.list': h }), fake('disk', {})]));
+});
+
+test('a bad component RPC name is a start failure (counted by the restart guard), not a silent skip', async () => {
+  const home = tempHome();
+  await assert.rejects(startDaemon({ home, components: () => [fake('demo', { echo: () => 1 })] }), /must be named demo\.<verb>/);
+  const st = JSON.parse(readFileSync(daemonPaths(home).restartsFile, 'utf8')) as { attempts: { clean: boolean }[] };
+  assert.deepEqual(st.attempts.map((a) => a.clean), [false]);
 });
 ```
 
@@ -910,6 +961,9 @@ export function markCleanStop(file: string, pid: number): void {
 // and a backlog is ingested (`status` shows such components as {"state":"starting"}). Components are created by a
 // factory that runs only after the lock is held; their start() must not block for long (ingest and reconcile defer
 // their first pass). After the lock, the restart guard decides whether this start may proceed (crash-loop bound).
+// Components may expose RPC methods (`rpc`), named `<component name>.<verb>`. They are registered as soon as the factory
+// returns; until that component's start() has finished they answer `unavailable`. A bad or duplicate name is a start
+// failure. `ping` and `status` are reserved (they contain no dot, so a namespaced name can never shadow them).
 import type { Server } from 'node:net';
 import { acquireLock } from './lock.ts';
 import type { DaemonLock } from './lock.ts';
@@ -919,7 +973,7 @@ import { daemonPaths } from './daemon-paths.ts';
 import type { DaemonPaths } from './daemon-paths.ts';
 import { CrashLoopError, DEFAULT_RESTART_POLICY, guardStart, markCleanStop } from './restart-guard.ts';
 import type { GuardDecision, RestartPolicy } from './restart-guard.ts';
-import { listenRpc } from './rpc.ts';
+import { listenRpc, RpcError } from './rpc.ts';
 import type { RpcHandler } from './rpc.ts';
 
 export const DAEMON_VERSION = '0.3.0';
@@ -929,6 +983,32 @@ export interface DaemonComponent {
   start(): void | Promise<void>;
   stop(): void | Promise<void>;
   status(): Record<string, unknown>;
+  /** RPC methods this component serves, each named `<name>.<verb>` (e.g. `snapshots.create`). */
+  rpc?: Record<string, RpcHandler>;
+}
+
+const COMPONENT_NAME = /^[a-z][a-z0-9-]*$/;
+const RPC_VERB = /^[a-z][a-zA-Z0-9-]*$/;
+
+/** Register every component's RPC methods into `handlers` (validated; unavailable until the component has started). */
+export function registerComponentRpc(components: DaemonComponent[], handlers: Record<string, RpcHandler>, isStarted: (c: DaemonComponent) => boolean): void {
+  const names = new Set<string>();
+  for (const c of components) {
+    if (!COMPONENT_NAME.test(c.name)) throw new Error(`component name ${JSON.stringify(c.name)} must match ${COMPONENT_NAME}`);
+    if (names.has(c.name)) throw new Error(`duplicate component name ${c.name}`);
+    names.add(c.name);
+  }
+  for (const c of components) {
+    for (const [method, fn] of Object.entries(c.rpc ?? {})) {
+      const verb = method.startsWith(`${c.name}.`) ? method.slice(c.name.length + 1) : '';
+      if (!RPC_VERB.test(verb)) throw new Error(`component ${c.name}: RPC method ${JSON.stringify(method)} must be named ${c.name}.<verb>`);
+      if (Object.hasOwn(handlers, method)) throw new Error(`RPC method ${method} is already registered`);
+      handlers[method] = (params) => {
+        if (!isStarted(c)) throw new RpcError('unavailable', `${c.name} is not started yet`);
+        return fn(params);
+      };
+    }
+  }
 }
 export interface DaemonContext { paths: DaemonPaths; log: Logger; now: () => number }
 export interface DaemonOptions {
@@ -995,6 +1075,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   try {
     server = await listenRpc(paths.socket, paths.run, handlers);
     planned = opts.components?.({ paths, log, now }) ?? [];
+    registerComponentRpc(planned, handlers, (c) => started.has(c));
     for (const c of planned) {
       await c.start();
       started.add(c);
@@ -1060,12 +1141,12 @@ try {
 - [ ] **Step 9: Run the tests to verify they pass**
 
 Run: `node --test packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts packages/daemon/test/restart-guard.test.ts`
-Expected: `ℹ pass 21`, `ℹ fail 0`.
+Expected: `ℹ pass 24`, `ℹ fail 0`.
 
 - [ ] **Step 10: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 21 Node tests.
+Expected: exit 0; M1 baseline + 24 Node tests.
 
 - [ ] **Step 11: Commit**
 
@@ -1087,16 +1168,20 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 **Interfaces:**
 - Consumes: `tempHome()` from `test/helpers.ts` (Task 3.1).
 - Produces:
-  - `MIGRATIONS: readonly Migration[]` (`{version, sql}`), `SCHEMA_VERSION = 1`.
-  - `openDb(file, migrations?): DatabaseSync` (creates the dir 0700, WAL, `synchronous=FULL`, FK on, busy 5 s, migrates).
+  - `MIGRATIONS: readonly Migration[]` (`{version, sql}`), `SCHEMA_VERSION = 1`; migration-append rule (D24).
+  - `openDb(file, migrations?): DatabaseSync` (creates the dir 0700, WAL, `synchronous=FULL`, FK on,
+    `recursive_triggers` on, busy 5 s, migrates).
   - `migrate(db, migrations?): {from, to}`; `userVersion(db)`; `tx(db, fn)` (`BEGIN IMMEDIATE` … `COMMIT`; on error a
     `ROLLBACK` only if a transaction is still open, so SQLite's own rollback on `SQLITE_FULL` does not mask the original
     error — found by the real-`SQLITE_FULL` test in 3.5); `schemaSql(db)`; `SchemaTooNewError`.
-  - Tables (columns in the contract `m3-interfaces.md` §3): `sessions`, `events`, `records`, `records_fts` (+ triggers
+  - Tables (columns in the contract `m3-interfaces.md` §3): `sessions`, `events` (append-only: `seq INTEGER PRIMARY KEY
+    AUTOINCREMENT`, `id TEXT NOT NULL UNIQUE`, triggers `events_no_update`/`events_no_delete`, D23), `records`, `records_fts` (+ triggers
     `records_ai/ad/au`), `snapshots`, `tasks`, `items`, `leases` (with `heartbeat_at`, matching M2 lease v1), `audit`,
     `ingest_offsets`, `quarantine`.
 
-- [ ] **Step 1: Write the failing DB tests**
+- [ ] **Step 1: Write the failing DB tests** (incl. the append-only `events` rules: seq order = insert order, the
+duplicate-id dedupe path, UPDATE / DELETE / INSERT OR REPLACE rejected, seq survives VACUUM and a reopen; and the
+migration-append rule)
 
 **File: `packages/daemon/test/db.test.ts`**
 
@@ -1208,6 +1293,48 @@ test('a second connection reads while a write transaction is open (WAL)', () => 
   r.close();
   w.close();
 });
+
+test('events is append-only: seq increases in insert order, a duplicate id is ignored (dedupe path), UPDATE, DELETE and INSERT OR REPLACE are rejected', () => {
+  const db = openDb(dbFile());
+  const ins = (id: string) => db.prepare(`INSERT OR IGNORE INTO events (id, at, app, session_id, event, worktree, tool, payload, source, source_offset, ingested_at)
+    VALUES (?, 0, 'claude', 's', 'PreToolUse', NULL, NULL, '{}', 'spool:events.ndjson', 0, 0)`).run(id);
+  assert.equal(ins('b').changes, 1);
+  assert.equal(ins('a').changes, 1);
+  assert.equal(ins('b').changes, 0, 'duplicate id → ignored, exactly the ingester\'s dedupe path');
+  assert.equal(ins('c').changes, 1);
+  const rows = db.prepare('SELECT seq, id FROM events ORDER BY seq').all() as { seq: number; id: string }[];
+  assert.deepEqual(rows.map((r) => r.id), ['b', 'a', 'c'], 'seq order = insert order, not id order');
+  assert.ok(rows.every((r, i) => i === 0 || r.seq > rows[i - 1].seq));
+  assert.throws(() => db.prepare("UPDATE events SET event = 'x' WHERE id = 'a'").run(), /append-only: UPDATE rejected/);
+  assert.throws(() => db.prepare("DELETE FROM events WHERE id = 'a'").run(), /append-only: DELETE rejected/);
+  assert.throws(() => db.prepare(`INSERT OR REPLACE INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at)
+    VALUES ('a', 1, 'claude', 's', 'Stop', '{}', 'x', 0, 0)`).run(), /append-only: DELETE rejected/);
+  assert.throws(() => db.prepare(`INSERT INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at)
+    VALUES ('c', 1, 'claude', 's', 'Stop', '{}', 'x', 0, 0)`).run(), /UNIQUE/);
+  assert.deepEqual((db.prepare('SELECT seq, id FROM events ORDER BY seq').all() as { seq: number; id: string }[]).map((r) => ({ ...r })), rows.map((r) => ({ ...r })), 'nothing changed');
+  db.close();
+});
+
+test('seq is never reused or renumbered: AUTOINCREMENT high-water mark survives VACUUM and a reopen', () => {
+  const file = dbFile();
+  const db = openDb(file);
+  const ins = db.prepare(`INSERT INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at)
+    VALUES (?, 0, 'claude', 's', 'e', '{}', 'x', 0, 0)`);
+  for (let i = 0; i < 5; i++) ins.run(`e${i}`);
+  db.exec('VACUUM');
+  db.close();
+  const db2 = openDb(file);
+  db2.prepare(`INSERT INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at)
+    VALUES ('e5', 0, 'claude', 's', 'e', '{}', 'x', 0, 0)`).run();
+  assert.deepEqual((db2.prepare('SELECT seq FROM events ORDER BY seq').all() as { seq: number }[]).map((r) => r.seq), [1, 2, 3, 4, 5, 6]);
+  assert.equal((db2.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'events'").get() as { seq: number }).seq, 6);
+  db2.close();
+});
+
+test('migration-append rule: versions are 1, 2, 3, … with no gaps, and each has a golden fixture', () => {
+  MIGRATIONS.forEach((m, i) => assert.equal(m.version, i + 1, `migration ${i} has version ${m.version}`));
+  for (const m of MIGRATIONS) assert.ok(readFileSync(new URL(`./fixtures/schema-v${m.version}.sql`, import.meta.url), 'utf8').length > 0);
+});
 ```
 
 - [ ] **Step 2: Run them to verify they fail**
@@ -1221,8 +1348,14 @@ Expected: FAIL — `ENOENT` for `fixtures/schema-v1.sql` / `ERR_MODULE_NOT_FOUND
 
 ```ts
 // packages/daemon/src/schema.ts — SQLite schema migrations (contract: m3-interfaces.md §3). The schema version is
-// `PRAGMA user_version`. A released migration is never edited: later milestones append migrations; the v1 golden
-// (test/fixtures/schema-v1.sql) fails the build if migration 1 changes.
+// `PRAGMA user_version`.
+// Migration-append rule (for M4+): a released migration is never edited; a later milestone appends
+// `{ version: <previous + 1>, sql }` to MIGRATIONS (taking the next free number when it is implemented, and recording it
+// in its contract), adds `test/fixtures/schema-v<N>.sql` as the golden for its version and a test that migrates up from
+// the previous golden. The v1 golden (test/fixtures/schema-v1.sql) fails the build if migration 1 changes.
+// `events` is APPEND-ONLY: `seq` (AUTOINCREMENT, never reused or renumbered, also not by VACUUM) is the cursor for
+// consumers such as M6; triggers reject every UPDATE and DELETE. A milestone that ever needs to delete events must
+// append a migration that changes this rule, with Nilay's approval.
 export interface Migration { version: number; sql: string }
 
 const V1 = `
@@ -1242,7 +1375,8 @@ CREATE TABLE sessions (
 ) STRICT;
 
 CREATE TABLE events (
-  id TEXT PRIMARY KEY,
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
   at INTEGER NOT NULL,
   app TEXT NOT NULL,
   session_id TEXT NOT NULL,
@@ -1255,6 +1389,12 @@ CREATE TABLE events (
   ingested_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX events_session ON events (app, session_id, at);
+CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN
+  SELECT RAISE(ABORT, 'events are append-only: UPDATE rejected');
+END;
+CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN
+  SELECT RAISE(ABORT, 'events are append-only: DELETE rejected');
+END;
 
 CREATE TABLE records (
   id INTEGER PRIMARY KEY,
@@ -1403,7 +1543,9 @@ export function migrate(db: DatabaseSync, migrations: readonly Migration[] = MIG
 export function openDb(file: string, migrations: readonly Migration[] = MIGRATIONS): DatabaseSync {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file, { timeout: 5000, enableForeignKeyConstraints: true });
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
+  // recursive_triggers: rows removed by an `INSERT OR REPLACE` conflict also fire DELETE triggers, so the append-only
+  // triggers on `events` cannot be bypassed that way.
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA recursive_triggers = ON;');
   migrate(db, migrations);
   return db;
 }
@@ -1456,7 +1598,8 @@ CREATE TABLE sessions (
   PRIMARY KEY (app, session_id)
 ) STRICT;
 CREATE TABLE events (
-  id TEXT PRIMARY KEY,
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  id TEXT NOT NULL UNIQUE,
   at INTEGER NOT NULL,
   app TEXT NOT NULL,
   session_id TEXT NOT NULL,
@@ -1469,6 +1612,12 @@ CREATE TABLE events (
   ingested_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX events_session ON events (app, session_id, at);
+CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN
+  SELECT RAISE(ABORT, 'events are append-only: UPDATE rejected');
+END;
+CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN
+  SELECT RAISE(ABORT, 'events are append-only: DELETE rejected');
+END;
 CREATE TABLE records (
   id INTEGER PRIMARY KEY,
   app TEXT NOT NULL,
@@ -1566,12 +1715,12 @@ CREATE TABLE quarantine (
 - [ ] **Step 6: Run the tests to verify they pass**
 
 Run: `node --test packages/daemon/test/db.test.ts`
-Expected: `ℹ pass 8`, `ℹ fail 0`.
+Expected: `ℹ pass 11`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 29.
+Expected: exit 0; M1 baseline + 35.
 
 - [ ] **Step 8: Commit**
 
@@ -1749,6 +1898,9 @@ test('duplicates ×3 (same event id) are stored once and counted as duplicates',
   assert.equal(s.inserted, 2);
   assert.equal(s.duplicates, 2);
   assert.equal(count(db, 'SELECT count(*) AS n FROM events'), 2);
+  const order = (db.prepare('SELECT id, source_offset FROM events ORDER BY seq').all() as { id: string; source_offset: number }[]);
+  assert.deepEqual(order.map((r) => r.id), [idOf({ seq: 7 }), idOf({ seq: 8 })], 'seq follows spool order; the first copy wins');
+  assert.equal(order[0].source_offset, 0);
 });
 
 test('out-of-order timestamps: all ingested; session keeps the max time and the state of the latest event', () => {
@@ -2386,12 +2538,12 @@ try {
 - [ ] **Step 9: Run the daemon tests to verify they pass**
 
 Run: `node --test packages/daemon/test/daemon-ingest.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts`
-Expected: `ℹ pass 12`, `ℹ fail 0`, and a line `# first ping <n> ms after spawn; … max <m> ms` (n ≈ 150–200, m < 500).
+Expected: `ℹ pass 15`, `ℹ fail 0`, and a line `# first ping <n> ms after spawn; … max <m> ms` (n ≈ 150–200, m < 500).
 
 - [ ] **Step 10: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 45.
+Expected: exit 0; M1 baseline + 51.
 
 - [ ] **Step 11: Commit**
 
@@ -2980,7 +3132,7 @@ Expected: `ℹ pass 14`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 57.
+Expected: exit 0; M1 baseline + 63.
 
 - [ ] **Step 8: Commit**
 
@@ -3529,7 +3681,7 @@ Expected: `ℹ pass 14`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0; M1 baseline + 69.
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 75.
 
 ```bash
 git add packages/daemon/src/disk.ts packages/daemon/src/services.ts packages/daemon/src/main.ts packages/daemon/test/disk.test.ts packages/daemon/test/daemon-ingest.test.ts
@@ -3578,12 +3730,14 @@ free-space source, threshold override parsing, and a real SQLITE_FULL via PRAGMA
   `aihubd` process on a pre-filled spool), `reconcile`, `ledger`. The master plan also names "snapshot": M3 has no
   snapshot writer, so M6 adds a `snapshot` workload to `crash-worker.ts` and re-runs ×200 (open item O4).
 
-What each trial proves (not just "no duplicate rows", which the primary key makes trivially true):
+What each trial proves (not just "no duplicate rows", which the unique `id` makes trivially true):
 1. `PRAGMA integrity_check` = `ok` and `PRAGMA foreign_key_check` empty after the kill.
 2. **Ingest and daemon:** the set of stored event ids equals exactly the valid ids in the spool bytes before the
    committed offset, and the quarantine count equals the bad lines in that prefix; for the ingest worker, the stored
    offset is ≥ the last offset the worker printed after a commit (a reported commit is never lost).
-3. **Ingest and daemon:** resuming finishes with every valid id exactly once (19 600 distinct of 20 000 lines).
+3. **Ingest and daemon:** resuming finishes with every valid id exactly once (19 600 distinct of 20 000 lines), and
+   `events` in `seq` order is in spool order (`source_offset` strictly increasing) — the append-only cursor M6 relies on
+   survives every crash and resume.
 4. **Reconcile:** per session, the stored record ids are exactly `r1..r<stored offset>`; resuming gives all 100 000.
 5. **Ledger:** every task row has all 5 item rows (one transaction per task); no orphan items.
 6. The harness reports how many kills landed mid-write and fails if fewer than half did.
@@ -3774,6 +3928,9 @@ function verifySpoolDb(home: string, spoolFile: string, trial: number, lastRepor
   const final = (db.prepare('SELECT id FROM events').all() as { id: string }[]).map((r) => r.id);
   assert.equal(final.length, all.ids.size, `trial ${trial}: no lost and no duplicate events after resume`);
   assert.deepEqual(new Set(final), all.ids);
+  // append-only cursor: seq order is spool order across the crash and the resume (what M6 relies on)
+  const offs = (db.prepare('SELECT source_offset FROM events ORDER BY seq').all() as { source_offset: number }[]).map((r) => r.source_offset);
+  assert.ok(offs.every((o, i) => i === 0 || o > offs[i - 1]), `trial ${trial}: seq order must follow spool order`);
   check(db);
   db.close();
   return off;
@@ -3883,7 +4040,7 @@ Expected: `ℹ pass 5`, `ℹ fail 0`, and for each workload `200 trials, ≥ 100
 
 - [ ] **Step 6: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0; M1 baseline + 74 (adds ≈ 11 s for the 5-trial version).
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 80 (adds ≈ 11 s for the 5-trial version).
 
 ```bash
 git add packages/daemon/test/spool-fixtures.ts packages/daemon/test/crash-worker.ts packages/daemon/test/crash.test.ts
@@ -4356,7 +4513,7 @@ Expected: `ℹ pass 13`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm test` (Node + Swift)
-Expected: exit 0; M1 baseline + 87 Node tests; Swift test passes; typecheck reported as skipped (or green, if M2 A3 landed).
+Expected: exit 0; M1 baseline + 93 Node tests; Swift test passes; typecheck reported as skipped (or green, if M2 A3 landed).
 
 - [ ] **Step 8: Commit**
 
@@ -4379,7 +4536,9 @@ architecture (D21) already implemented here.
 
 ## M3 acceptance (master plan)
 
-- [ ] `npm test` green (M1 baseline + 87 Node tests + Swift).
+- [ ] `npm test` green (M1 baseline + 93 Node tests + Swift).
+- [ ] **Append-only `events`:** `db.test.ts` proves UPDATE, DELETE and INSERT OR REPLACE are rejected and the dedupe
+  path holds; `crash.test.ts` proves `seq` order equals spool order across every kill and resume.
 - [ ] **Bounded restarts:** `daemon.test.ts` restart-guard test (5 real kill -9 crashes → guard trips with exactly one
   log line, exits 0 under launchd, stays down, recovers with `--reset-restart-guard`) and `restart-guard.test.ts` green.
 - [ ] **Log cap:** `log.test.ts` size-cap test green (one cap line, then dropped and counted).
@@ -4445,7 +4604,7 @@ replaced whole in 3.3, 3.4 and 3.5; `main.ts` in 3.1, 3.3 and 3.5; `daemon-inges
 in isolation at that task's state (see "Verified in scratch").
 
 **Tests that could mislead (and what was done):**
-- "No duplicate events" after kill -9 is guaranteed by the primary key alone; the harness compares stored sets with the
+- "No duplicate events" after kill -9 is guaranteed by the unique `id` alone; the harness compares stored sets with the
   committed prefix / offsets and checks the resumed totals.
 - A crash harness whose kill lands before the first write or after the last proves nothing; it enforces "≥ half killed
   mid-write" per workload (the reconcile workload was enlarged to 50 × 2000 records after a first version finished too
@@ -4473,8 +4632,9 @@ from this document task by task and run there.
 | Item | Verified? |
 |---|---|
 | `node:sqlite` present in Node 26.7.0 (no flag, no warning), SQLite 3.53.4, FTS5 | yes |
-| Each task's tests at that task's state, code extracted from this document (3.1: 21, 3.2: 8, 3.3: 13 + 12, 3.4: 14, 3.5: 14, 3.6: 5, 3.7: 13 — all pass, 0 fail) | yes (approval amendments) |
-| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 52 files, **400 tests, 400 pass** (M1 313 + 87) | yes (approval amendments) |
+| Each task's tests at that task's state, code extracted from this document (3.1: 24, 3.2: 11, 3.3: 13 + 15, 3.4: 14, 3.5: 14, 3.6: 5, 3.7: 13 — all pass, 0 fail) | yes (v4 amendment) |
+| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 52 files, **406 tests, 406 pass** (M1 313 + 93) | yes (v4 amendment) |
+| Append-only `events`: the `INSERT OR REPLACE` rejection really depends on `recursive_triggers` (with the pragma removed, the test fails) | yes |
 | Restart guard end to end: 3 clean stops, 5 real kill -9 crashes, then starts under `AIHUB_LAUNCHD=1` exit 0 with one log line; manual start exits 4; `--reset-restart-guard` recovers | yes |
 | Installed copy: install into a temp hub home copies the sources, the plist points into `<hub>/app/<hash>`, and `aihubd` started from the copy answers ping | yes |
 | Socket latency during a 100 k-line backlog: first ping 132–181 ms after spawn, max status latency 121–341 ms (341 ms only with 5000-line passes; 2000-line passes ≤ 140 ms) | yes |
@@ -4560,3 +4720,16 @@ Nilay approved M3 for implementation with the rulings above. Changes made to thi
 | No disk images | Task 3.5 Step 8 STOP quotes the ruling |
 | Temp cleanup, synthetic data, configs unchanged | Global Constraints |
 | D1, D5, D6 | marked "decided 2026-11-13 (recommendation adopted)"; rotation decided before M15 |
+
+## v4 amendment (2026-11-13) — component RPC, append-only `events`, migration rule
+
+Agreed with the M6 planner and approved by the coordinator as ordinary M3 development within Nilay's approval;
+contract `m3-interfaces.md` draft v4. Re-verified in scratch (see "Verified in scratch vs not"), including a
+reduced crash-harness pass (`AIHUB_CRASH_TRIALS=20`, all four workloads consistent: ingest 20/20 killed mid-ingest,
+aihubd 18/20, reconcile 20/20, ledger 20/20) that now also checks `seq` order.
+
+| Item | Change |
+|---|---|
+| (a) Component RPC registration | D22; `daemon.ts` `DaemonComponent.rpc`, `registerComponentRpc`; tests in `daemon.test.ts` (served after start, `unavailable` before, `unknown-method`, name validation, bad name = unclean start) |
+| (b) Migration-append rule | D24; `schema.ts` header; `db.test.ts` "versions 1, 2, 3, … each with a golden" |
+| (c) Append-only `events` | D23; `schema.ts` (`seq INTEGER PRIMARY KEY AUTOINCREMENT`, `id TEXT NOT NULL UNIQUE`, two abort triggers), `db.ts` (`recursive_triggers`), golden regenerated; `db.test.ts` (dedupe path, UPDATE/DELETE/INSERT OR REPLACE rejected, seq survives VACUUM/reopen), `ingest.test.ts` (seq follows spool order, first copy wins), `crash.test.ts` (seq order = spool order after every crash and resume) |
