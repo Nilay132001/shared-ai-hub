@@ -272,24 +272,27 @@ test('listenRpc: socket 0600 in a 0700 dir, replaces a stale socket file, answer
   }
 });
 
-test('a too-large request gets one too-large error and the connection is closed; later bytes are ignored', async () => {
+test('a too-large request (1 MiB + 10, 2 MiB, 8 MiB in one write) gets exactly one too-large reply, no EPIPE; later bytes are ignored', async () => {
   const run = join(tempHome(), 'run');
   const sock = join(run, 'aihubd.sock');
   const server = await listenRpc(sock, run, handlers);
   try {
-    const replies = await new Promise<string>((resolve) => {
-      const c = connect(sock);
-      let out = '';
-      c.setEncoding('utf8');
-      c.on('data', (d: string) => { out += d; });
-      c.on('close', () => resolve(out));
-      c.on('error', () => resolve(out));
-      c.write('x'.repeat(MAX_REQUEST_BYTES + 10));
-      c.write('\n{"v":1,"id":2,"method":"echo"}\n');
-    });
-    const lines = replies.trim().split('\n');
-    assert.equal(lines.length, 1);
-    assert.equal(JSON.parse(lines[0]).error.code, 'too-large');
+    for (const size of [MAX_REQUEST_BYTES + 10, 2 * 1024 * 1024, 8 * 1024 * 1024]) {
+      const { out, err } = await new Promise<{ out: string; err: string | null }>((resolve) => {
+        const c = connect(sock);
+        let out = '';
+        let err: string | null = null;
+        c.setEncoding('utf8');
+        c.on('data', (d: string) => { out += d; });
+        c.on('error', (e: NodeJS.ErrnoException) => { err = e.code ?? e.message; });
+        c.on('close', () => resolve({ out, err }));
+        c.write('x'.repeat(size) + '\n{"v":1,"id":2,"method":"echo"}\n', () => c.end());
+      });
+      assert.equal(err, null, `${size} bytes: client saw ${err}`);
+      const lines = out.trim().split('\n');
+      assert.equal(lines.length, 1, `${size} bytes: exactly one reply`);
+      assert.equal(JSON.parse(lines[0]).error.code, 'too-large', `${size} bytes`);
+    }
   } finally {
     await new Promise((r) => server.close(r));
   }
@@ -583,10 +586,16 @@ function serveConnection(sock: Socket, handlers: Record<string, RpcHandler>): vo
   let chain = Promise.resolve();
   let closed = false;
   // one too-large error, then the connection is closed and the rest of the stream is ignored
+  // The reply is written and our side half-closed, but the socket is NOT destroyed while the client may still be
+  // sending: its remaining bytes are read and discarded (`closed`), and the socket is destroyed when the client ends
+  // or after 1 s. Destroying at once made a client still writing a large request get EPIPE instead of the reply.
   const tooLarge = () => {
     buf = '';
     closed = true;
-    chain = chain.then(() => { sock.end(errorResponse(null, 'too-large', `request over ${MAX_REQUEST_BYTES} bytes`), () => sock.destroy()); });
+    chain = chain.then(() => {
+      sock.end(errorResponse(null, 'too-large', `request over ${MAX_REQUEST_BYTES} bytes`));
+      sock.setTimeout(1000, () => sock.destroy());
+    });
   };
   sock.setEncoding('utf8');
   sock.on('error', () => sock.destroy());
@@ -2750,6 +2759,7 @@ test('parseThresholds: overrides known keys, rejects unknown keys and non-positi
   assert.throws(() => parseThresholds('{"bogus": 1}'), /unknown key/);
   assert.throws(() => parseThresholds('{"minFreeBytes": 0}'), /positive/);
   assert.throws(() => parseThresholds('[1]'), /object/);
+  assert.throws(() => parseThresholds('{"freeHysteresis": 1}'), /> 1/);
 });
 
 test('isDiskFullError: ENOSPC, SQLITE_FULL errcode and message; other errors are not', () => {
@@ -2900,6 +2910,7 @@ export function parseThresholds(json: string): DiskThresholds {
   for (const [k, x] of Object.entries(v)) {
     if (!(k in DEFAULT_THRESHOLDS)) throw new Error(`AIHUB_DISK_THRESHOLDS: unknown key ${k}`);
     if (typeof x !== 'number' || !(x > 0)) throw new Error(`AIHUB_DISK_THRESHOLDS: ${k} must be a positive number`);
+    if (k === 'freeHysteresis' && !(x > 1)) throw new Error('AIHUB_DISK_THRESHOLDS: freeHysteresis must be > 1');
     (out as unknown as Record<string, number>)[k] = x;
   }
   return out;
@@ -4058,3 +4069,5 @@ from this document task by task and run there.
 | Minor 13 leftover temp socket | documented | R10, comment in `rpc.ts` |
 | Minor 14 duplicated `SpoolRecordV1` / `spoolFile` | documented | O1 |
 | Minor 15 stale totals; no tsc step | fixed | "M1 baseline + N" everywhere; Global Constraints typecheck rule |
+| N1 (re-review) requests ≥ 2 MiB got EPIPE instead of `too-large` | fixed | `rpc.ts`: reply + half-close, discard the client's remaining bytes, destroy when the client ends or after 1 s; `rpc.test.ts` now sends 1 MiB + 10, 2 MiB and 8 MiB in one write and requires exactly one `too-large` reply and no client error |
+| Re-review observation: `freeHysteresis` ≤ 1 accepted by the test override | fixed | `parseThresholds` requires > 1; test |
