@@ -18,6 +18,17 @@ modes decide what is kept and taken. Triggers come from M2 spool events already 
 M7 (FS changes), M9 (takeover), M11 (lease change) and the CLI/app. Restore always shows the class of every affected
 file first (token-bound preview) and always takes a pinned pre-restore snapshot.
 
+**Human-only actions (m10-functions v2 §5; coordinator ruling after the M10 review, Critical 3).** Restore (preview and
+apply), pin and unpin are **never RPC methods and never MCP tools**. They run inside the `aihub` CLI process
+(`aihub restore …`, `aihub snapshot pin|unpin …`), on an engine the CLI builds over the same database and stores, and
+only after M5's `requireHumanApproval` succeeds (TTY, no agent ancestry or env marker, typed action + nonce). The
+daemon socket carries only agent-safe methods: `snapshots.capture` (never pins), `snapshots.list`,
+`snapshots.report`, and `snapshots.sync` (fixed `pre-risky-command` pin for the M2 hook, refused at ≥ 100 % quota).
+Because two processes can now touch one store, a **cross-process store lock** (exclusive SQLite transaction on
+`<store>.lock`, released by the kernel on crash) serialises captures, restores and gc, and the M7 restore marks live in
+the catalog. Like every hook- or TTY-based check, this separation is best effort against a same-uid process (spec §11,
+M5 §7.4).
+
 **Tech stack:** Node 26 (type stripping, `node:test`, `node:sqlite`), git 2.55 (`fast-import`, `ls-files`, `cat-file`,
 `bundle`), macOS `/usr/bin/xattr`, `/bin/ls -le`. No new dependency.
 
@@ -78,6 +89,10 @@ scratch vs not").
 | D12 | Thinning drops refs + rows and runs `git gc --prune=now` under the per-store mutex | captures and gc never overlap in one daemon (single instance, M3 lock) |
 | D13 | Secret-pattern matching is case-insensitive and always includes M2's floor list | excludes more, never less |
 | D14 | `snapshots.sync` fails closed in the hook (proposal for M2: deny `risky-snapshot-failed`) | spec §8: the guard fails closed for the risky list |
+| D15 | Restore, pin and unpin are human-only: CLI process + `requireHumanApproval`, absent from the socket (`human.ts`, structural test) | an agent must not rewrite a worktree or change retention through the hub (M10 review C3) |
+| D16 | Cross-process store lock (`lock.ts`) in addition to the in-process chain; acquisition polls, honours capture deadlines | the CLI engine and aihubd share stores |
+| D17 | M7 restore marks are catalog rows (`snapshot_restore_marks`, 15 s), dropped at thinning | the restoring process is the CLI, the reader is aihubd |
+| D18 | `snapshots.sync` (agent-reachable) refuses at ≥ 100 % quota; pins by humans/M9 handoffs may still exceed it | an agent must not grow pinned data past the quota |
 
 ## File Structure
 
@@ -97,14 +112,16 @@ packages/daemon/src/snapshots/
   retention.ts      # schedules, pin rules, planRetention (pure)
   integrity.ts      # verifySnapshot, fsckStore, restoreCompare
   restore.ts        # previewRestore, applyRestore (files / new directory / new branch)
+  lock.ts           # cross-process store lock (exclusive SQLite transaction on <store>.lock)
   engine.ts         # SnapshotEngine: capture (deadline, modes, quota, dedupe), pins, thin, verify, fsck, preview/restore
+  human.ts          # human-only entry points (restore, pin, unpin) for the CLI process; approval injected
   triggers.ts       # tool classes, triggersFromSpool, worktreeRootOf, parseSpoolPayload
   scheduler.ts      # per-worktree coalescing, FS debounce, periodic captures
   service.ts        # `snapshots` daemon component: events poller (seq cursor), timers, RPC methods snapshots.<verb>
 packages/daemon/test/snapshots/
   helpers.ts tree-hash.ts
   config-secret capture catalog coverage-rows random-trees triggers scheduler service retention degraded integrity
-  restore independence sync structural (.test.ts)
+  restore human independence sync structural (.test.ts)
 packages/fixtures/src/git-trees.ts              # random trees + row builders (child_process exemption, fixtures-lib §0)
 Modified (Task 6.11, M3-owned files, after M3 merges): packages/daemon/src/daemon.ts, packages/daemon/src/schema.ts,
   packages/daemon/src/services.ts
@@ -2865,7 +2882,7 @@ export function parseTriggerInput(x: unknown): TriggerInput | null {
 
 ## Task 6.2: Primitives — git runner, secret patterns, store, scan, config, bundle
 
-**Files:** create `packages/daemon/src/snapshots/{git,secret-match,store,scan,config,bundle}.ts`,
+**Files:** create `packages/daemon/src/snapshots/{git,secret-match,store,scan,config,bundle,lock}.ts`,
 `packages/daemon/test/snapshots/config-secret.test.ts`. (`config.ts` imports two constants from `engine.ts`, written
 in Task 6.3; its test runs at the end of Task 6.3.)
 
@@ -2873,7 +2890,7 @@ in Task 6.3; its test runs at the end of Task 6.3.)
 `cleanEnv`; `secretMatcher(patterns)`, `DEFAULT_SECRET_PATTERNS`; `repoInfo(path, env)`, `ensureStore(dir, repoId)`,
 `checkStore`, `storePath`, `storeGit`, `dirBytes`, `StoreRefusedError`; `listWorktree(root, env)`, `attrFlags(paths)`,
 `IGNORED_XATTRS`; `parseSnapshotConfig`, `loadSnapshotConfig`, `SnapshotConfigError`; `backupStore`, `verifyBundle`,
-`storeFromBundle`.
+`storeFromBundle`; `acquireStoreLock(file, {signal, timeoutMs})`, `storeLockFile`, `LockTimeoutError`.
 
 - [ ] **Step 1: Write the failing test** (secret patterns + config).
 
@@ -3331,6 +3348,42 @@ export function storeFromBundle(bundle: string, newStoreDir: string): void {
   gitSync(['init', '-q', '--bare', newStoreDir], { env: STORE_ENV });
   gitSync(['--git-dir', newStoreDir, 'fetch', '--quiet', bundle, 'refs/*:refs/*'], { env: STORE_ENV });
 }
+```
+
+**File: `packages/daemon/src/snapshots/lock.ts`**
+
+```ts
+// packages/daemon/src/snapshots/lock.ts — cross-process store lock. Human-only actions (restore, pin, unpin) run in the
+// `aihub` CLI process, not in aihubd (m10-functions §5), so captures, restores and gc of one store must exclude each
+// other across processes. Same pattern as M3's daemon lock: an exclusive SQLite transaction on a lock file, released
+// by COMMIT or by the kernel when the process dies. Acquisition polls (never blocks the event loop).
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+export class LockTimeoutError extends Error {}
+
+export interface StoreLock { release(): void }
+
+export async function acquireStoreLock(file: string, o: { signal?: AbortSignal; timeoutMs?: number; pollMs?: number } = {}): Promise<StoreLock> {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const db = new DatabaseSync(file, { timeout: 0 });
+  const until = Date.now() + (o.timeoutMs ?? 10 * 60_000);
+  for (;;) {
+    try {
+      db.exec('BEGIN EXCLUSIVE');
+      let done = false;
+      return { release() { if (done) return; done = true; try { db.exec('COMMIT'); } finally { db.close(); } } };
+    } catch (e) {
+      const busy = /locked|busy/i.test((e as Error).message);
+      if (!busy) { db.close(); throw e; }
+      if (o.signal?.aborted || Date.now() >= until) { db.close(); throw new LockTimeoutError('store is locked by another process'); }
+      await new Promise((r) => setTimeout(r, o.pollMs ?? 25));
+    }
+  }
+}
+
+export const storeLockFile = (storeDir: string): string => `${storeDir}.lock`;
 ```
 
 - [ ] **Step 3: Commit** (the test goes green after Task 6.3): `feat(daemon): M6 snapshot primitives (git runner, store, scan, secret patterns, config, bundle)`.
@@ -3826,6 +3879,13 @@ CREATE TABLE snapshot_pins (
   created_at INTEGER NOT NULL,
   UNIQUE (snapshot_id, reason, task_id)
 ) STRICT;
+CREATE TABLE snapshot_restore_marks (
+  worktree TEXT NOT NULL,
+  path TEXT NOT NULL,
+  snapshot_id TEXT NOT NULL,
+  until INTEGER NOT NULL,
+  PRIMARY KEY (worktree, path)
+) STRICT;
 `;
 
 /** The M6 migration as an M3 `Migration`; its version is the next free number when M6 merges (plan: 2). */
@@ -3939,6 +3999,26 @@ export class Catalog {
     const rows = this.db.prepare('SELECT id, worktree, at FROM snapshots WHERE repo_id = ?').all(repoId) as { id: string; worktree: string; at: number }[];
     return rows.map((r) => ({ id: r.id, worktree: r.worktree, capturedAt: r.at,
       pins: this.pinsOf(r.id).map((p) => ({ reason: p.reason as PinReason, task: p.task_id, until: p.until, createdAt: p.created_at })) }));
+  }
+
+  /** Restore marks (M7 attribution of restore writes). Written by the restoring process, read by aihubd. */
+  markRestore(worktree: string, paths: string[], snapshotId: string, until: number): void {
+    tx(this.db, () => {
+      for (const p of paths) {
+        this.db.prepare(`INSERT INTO snapshot_restore_marks (worktree, path, snapshot_id, until) VALUES (?,?,?,?)
+          ON CONFLICT (worktree, path) DO UPDATE SET snapshot_id = excluded.snapshot_id, until = excluded.until`).run(worktree, p, snapshotId, until);
+      }
+    });
+  }
+
+  restoreMark(worktree: string, path: string, now: number): string | null {
+    const r = this.db.prepare('SELECT snapshot_id FROM snapshot_restore_marks WHERE worktree = ? AND path = ? AND until > ?').get(worktree, path, now) as { snapshot_id: string } | undefined;
+    return r?.snapshot_id ?? null;
+  }
+
+  /** Expired marks are removed at thinning. */
+  dropExpiredMarks(now: number): number {
+    return Number(this.db.prepare('DELETE FROM snapshot_restore_marks WHERE until <= ?').run(now).changes);
   }
 
   repoIds(): string[] {
@@ -4231,57 +4311,55 @@ export async function applyRestore(engine: SnapshotEngine, req: { previewToken: 
   const t = held.preview.target;
   const restored: string[] = [];
   const reported = report.entries.filter((e) => !e.stored);
-  try {
-    if (t.kind === 'files') {
-      const writing = again.value.files.filter((f) => f.action === 'restore' || f.action === 'create');
-      const marks = engine.restoring.get(row.worktree) ?? new Map<string, string>();
-      engine.restoring.set(row.worktree, marks);
-      for (const f of writing) marks.set(f.path, row.id);
-      try {
+  // writes happen under the store lock, so no capture or gc of this store interleaves with them
+  return engine.withStore(row.repoId, async () => {
+    try {
+      if (t.kind === 'files') {
+        const writing = again.value.files.filter((f) => f.action === 'restore' || f.action === 'create');
+        // marks first (M7 sees them in the catalog), kept RESTORE_MARK_MS after the writes for late FS batches
+        engine.catalog.markRestore(row.worktree, writing.map((f) => f.path), row.id, engine.time + RESTORE_MARK_MS);
         for (const f of writing) {
           const [mode, sha] = tree.get(f.path)!.split(' ');
           writeAtomic(join(row.worktreePath, f.path), mode, storeGit(store, ['cat-file', 'blob', sha]), row.worktreePath);
           restored.push(f.path);
         }
-      } finally {
-        // keep the marks briefly so FS events that arrive after the writes are still attributed to the restore
-        setTimeout(() => { for (const f of writing) if (marks.get(f.path) === row.id) marks.delete(f.path); }, RESTORE_MARK_MS).unref();
+        engine.catalog.markRestore(row.worktree, writing.map((f) => f.path), row.id, engine.time + RESTORE_MARK_MS);
+        return ok({ preRestoreSnapshot: pre.value.row.id, restored, reported: reported.filter((e) => t.paths.includes(e.path)), branch: null });
       }
-      return ok({ preRestoreSnapshot: pre.value.row.id, restored, reported: reported.filter((e) => t.paths.includes(e.path)), branch: null });
-    }
-    if (t.kind === 'new-worktree') {
-      mkdirSync(t.path, { mode: 0o755 });
-      const env = { ...STORE_ENV, GIT_INDEX_FILE: join(mkdtempSync(join(tmpdir(), 'aihub-restore-')), 'index') };   // temp index outside the target
-      gitSync(['--git-dir', store, 'read-tree', row.commit], { env });
-      gitSync(['--git-dir', store, '--work-tree', t.path, 'checkout-index', '-a', '-f'], { env });
+      if (t.kind === 'new-worktree') {
+        mkdirSync(t.path, { mode: 0o755 });
+        const env = { ...STORE_ENV, GIT_INDEX_FILE: join(mkdtempSync(join(tmpdir(), 'aihub-restore-')), 'index') };   // temp index outside the target
+        gitSync(['--git-dir', store, 'read-tree', row.commit], { env });
+        gitSync(['--git-dir', store, '--work-tree', t.path, 'checkout-index', '-a', '-f'], { env });
+        for (const [p, v] of tree) if (!v.startsWith('160000')) restored.push(p);
+        return ok({ preRestoreSnapshot: pre.value.row.id, restored, reported, branch: null });
+      }
+      // new-branch: objects + one new branch in the source repo; head's version kept for excluded-but-tracked and too-large paths.
+      const wt = row.worktreePath;
+      gitSync([...SOURCE_FLAGS, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', store, row.ref], { cwd: wt });
+      const env = { GIT_INDEX_FILE: join(mkdtempSync(join(tmpdir(), 'aihub-restore-')), 'index') };   // never the repo's own index
+      gitSync([...SOURCE_FLAGS, 'read-tree', row.tree], { cwd: wt, env });
+      let head = row.head ?? '';                // parent = the HEAD the snapshot was taken on (fallback: current HEAD)
+      try { if (head) gitSync([...SOURCE_FLAGS, 'cat-file', '-e', `${head}^{commit}`], { cwd: wt }); } catch { head = ''; }
+      if (!head) { try { head = gitText([...SOURCE_FLAGS, 'rev-parse', '--verify', '-q', 'HEAD^{commit}'], { cwd: wt }).trim(); } catch { head = ''; } }
+      for (const e of report.entries) {
+        if (!head || !(e.class === 'excluded-but-tracked' || e.reasons.includes('too-large'))) continue;
+        const ls = gitText([...SOURCE_FLAGS, 'ls-tree', '-z', head, '--', e.path], { cwd: wt });
+        if (!ls) continue;
+        const [meta] = ls.split('\t');
+        const [m, , s] = meta.split(' ');
+        gitSync([...SOURCE_FLAGS, 'update-index', '--add', '--cacheinfo', `${m},${s},${e.path}`], { cwd: wt, env });
+      }
+      const newTree = gitText([...SOURCE_FLAGS, 'write-tree'], { cwd: wt, env }).trim();
+      const ident = { GIT_AUTHOR_NAME: 'aihub restore', GIT_AUTHOR_EMAIL: 'aihub@localhost', GIT_COMMITTER_NAME: 'aihub restore', GIT_COMMITTER_EMAIL: 'aihub@localhost' };
+      const commit = gitText([...SOURCE_FLAGS, 'commit-tree', newTree, ...(head ? ['-p', head] : []), '-m', `aihub: restore snapshot ${row.id}`], { cwd: wt, env: ident }).trim();
+      gitSync([...SOURCE_FLAGS, 'update-ref', `refs/heads/${t.name}`, commit, ''], { cwd: wt });
       for (const [p, v] of tree) if (!v.startsWith('160000')) restored.push(p);
-      return ok({ preRestoreSnapshot: pre.value.row.id, restored, reported, branch: null });
+      return ok({ preRestoreSnapshot: pre.value.row.id, restored, reported, branch: t.name });
+    } catch (e) {
+      return err(t.kind === 'new-branch' ? 'git-failed' : 'io-error', (e as Error).message.slice(0, 200));
     }
-    // new-branch: objects + one new branch in the source repo; head's version kept for excluded-but-tracked and too-large paths.
-    const wt = row.worktreePath;
-    gitSync([...SOURCE_FLAGS, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', store, row.ref], { cwd: wt });
-    const env = { GIT_INDEX_FILE: join(mkdtempSync(join(tmpdir(), 'aihub-restore-')), 'index') };   // never the repo's own index
-    gitSync([...SOURCE_FLAGS, 'read-tree', row.tree], { cwd: wt, env });
-    let head = row.head ?? '';                // parent = the HEAD the snapshot was taken on (fallback: current HEAD)
-    try { if (head) gitSync([...SOURCE_FLAGS, 'cat-file', '-e', `${head}^{commit}`], { cwd: wt }); } catch { head = ''; }
-    if (!head) { try { head = gitText([...SOURCE_FLAGS, 'rev-parse', '--verify', '-q', 'HEAD^{commit}'], { cwd: wt }).trim(); } catch { head = ''; } }
-    for (const e of report.entries) {
-      if (!head || !(e.class === 'excluded-but-tracked' || e.reasons.includes('too-large'))) continue;
-      const ls = gitText([...SOURCE_FLAGS, 'ls-tree', '-z', head, '--', e.path], { cwd: wt });
-      if (!ls) continue;
-      const [meta] = ls.split('\t');
-      const [m, , s] = meta.split(' ');
-      gitSync([...SOURCE_FLAGS, 'update-index', '--add', '--cacheinfo', `${m},${s},${e.path}`], { cwd: wt, env });
-    }
-    const newTree = gitText([...SOURCE_FLAGS, 'write-tree'], { cwd: wt, env }).trim();
-    const ident = { GIT_AUTHOR_NAME: 'aihub restore', GIT_AUTHOR_EMAIL: 'aihub@localhost', GIT_COMMITTER_NAME: 'aihub restore', GIT_COMMITTER_EMAIL: 'aihub@localhost' };
-    const commit = gitText([...SOURCE_FLAGS, 'commit-tree', newTree, ...(head ? ['-p', head] : []), '-m', `aihub: restore snapshot ${row.id}`], { cwd: wt, env: ident }).trim();
-    gitSync([...SOURCE_FLAGS, 'update-ref', `refs/heads/${t.name}`, commit, ''], { cwd: wt });
-    for (const [p, v] of tree) if (!v.startsWith('160000')) restored.push(p);
-    return ok({ preRestoreSnapshot: pre.value.row.id, restored, reported, branch: t.name });
-  } catch (e) {
-    return err(t.kind === 'new-branch' ? 'git-failed' : 'io-error', (e as Error).message.slice(0, 200));
-  }
+  });
 }
 ```
 
@@ -4309,6 +4387,7 @@ import type { TaskState } from './retention.ts';
 import { secretMatcher } from './secret-match.ts';
 import { StoreRefusedError, dirBytes, ensureStore, repoInfo, storeGit, storePath } from './store.ts';
 import { fsckStore, verifySnapshot } from './integrity.ts';
+import { LockTimeoutError, acquireStoreLock, storeLockFile } from './lock.ts';
 import { previewRestore, applyRestore } from './restore.ts';
 import type { RestorePreview, RestoreResult, RestoreTarget } from './restore.ts';
 
@@ -4355,8 +4434,6 @@ export class SnapshotEngine {
   private readonly locks = new Map<string, Promise<unknown>>();
   private readonly sizes = new Map<string, number>();
   readonly previews = new Map<string, { preview: RestorePreview; worktreePath: string }>();
-  /** worktree id → (relPath → snapshot id) while a `files` restore is writing (M7 attributes those writes to hub-restore). */
-  readonly restoring = new Map<string, Map<string, string>>();
 
   readonly o: EngineOptions;
   constructor(o: EngineOptions) {
@@ -4368,10 +4445,15 @@ export class SnapshotEngine {
   get time(): number { return this.now(); }
   log(level: 'info' | 'warn' | 'error', msg: string, fields?: Record<string, unknown>): void { this.o.log?.(level, msg, fields); }
 
-  /** Serialise work per store (captures, thinning, gc). */
-  withStore<T>(repoId: string, fn: () => Promise<T>): Promise<T> {
+  /** Serialise work per store (captures, thinning, gc, restore): in this process by a promise chain, across processes
+   *  (aihubd vs the `aihub` CLI running a human-only action) by the store lock file. */
+  withStore<T>(repoId: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const run = async () => {
+      const lock = await acquireStoreLock(storeLockFile(this.storeDir(repoId)), { signal });
+      try { return await fn(); } finally { lock.release(); }
+    };
     const prev = this.locks.get(repoId) ?? Promise.resolve();
-    const next = prev.then(fn, fn);
+    const next = prev.then(run, run);
     this.locks.set(repoId, next.catch(() => undefined));
     return next;
   }
@@ -4464,7 +4546,10 @@ export class SnapshotEngine {
           counts: w.report.counts, status: w.report.counts.partial > 0 ? 'partial' : 'ok', integrity: 'ok', pins: pinRows };
         this.catalog.insert(row, at);
         return ok({ row: this.catalog.get(id)!, report: w.report, unchanged: false, durationMs: this.now() - t0 });
-      });
+      }, ac.signal);
+    } catch (e) {
+      if (e instanceof LockTimeoutError) return err('timeout', 'store locked by another process (restore in progress?)');
+      throw e;
     } finally { if (timer) clearTimeout(timer); }
   }
 
@@ -4486,9 +4571,10 @@ export class SnapshotEngine {
     });
   }
 
-  /** M7: the snapshot a `files` restore is currently writing to this path, else null. */
+  /** M7: the snapshot a `files` restore is writing (or wrote < RESTORE_MARK_MS ago) to this path, else null. The marks
+   *  live in the catalog because restores run in the `aihub` CLI process, not in aihubd. */
   pendingRestore(worktree: string, relPath: string): string | null {
-    return this.restoring.get(worktree)?.get(relPath) ?? null;
+    return this.catalog.restoreMark(worktree, relPath, this.now());
   }
 
   list(q: { worktree?: string; repoId?: string; since?: number; limit?: number } = {}): SnapshotRow[] { return this.catalog.list(q); }
@@ -4517,6 +4603,7 @@ export class SnapshotEngine {
     const schedule = (this.o.diskMode?.() ?? 'normal') === 'thin' ? THIN_SCHEDULE : NORMAL_SCHEDULE;
     let dropped = 0;
     let kept = 0;
+    this.catalog.dropExpiredMarks(now);
     for (const repoId of this.catalog.repoIds()) {
       await this.withStore(repoId, async () => {
         const plan = planRetention(this.catalog.retentionRows(repoId), now, schedule, this.o.tasks);
@@ -5310,14 +5397,15 @@ test('service: spool events → captures; offset advances; skipped events counte
   assert.equal(engine.list({ worktree: wt }).length, 1, 'post-edit capture of an unchanged tree adds no row');
 });
 
-test('service RPC: method names follow m3-interfaces v4 `<component>.<verb>`', () => {
+test('service RPC: only agent-safe methods are on the socket; names follow m3-interfaces v4 `<component>.<verb>`', () => {
   const { engine } = makeEngine();
   const svc = createSnapshotService({ engine, db: engine.catalog.db });
+  assert.deepEqual(Object.keys(svc.rpc).sort(), ['snapshots.capture', 'snapshots.list', 'snapshots.report', 'snapshots.sync']);
   for (const name of Object.keys(svc.rpc)) assert.match(name, /^snapshots\.[a-z][a-zA-Z0-9-]*$/, name);
   assert.equal(svc.name, 'snapshots');
 });
 
-test('service RPC: capture, list, report, pin, unpin, preview, apply, sync — errors as error.code', async () => {
+test('service RPC: capture, list, report, sync; human-only actions are unknown methods; a socket capture cannot pin', async () => {
   const { engine } = makeEngine();
   const svc = createSnapshotService({ engine, db: engine.catalog.db });
   const root = initRepo('svc-rpc');
@@ -5325,23 +5413,35 @@ test('service RPC: capture, list, report, pin, unpin, preview, apply, sync — e
   let n = 0;
   const call = async (method: string, params: Record<string, unknown>) =>
     JSON.parse(await handleLine(JSON.stringify({ v: 1, id: ++n, method, params }), svc.rpc)) as { result?: any; error?: { code: string } };
-  const cap = await call('snapshots.capture', { worktreePath: root });
+  const cap = await call('snapshots.capture', { worktreePath: root, pin: { reason: 'user', task: null } });
   const id = cap.result.row.id as string;
+  assert.deepEqual(cap.result.row.pins, [], 'pin parameter ignored on the socket');
   assert.equal((await call('snapshots.list', {})).result.length, 1);
   assert.equal((await call('snapshots.report', { id })).result.v, 1);
-  assert.deepEqual((await call('snapshots.pin', { id, reason: 'user' })).result.pins.map((p: { reason: string }) => p.reason), ['user']);
-  assert.deepEqual((await call('snapshots.unpin', { id, reason: 'user' })).result.pins, []);
-  assert.equal((await call('snapshots.pin', { id: 'nope', reason: 'user' })).error?.code, 'not-found');
-  assert.equal((await call('snapshots.pin', { id, reason: 'bogus' })).error?.code, 'bad-request');
+  assert.equal((await call('snapshots.report', { id: 'nope' })).error?.code, 'not-found');
+  for (const m of ['snapshots.pin', 'snapshots.unpin', 'snapshots.restorePreview', 'snapshots.restoreApply', 'snapshots.restore',
+    'restore_preview', 'restore_apply', 'snapshot_pin']) {
+    assert.equal((await call(m, { id, reason: 'user', snapshot: id, token: 'x' })).error?.code, 'unknown-method', m);
+  }
+  assert.deepEqual(engine.catalog.get(id)!.pins, []);
   writeFileSync(join(root, 'a.txt'), 'changed\n');
-  const pv = await call('snapshots.restorePreview', { snapshot: id, target: { kind: 'files', paths: ['a.txt'] } });
-  assert.equal(pv.result.files[0].action, 'restore');
-  assert.equal((await call('snapshots.restoreApply', { token: 'f'.repeat(64) })).error?.code, 'preview-stale');
-  assert.deepEqual((await call('snapshots.restoreApply', { token: pv.result.token })).result.restored, ['a.txt']);
   const sync = await call('snapshots.sync', { worktreePath: root, worktreeId: worktreeId(root), session: { app: 'claude', sessionId: 's' }, class: 'git-reset-hard' });
   assert.match(sync.result.snapshot, /^[0-9A-Z]{26}$/);
-  const row = engine.catalog.get(sync.result.snapshot)!;
-  assert.ok(row.pins.some((p) => p.reason === 'pre-risky-command'));
+  assert.deepEqual(engine.catalog.get(sync.result.snapshot)!.pins.map((p) => p.reason), ['pre-risky-command']);
+});
+
+test('service RPC: snapshots.sync refuses at 100 % quota (an agent cannot grow pinned data past the quota)', async () => {
+  let bytes = 0;
+  const { engine } = makeEngine({ quotaRepoBytes: 1000, quotaTotalBytes: 4000, bytesOf: () => bytes });
+  const svc = createSnapshotService({ engine, db: engine.catalog.db });
+  const root = initRepo('svc-quota');
+  writeFileSync(join(root, 'a.txt'), 'a\n');
+  const call = async (params: Record<string, unknown>) =>
+    JSON.parse(await handleLine(JSON.stringify({ v: 1, id: 1, method: 'snapshots.sync', params }), svc.rpc)) as { result?: any; error?: { code: string } };
+  assert.ok((await call({ worktreePath: root })).result.snapshot);
+  bytes = 1000; engine.refreshUsage();
+  writeFileSync(join(root, 'a.txt'), 'b\n');
+  assert.equal((await call({ worktreePath: root })).error?.code, 'quota');
 });
 ```
 
@@ -5552,9 +5652,10 @@ export type Scheduler = ReturnType<typeof createScheduler>;
 ```ts
 // packages/daemon/src/snapshots/service.ts — the `snapshots` daemon component: follows M3's `events` table (spool
 // events already ingested) by `seq`, feeds the scheduler, runs periodic captures, hourly thinning, nightly integrity,
-// optional nightly bundle backup, and serves the M6 RPC methods `snapshots.<verb>` (contract §8, m3-interfaces v4 §1).
+// optional nightly bundle backup, and serves the agent-reachable M6 RPC methods `snapshots.<verb>` (contract §8,
+// m3-interfaces v4 §1). Human-only actions live in human.ts and run in the CLI process.
 import type { DatabaseSync } from 'node:sqlite';
-import { PIN_REASONS, parseTriggerInput } from '../../../core/src/contracts/snapshot.ts';
+import { parseTriggerInput } from '../../../core/src/contracts/snapshot.ts';
 import type { PinReason, Result } from '../../../core/src/contracts/snapshot.ts';
 import { worktreeId } from '../../../core/src/ids.ts';
 import { RpcError } from '../rpc.ts';
@@ -5562,7 +5663,6 @@ import type { RpcHandler } from '../rpc.ts';
 import { backupStore } from './bundle.ts';
 import type { SnapshotEngine } from './engine.ts';
 import { restoreCompare } from './integrity.ts';
-import type { RestoreTarget } from './restore.ts';
 import { createScheduler } from './scheduler.ts';
 import type { Scheduler } from './scheduler.ts';
 import { repoInfo } from './store.ts';
@@ -5595,8 +5695,6 @@ function unwrap<T>(r: Result<T, string>): T {
   throw new RpcError(r.error as never, r.detail);
 }
 const str = (x: unknown, name: string): string => { if (typeof x !== 'string' || x === '') throw new RpcError('bad-request', `${name} must be a non-empty string`); return x; };
-const pinReason = (x: unknown): PinReason => { if (!PIN_REASONS.includes(x as PinReason)) throw new RpcError('bad-request', 'bad pin reason'); return x as PinReason; };
-const optTask = (x: unknown): string | null => (x === undefined || x === null ? null : str(x, 'task'));
 
 export function createSnapshotService(o: SnapshotServiceOptions): SnapshotService {
   const now = o.now ?? Date.now;
@@ -5658,18 +5756,18 @@ export function createSnapshotService(o: SnapshotServiceOptions): SnapshotServic
     return engine.capture({ trigger: t, pin, deadlineMs });
   };
 
+  // Socket surface (agent-reachable): read-only methods plus non-destructive captures. Restore, pin and unpin are
+  // human-only and are NOT here (m10-functions §5; see human.ts). A capture over the socket can never carry a pin; the
+  // only socket pin is the fixed `pre-risky-command` pin of `snapshots.sync`, which the M2 hook needs.
   const rpc: Record<string, RpcHandler> = {
-    'snapshots.capture': async (p) => unwrap(await captureFor(str(p.worktreePath, 'worktreePath'), 'user',
-      p.pin === undefined ? null : { reason: pinReason((p.pin as Record<string, unknown>)?.reason), task: optTask((p.pin as Record<string, unknown>)?.task) }, null)),
+    'snapshots.capture': async (p) => unwrap(await captureFor(str(p.worktreePath, 'worktreePath'), 'user', null, null)),
     'snapshots.list': (p) => engine.list({ worktree: p.worktree as string | undefined, repoId: p.repoId as string | undefined,
       since: p.since as number | undefined, limit: p.limit as number | undefined }),
     'snapshots.report': async (p) => { const r = await engine.report(str(p.id, 'id')); if (!r) throw new RpcError('not-found' as never, 'no such snapshot'); return r; },
-    'snapshots.pin': (p) => unwrap(engine.pin(str(p.id, 'id'), { reason: pinReason(p.reason), task: optTask(p.task) })),
-    'snapshots.unpin': (p) => unwrap(engine.unpin(str(p.id, 'id'), pinReason(p.reason), optTask(p.task))),
-    'snapshots.restorePreview': async (p) => unwrap(await engine.preview({ snapshot: str(p.snapshot, 'snapshot'), target: p.target as RestoreTarget })),
-    'snapshots.restoreApply': async (p) => unwrap(await engine.restore({ previewToken: str(p.token, 'token') })),
     'snapshots.sync': async (p) => {
-      // risky "snapshot then allow" (contract §9): deadline-bound, pinned pre-risky-command
+      // risky "snapshot then allow" (contract §9): deadline-bound, pinned pre-risky-command. Agent-reachable, so its pin
+      // must not bypass the quota the way human/handoff pins may: at ≥ 100 % it refuses (the hook then denies, fail closed).
+      if (engine.quotaUsage() >= 100) throw new RpcError('quota' as never, 'snapshot quota reached');
       const r = await captureFor(str(p.worktreePath, 'worktreePath'), 'risky-sync', { reason: 'pre-risky-command', task: null }, SYNC_DEADLINE_MS);
       const v = unwrap(r);
       return { snapshot: v.row.id, unchanged: v.unchanged, durationMs: v.durationMs };
@@ -5692,7 +5790,7 @@ export function createSnapshotService(o: SnapshotServiceOptions): SnapshotServic
 ```
 
 - [ ] **Step 4: Run** `node --test packages/daemon/test/snapshots/{triggers,scheduler,service}.test.ts` →
-  `ℹ pass 12`.
+  `ℹ pass 13`.
 - [ ] **Step 5: Commit:** `feat(daemon): M6 triggers from the spool, per-worktree scheduler, snapshots component and RPC`.
 
 Trigger matrix (contract §7): SessionStart → `session-start`; SessionEnd → `session-end`; Stop → `turn-end`;
@@ -5972,7 +6070,10 @@ random restore-compare per store; failures set `integrity = 'failed'`, and `prev
 
 ---
 
-## Task 6.8: Restore with preview and coverage report (master plan 6.6)
+## Task 6.8: Restore with preview and coverage report (master plan 6.6) — human-only
+
+**Files:** create `packages/daemon/src/snapshots/human.ts`, `packages/daemon/test/snapshots/restore.test.ts`,
+`packages/daemon/test/snapshots/human.test.ts`.
 
 **File: `packages/daemon/test/snapshots/restore.test.ts`**
 
@@ -6103,9 +6204,148 @@ test('M7 hooks: blobsOf lists one path across snapshots (oldest first); pendingR
 });
 ```
 
+**File: `packages/daemon/test/snapshots/human.test.ts`**
+
+```ts
+// packages/daemon/test/snapshots/human.test.ts — human-only actions (m10-functions §5): restore, pin and unpin run only
+// after approval; a refusal writes nothing. The cross-process store lock serialises the CLI engine with aihubd's.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { initRepo } from '../../../fixtures/src/git-trees.ts';
+import { acquireStoreLock, LockTimeoutError } from '../../src/snapshots/lock.ts';
+import { engineForCli, humanPin, humanRestore, humanUnpin } from '../../src/snapshots/human.ts';
+import type { HumanApproval } from '../../src/snapshots/human.ts';
+import { M6_MIGRATIONS, makeEngine, must, trig } from './helpers.ts';
+import { testGitEnv } from '../../../fixtures/src/git-trees.ts';
+
+const yes: HumanApproval = () => ({ ok: true, value: { method: 'tty-phrase' } });
+const no: HumanApproval = () => ({ ok: false, error: 'agent-context', detail: 'agent ancestor' });
+
+test('human restore: preview is shown, refusal writes nothing, approval restores; the action names are fixed', async () => {
+  const { engine } = makeEngine();
+  const root = initRepo('human');
+  writeFileSync(join(root, 'a.txt'), 'v1\n');
+  const snap = must(await engine.capture({ trigger: trig(root), pin: null, deadlineMs: null })).row;
+  writeFileSync(join(root, 'a.txt'), 'v2\n');
+  const asked: string[] = [];
+  let shown = 0;
+  const refused = await humanRestore(engine, { snapshot: snap.id, target: { kind: 'files', paths: ['a.txt'] } },
+    { approve: (a, s) => { asked.push(a); assert.match(s, /1 overwrite/); return no('', ''); }, show: () => { shown++; } });
+  assert.equal(!refused.ok && refused.error, 'not-approved');
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'v2\n');
+  assert.equal(engine.previews.size, 0, 'refused preview token discarded');
+  assert.equal(engine.list().length, 1, 'no pre-restore snapshot without approval');
+  const done = must(await humanRestore(engine, { snapshot: snap.id, target: { kind: 'files', paths: ['a.txt'] } }, { approve: yes, show: () => { shown++; } }));
+  assert.deepEqual(done.restored, ['a.txt']);
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'v1\n');
+  assert.deepEqual(asked, ['restore']); assert.equal(shown, 2);
+});
+
+test('human pin/unpin: refused → unchanged; approved → applied; unknown id → not-found without asking', async () => {
+  const { engine } = makeEngine();
+  const root = initRepo('human-pin');
+  writeFileSync(join(root, 'a'), 'a\n');
+  const id = must(await engine.capture({ trigger: trig(root), pin: null, deadlineMs: null })).row.id;
+  const r1 = await humanPin(engine, id, { reason: 'user', task: null }, no);
+  assert.equal(!r1.ok && r1.error, 'not-approved'); assert.deepEqual(engine.catalog.get(id)!.pins, []);
+  assert.deepEqual(must(await humanPin(engine, id, { reason: 'user', task: null }, yes)).pins.map((p) => p.reason), ['user']);
+  const r2 = await humanUnpin(engine, id, 'user', null, no);
+  assert.equal(!r2.ok && r2.error, 'not-approved'); assert.equal(engine.catalog.get(id)!.pins.length, 1);
+  assert.deepEqual(must(await humanUnpin(engine, id, 'user', null, yes)).pins, []);
+  let asked = false;
+  const r3 = await humanPin(engine, 'NOPE', { reason: 'user', task: null }, () => { asked = true; return yes('', ''); });
+  assert.equal(!r3.ok && r3.error, 'not-found'); assert.equal(asked, false);
+});
+
+test('store lock: a second holder waits; a held lock times a deadline-bound capture out; the CLI engine shares the catalog', async () => {
+  const { engine, hub } = makeEngine();
+  const root = initRepo('human-lock');
+  writeFileSync(join(root, 'a'), 'a\n');
+  const first = must(await engine.capture({ trigger: trig(root), pin: null, deadlineMs: null })).row;
+  const lockFile = `${engine.storeDir(first.repoId)}.lock`;
+  const held = await acquireStoreLock(lockFile);                                  // e.g. the CLI mid-restore
+  await assert.rejects(acquireStoreLock(lockFile, { timeoutMs: 100 }), LockTimeoutError);
+  writeFileSync(join(root, 'a'), 'b\n');
+  const r = await engine.capture({ trigger: trig(root), pin: null, deadlineMs: 200 });
+  assert.equal(!r.ok && r.error, 'timeout');
+  held.release();
+  must(await engine.capture({ trigger: trig(root), pin: null, deadlineMs: null }));
+  const cli = engineForCli(hub, { migrations: M6_MIGRATIONS, gitEnv: testGitEnv() });
+  assert.equal(cli.engine.list().length, 2, 'CLI engine sees the daemon catalog');
+  assert.equal(cli.engine.pendingRestore(first.worktree, 'a'), null);
+});
+```
+
+**File: `packages/daemon/src/snapshots/human.ts`**
+
+```ts
+// packages/daemon/src/snapshots/human.ts — human-only snapshot actions (m10-functions §5, coordinator ruling after the
+// M10 review, Critical 3): restore, pin and unpin are never RPC methods and never MCP tools. They run inside the `aihub`
+// CLI process (`aihub restore …`, `aihub snapshot pin|unpin …`), which builds its own engine on the hub database and
+// store, and only after an approval the CLI obtains from M5's `requireHumanApproval` (TTY, no agent ancestry, typed
+// action + nonce). This module takes that approval as a callback so it stays testable; it never decides approval.
+import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { err, ok } from '../../../core/src/contracts/snapshot.ts';
+import type { PinInput, PinReason, Result, SnapshotRow } from '../../../core/src/contracts/snapshot.ts';
+import { openDb } from '../db.ts';
+import { MIGRATIONS } from '../schema.ts';
+import type { Migration } from '../schema.ts';
+import { SnapshotEngine } from './engine.ts';
+import type { DiskMode, EngineOptions } from './engine.ts';
+import type { RestorePreview, RestoreResult, RestoreTarget } from './restore.ts';
+
+/** What the CLI passes in: M5 `requireHumanApproval(ctx, action, nonce)` wrapped as `(action, summary) → ok | error`. */
+export type HumanApproval = (action: string, summary: string) => Result<{ method: string }, string> | Promise<Result<{ method: string }, string>>;
+
+export const HUMAN_ONLY_ACTIONS = Object.freeze(['restore', 'snapshot-pin', 'snapshot-unpin'] as const);
+
+/** The CLI's own engine: same database and stores as aihubd; the store lock file serialises it with the daemon. */
+export function engineForCli(hubHome: string, o: { migrations?: readonly Migration[]; diskMode?: () => DiskMode } & Partial<EngineOptions> = {}): { engine: SnapshotEngine; db: DatabaseSync } {
+  const db = openDb(join(hubHome, 'db', 'aihub.sqlite'), o.migrations ?? MIGRATIONS);
+  return { db, engine: new SnapshotEngine({ db, snapshotsDir: join(hubHome, 'snapshots'), hubHome, ...o }) };
+}
+
+export function summarisePreview(p: RestorePreview): string {
+  const by = (a: string) => p.files.filter((f) => f.action === a).length;
+  return `restore snapshot ${p.snapshot} → ${p.target.kind}: ${by('restore')} overwrite, ${by('create')} create, ` +
+    `${by('unchanged')} unchanged, ${by('not-restorable')} not restorable, ${by('report-only')} report-only`;
+}
+
+/** Preview (shown through `show`) → human approval → restore. Nothing is written unless approval succeeds. */
+export async function humanRestore(engine: SnapshotEngine, req: { snapshot: string; target: RestoreTarget },
+  o: { approve: HumanApproval; show: (p: RestorePreview) => void }):
+  Promise<Result<RestoreResult, 'not-approved' | 'not-found' | 'integrity-failed' | 'target-exists' | 'target-outside-allowed' | 'git-failed' | 'preview-stale' | 'io-error'>> {
+  const pv = await engine.preview(req);
+  if (!pv.ok) return pv;
+  o.show(pv.value);
+  const a = await o.approve('restore', summarisePreview(pv.value));
+  if (!a.ok) { engine.previews.delete(pv.value.token); return err('not-approved', a.error); }
+  return engine.restore({ previewToken: pv.value.token });
+}
+
+export async function humanPin(engine: SnapshotEngine, id: string, p: PinInput, approve: HumanApproval): Promise<Result<SnapshotRow, 'not-approved' | 'not-found'>> {
+  if (!engine.catalog.get(id)) return err('not-found', 'no such snapshot');
+  const a = await approve('snapshot-pin', `pin snapshot ${id} (${p.reason}${p.task ? `, task ${p.task}` : ''})`);
+  if (!a.ok) return err('not-approved', a.error);
+  return engine.pin(id, p);
+}
+
+export async function humanUnpin(engine: SnapshotEngine, id: string, reason: PinReason, task: string | null, approve: HumanApproval): Promise<Result<SnapshotRow, 'not-approved' | 'not-found'>> {
+  if (!engine.catalog.get(id)) return err('not-found', 'no such snapshot');
+  const a = await approve('snapshot-unpin', `unpin snapshot ${id} (${reason}${task ? `, task ${task}` : ''})`);
+  if (!a.ok) return err('not-approved', a.error);
+  return engine.unpin(id, reason, task);
+}
+
+export { ok };
+```
+
 - [ ] **Step 1:** write the file. **Mutation check** (verified): in `applyRestore` replace the token comparison with
   `if (false)` → "a change after the preview makes the token stale" fails. Restore.
-- [ ] **Step 2:** `node --test packages/daemon/test/snapshots/restore.test.ts` → `ℹ pass 7`.
+- [ ] **Step 2:** `node --test packages/daemon/test/snapshots/restore.test.ts packages/daemon/test/snapshots/human.test.ts` → `ℹ pass 10`.
 - [ ] **Step 3: Commit:** `test(daemon): M6 restore preview/apply, stale tokens, targets, new-branch, M7 hooks`.
 
 `pendingRestore` keeps a path marked for `RESTORE_MARK_MS` (15 s) after the write so late FS batches are still
@@ -6292,8 +6532,15 @@ These edits touch M3-owned files and can only be tested once M3 is merged. The c
   Add `test/fixtures/schema-v<N>.sql` (what `schemaSql` returns for a fresh DB at that version) and a `db.test.ts`
   case that migrates up from the v1 fixture.
 - [ ] **Step 2: Component RPC.** Nothing to change in `daemon.ts`: M3 v4 registers `DaemonComponent.rpc` methods
-  itself. The `snapshots` component's `rpc` map already uses `snapshots.<verb>` names (tested in `service.test.ts`).
-  Add a daemon-level test: `snapshots.list` answers after start and returns `unavailable` before the component started.
+  itself. The `snapshots` component's `rpc` map holds only `snapshots.capture|list|report|sync` (tested in
+  `service.test.ts`). Add a daemon-level test: `snapshots.list` answers after start and returns `unavailable` before
+  the component started; `snapshots.restoreApply` is `unknown-method`.
+- [ ] **Step 2b: CLI (M10 owns `packages/cli`).** `aihub restore SNAPSHOT (--files P… | --to-dir PATH | --to-branch NAME)`
+  and `aihub snapshot pin|unpin ID --reason R [--task T]` call `engineForCli(hubHome)` and `humanRestore` /
+  `humanPin` / `humanUnpin`, with `approve = (action, summary) => requireHumanApproval(ctx, action, nonce)` (M5 §7) after
+  printing the summary and every preview row (path, class, reasons, action, diff). Disk mode for the CLI engine:
+  `components.disk.mode` from the daemon's `status` when the socket answers, else `normal` (the pre-restore capture
+  still has to succeed before anything is written). AIHub.app's path to these actions is M10-Q7 (open).
 - [ ] **Step 3: `hubComponents`.** In `services.ts`, after the disk monitor:
   ```ts
   const cfg = loadSnapshotConfig(join(ctx.paths.config, 'snapshots.json'));
@@ -6362,10 +6609,19 @@ test('structural: only packages/fixtures/src/git-trees.ts imports node:child_pro
     assert.equal(text.includes('Math.random'), false, f);
   }
 });
+
+test('structural: human-only actions never reach the socket (m10-functions §5)', () => {
+  const text = readFileSync(new URL('service.ts', src), 'utf8');
+  const block = text.slice(text.indexOf('const rpc: Record<string, RpcHandler> = {'), text.indexOf('return {', text.indexOf('const rpc: Record')));
+  for (const bad of ['engine.pin', 'engine.unpin', 'engine.preview', 'engine.restore', 'human.ts', 'releaseTaskPins']) {
+    assert.equal(block.includes(bad), false, `socket rpc uses ${bad}`);
+  }
+  assert.equal(text.includes("from './human.ts'"), false);
+});
 ```
 
-- [ ] **Step 1:** write the file; `node --test packages/daemon/test/snapshots/structural.test.ts` → `ℹ pass 3`.
-- [ ] **Step 2:** `sh scripts/check.sh` → green (fresh `main` + plan extraction, node part: 56 files, 380 tests, 379 pass, 1 skipped).
+- [ ] **Step 1:** write the file; `node --test packages/daemon/test/snapshots/structural.test.ts` → `ℹ pass 4`.
+- [ ] **Step 2:** `sh scripts/check.sh` → green (fresh `main` + plan extraction, node part: 57 files, 385 tests, 384 pass, 1 skipped).
 - [ ] **Step 3:** long runs in the background: 500 random trees (Task 6.4 step 4) and the benchmark (Task 6.10 step 2);
   record both in the M6 report.
 - [ ] **Step 4:** coverage report sanity on the hub's own repo is **not** done (real repo): lab repos only.
@@ -6394,11 +6650,12 @@ test('structural: only packages/fixtures/src/git-trees.ts imports node:child_pro
 M2 merged (spool → events), M3 merged (schema, db, rpc, daemon, disk), M4 Task 4.0 merged (fixtures lib). Consumers:
 M7 (`blobsOf` for revert detection, `pendingRestore` for hub-restore attribution, `scheduler.notifyFsChange` on every batch/rescan; m7-attribution draft v2), M8 (`releaseTaskPins`,
 `RepoId` for `tasks.repo`), M9 (`capture` with `takeover` + `handoff` pin; freshness "tree differs from last snapshot"
-via `catalog.latest` + capture `unchanged`), M10/M13 (RPC methods), M11 (`lease-change` capture).
+via `catalog.latest` + capture `unchanged`), M10/M13 (socket methods `snapshots.capture|list|report`; human-only `humanRestore`/`humanPin`/`humanUnpin` called from the `aihub` CLI, m10-functions v2 §5), M11 (`lease-change` capture).
 
 ## Approval gates
 
 1. M6 implementation (Nilay).
+1b. Every restore, pin and unpin at run time: `requireHumanApproval` (the human at the TTY), never an agent.
 2. Switching `riskyAction` default to `snapshot-then-allow` and the M2 Swift change (Nilay; after M6 acceptance).
 3. Lab acceptance model launches (Nilay; budget per Task 6.12 step 5).
 4. Disk-image tests (real ENOSPC / full volume) — STOP until Nilay approves an image.
@@ -6417,6 +6674,9 @@ via `catalog.latest` + capture `unchanged`), M10/M13 (RPC methods), M11 (`lease-
 | R6 | Migration number collides with M5/M8 migrations | `m6Migration(version)` takes the number at merge time; coordinator orders merges |
 | R7 | Unicode: names are stored NFC (git `precomposeUnicode`); an NFD name restores as NFC | APFS lookup is normalization-insensitive; standing note `names` |
 | R8 | `com.apple.provenance` ignored (D5): a user-meaningful attribute with that name would not be reported | the name is Apple-internal |
+| R9 | Human-only separation is best effort: a same-uid process can fake a TTY or re-parent (M5 §7.4, m10 §1) | OS isolation (L3) for real separation; the hub never claims more |
+| R10 | `snapshots.sync` is agent-reachable and pins (`pre-risky-command`, 30 d) | refused at ≥ 100 % quota (D18); identical trees add no row (the pin lands on the existing one) |
+| R11 | A stale `<store>.lock` cannot block: the lock is a SQLite transaction the kernel releases on process exit | lock file itself is never deleted (empty, harmless) |
 
 ## Self-review
 
@@ -6434,7 +6694,8 @@ via `catalog.latest` + capture `unchanged`), M10/M13 (RPC methods), M11 (`lease-
 ## Verified in scratch vs not
 
 Scratch = a clone of `main` @ 100ad7b in the session scratchpad. Stand-ins used there (not part of this plan):
-`packages/daemon/src/{schema,db,rpc}.ts` extracted verbatim from the M3 plan at bd6a7b6 (v4), and a stand-in
+`packages/daemon/src/{schema,db,rpc}.ts` extracted verbatim from the M3 plan at 496b8fc (v4.1; its source files are
+identical to bd6a7b6, only M3's own tests changed), and a stand-in
 `packages/fixtures/src/{prng,tree}.ts` implementing the fixtures-lib v1 API subset (sfc32/splitmix32, `makeTempRoot`,
 `writeInside`) — M4 Task 4.0 replaces it.
 
@@ -6460,3 +6721,5 @@ Scratch = a clone of `main` @ 100ad7b in the session scratchpad. Stand-ins used 
    M13 can group them.*
 4. **Long suite placement:** 500 trees (≈ 7 min) outside `check.sh`, run before each M6 report? *Recommend yes.*
 5. **Bundle backups:** off by default; enable to an external volume? *Your choice; no default destination.*
+6. **Restore from AIHub.app** (M10-Q7): the app cannot pass `requireHumanApproval`'s TTY check. *Recommend the
+   interfaces-review C1 proposal: a pending request confirmed in the app with user presence, decided in M10/M13.*
