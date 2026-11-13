@@ -93,6 +93,7 @@ scratch vs not").
 | D16 | Cross-process store lock (`lock.ts`) in addition to the in-process chain; acquisition polls, honours capture deadlines | the CLI engine and aihubd share stores |
 | D17 | M7 restore marks are catalog rows (`snapshot_restore_marks`, 15 s), dropped at thinning | the restoring process is the CLI, the reader is aihubd |
 | D18 | `snapshots.sync` (agent-reachable) refuses at ≥ 100 % quota; pins by humans/M9 handoffs may still exceed it | an agent must not grow pinned data past the quota |
+| D19 | The CLI engine (`engineForCli`) never creates or migrates the DB: read-only `user_version` check first, refuse unless equal to its schema version, then M3 `openDb` (pragmas) | M3 owner: an installed older aihubd checks the version only at start; only aihubd migrates |
 
 ## File Structure
 
@@ -6276,6 +6277,29 @@ test('store lock: a second holder waits; a held lock times a deadline-bound capt
   assert.equal(cli.engine.list().length, 2, 'CLI engine sees the daemon catalog');
   assert.equal(cli.engine.pendingRestore(first.worktree, 'a'), null);
 });
+
+test('engineForCli: never creates or migrates the database; refuses a schema version other than its own', async () => {
+  const { makeTempRoot } = await import('../../../fixtures/src/tree.ts');
+  const { openDb, userVersion } = await import('../../src/db.ts');
+  const { MIGRATIONS } = await import('../../src/schema.ts');
+  const { CliDatabaseError } = await import('../../src/snapshots/human.ts');
+  const { existsSync } = await import('node:fs');
+  const empty = makeTempRoot('cli-none');
+  assert.throws(() => engineForCli(empty, { migrations: M6_MIGRATIONS }), CliDatabaseError);
+  assert.equal(existsSync(join(empty, 'db', 'aihub.sqlite')), false, 'not created');
+  const older = makeTempRoot('cli-old');                       // an installed aihubd that has not migrated yet
+  openDb(join(older, 'db', 'aihub.sqlite'), MIGRATIONS).close();
+  assert.throws(() => engineForCli(older, { migrations: M6_MIGRATIONS }), /restart or reinstall aihubd/);
+  const check = openDb(join(older, 'db', 'aihub.sqlite'), MIGRATIONS);
+  assert.equal(userVersion(check), MIGRATIONS.length, 'still the old version: the CLI did not migrate');
+  check.close();
+  const newer = makeTempRoot('cli-new');                       // aihubd newer than this CLI
+  openDb(join(newer, 'db', 'aihub.sqlite'), M6_MIGRATIONS).close();
+  assert.throws(() => engineForCli(newer, { migrations: MIGRATIONS }), /update it/);
+  const { db } = engineForCli(newer, { migrations: M6_MIGRATIONS });
+  assert.equal((db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number }).foreign_keys, 1, "M3's pragmas");
+  db.close();
+});
 ```
 
 **File: `packages/daemon/src/snapshots/human.ts`**
@@ -6286,8 +6310,9 @@ test('store lock: a second holder waits; a held lock times a deadline-bound capt
 // CLI process (`aihub restore …`, `aihub snapshot pin|unpin …`), which builds its own engine on the hub database and
 // store, and only after an approval the CLI obtains from M5's `requireHumanApproval` (TTY, no agent ancestry, typed
 // action + nonce). This module takes that approval as a callback so it stays testable; it never decides approval.
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import { err, ok } from '../../../core/src/contracts/snapshot.ts';
 import type { PinInput, PinReason, Result, SnapshotRow } from '../../../core/src/contracts/snapshot.ts';
 import { openDb } from '../db.ts';
@@ -6302,9 +6327,26 @@ export type HumanApproval = (action: string, summary: string) => Result<{ method
 
 export const HUMAN_ONLY_ACTIONS = Object.freeze(['restore', 'snapshot-pin', 'snapshot-unpin'] as const);
 
-/** The CLI's own engine: same database and stores as aihubd; the store lock file serialises it with the daemon. */
+export class CliDatabaseError extends Error {}
+
+/** The CLI's own engine on the same database and stores; the store lock file serialises it with aihubd.
+ *  The CLI never creates or migrates the database (M3 owner, version skew with an installed older aihubd): it checks
+ *  `user_version` read-only first and refuses unless it equals this build's schema version; only aihubd migrates.
+ *  It then opens through M3's `openDb`, so the connection has M3's pragmas (foreign keys, recursive triggers, busy
+ *  timeout); with an equal version `openDb`'s migrate step is a no-op. */
 export function engineForCli(hubHome: string, o: { migrations?: readonly Migration[]; diskMode?: () => DiskMode } & Partial<EngineOptions> = {}): { engine: SnapshotEngine; db: DatabaseSync } {
-  const db = openDb(join(hubHome, 'db', 'aihub.sqlite'), o.migrations ?? MIGRATIONS);
+  const migrations = o.migrations ?? MIGRATIONS;
+  const want = migrations[migrations.length - 1].version;
+  const file = join(hubHome, 'db', 'aihub.sqlite');
+  if (!existsSync(file)) throw new CliDatabaseError('no hub database yet: start aihubd first');
+  const probe = new DatabaseSync(file, { readOnly: true });
+  let have: number;
+  try { have = (probe.prepare('PRAGMA user_version').get() as { user_version: number }).user_version; } finally { probe.close(); }
+  if (have !== want) {
+    throw new CliDatabaseError(`hub database schema v${have}, this aihub expects v${want}: ` +
+      (have < want ? 'restart or reinstall aihubd so it migrates first' : 'this aihub is older than aihubd; update it'));
+  }
+  const db = openDb(file, migrations);
   return { db, engine: new SnapshotEngine({ db, snapshotsDir: join(hubHome, 'snapshots'), hubHome, ...o }) };
 }
 
@@ -6345,7 +6387,7 @@ export { ok };
 
 - [ ] **Step 1:** write the file. **Mutation check** (verified): in `applyRestore` replace the token comparison with
   `if (false)` → "a change after the preview makes the token stale" fails. Restore.
-- [ ] **Step 2:** `node --test packages/daemon/test/snapshots/restore.test.ts packages/daemon/test/snapshots/human.test.ts` → `ℹ pass 10`.
+- [ ] **Step 2:** `node --test packages/daemon/test/snapshots/restore.test.ts packages/daemon/test/snapshots/human.test.ts` → `ℹ pass 11`.
 - [ ] **Step 3: Commit:** `test(daemon): M6 restore preview/apply, stale tokens, targets, new-branch, M7 hooks`.
 
 `pendingRestore` keeps a path marked for `RESTORE_MARK_MS` (15 s) after the write so late FS batches are still
@@ -6536,7 +6578,8 @@ These edits touch M3-owned files and can only be tested once M3 is merged. The c
   `service.test.ts`). Add a daemon-level test: `snapshots.list` answers after start and returns `unavailable` before
   the component started; `snapshots.restoreApply` is `unknown-method`.
 - [ ] **Step 2b: CLI (M10 owns `packages/cli`).** `aihub restore SNAPSHOT (--files P… | --to-dir PATH | --to-branch NAME)`
-  and `aihub snapshot pin|unpin ID --reason R [--task T]` call `engineForCli(hubHome)` and `humanRestore` /
+  and `aihub snapshot pin|unpin ID --reason R [--task T]` call `engineForCli(hubHome)` (refuses with
+  `CliDatabaseError` when aihubd has not run or the schema versions differ; print its message) and `humanRestore` /
   `humanPin` / `humanUnpin`, with `approve = (action, summary) => requireHumanApproval(ctx, action, nonce)` (M5 §7) after
   printing the summary and every preview row (path, class, reasons, action, diff). Disk mode for the CLI engine:
   `components.disk.mode` from the daemon's `status` when the socket answers, else `normal` (the pre-restore capture
@@ -6621,7 +6664,7 @@ test('structural: human-only actions never reach the socket (m10-functions §5)'
 ```
 
 - [ ] **Step 1:** write the file; `node --test packages/daemon/test/snapshots/structural.test.ts` → `ℹ pass 4`.
-- [ ] **Step 2:** `sh scripts/check.sh` → green (fresh `main` + plan extraction, node part: 57 files, 385 tests, 384 pass, 1 skipped).
+- [ ] **Step 2:** `sh scripts/check.sh` → green (fresh `main` + plan extraction, node part: 57 files, 386 tests, 385 pass, 1 skipped).
 - [ ] **Step 3:** long runs in the background: 500 random trees (Task 6.4 step 4) and the benchmark (Task 6.10 step 2);
   record both in the M6 report.
 - [ ] **Step 4:** coverage report sanity on the hub's own repo is **not** done (real repo): lab repos only.
