@@ -23,10 +23,10 @@ and conflicts against recent attributions, and stores immutable `AttributionV1` 
 inputs, §7 security, §8 failure handling, §11 guarantees). Master plan: `docs/superpowers/plans/2026-11-11-shared-ai-hub-master-plan.md`
 M7 (tasks 7.1–7.4).
 
-**Contracts:** publishes `NOTES/contracts/m7-attribution.md` (draft v3) — this plan matches it exactly. Consumes
+**Contracts:** publishes `NOTES/contracts/m7-attribution.md` (draft v4) — this plan matches it exactly. Consumes
 `m2-formats.md` draft v6 (§1 spool record: `id`, `at`, `app`, `session`, `event`, `worktree`, `tool`, `decision`,
 `paths`, `flags`; §3 `secretPatterns`, `staleMaxBytes`), `m3-interfaces.md` draft v3 (§3 schema v1 + append-only
-migrations, §4 disk modes), `m6-snapshots.md` draft v2 (§7 tool → class table, `notifyFsChange`, `blobsOf`,
+migrations, §4 disk modes), `m6-snapshots.md` draft v4 (§7 tool → class table, `notifyFsChange`, `blobsOf`,
 `pendingRestore`). M8 and M9 consume this milestone's `AttributionV1` and `AttributionStore`.
 
 ## Global Constraints
@@ -57,7 +57,7 @@ migrations, §4 disk modes), `m6-snapshots.md` draft v2 (§7 tool → class tabl
 | `AIHubHookCore` `CRC32`, `Frame`, `JSONValue`, `JSONWriter` | M2 Task 2.0 (`Codec.swift`) | helper framing byte-identical to `frame.ts` | M2 approved, not merged |
 | spool events in `events.payload` | M2 §1 + M3 ingest | tool-call windows | M2/M3 approved, not merged |
 | `db.ts` (`openDb`, `tx`), `schema.ts` (`MIGRATIONS`), component registration | M3 Tasks 3.1+ | persistence, daemon wiring | M3 approved, not merged |
-| tool → class table, `notifyFsChange`, `blobsOf`, `pendingRestore` | M6 (`m6-snapshots.md` v2) | classification, triggers, revert detection, restores | plan only |
+| tool → class table, `notifyFsChange`, `blobsOf`, `pendingRestore` | M6 (`m6-snapshots.md` v4) | classification, triggers, revert detection, restores | plan only |
 | secret matcher with policy `secretPatterns` | M2 `PathClass` / M5 | secret files never hashed | M2 approved; M5 plan only |
 
 M7 may not start until M2 and M6 acceptance criteria pass (master plan). Pure parts (Tasks 7.0, 7.1a, 7.2–7.4, 7.6
@@ -2856,7 +2856,7 @@ Expected: `ℹ pass 8`, `ℹ fail 0` (seeded undos 4/4 detected, seeded races 20
 
 - [ ] **Step 6: Wire the service into the daemon**
 
-Register `WatcherService` as a daemon component through M3's component/handler registration (the mechanism M6, M9 and M10 asked M3 for: `DaemonComponent` start/stop, merged after the DB). Bind the ports: `spoolEvents` = `SELECT payload FROM events WHERE worktree = ? AND at BETWEEN ? AND ?` parsed as `SpoolEventView`; `toolClass` = M6's table function; `ignored` = `gitIgnored`; `isSecret` = the M2/M5 secret matcher with the compiled policy's `secretPatterns`; `snapshotVersions(w, p)` = M6 `engine.blobsOf(w, p).map(v => ({ at: v.capturedAt, blob: v.blob, snapshot: v.snapshot, snapshotAt: v.capturedAt, source: null }))`; `pendingRestore` = M6 `engine.pendingRestore` (both in m6-snapshots v2); `notifyFsChange` = M6 engine; `readOnly` = M3 disk mode `read-only`; `maxHashBytes` = policy `staleMaxBytes`; spawn = `spawn(<installed app dir>/bin/aihub-fswatch, [], {stdio: ['pipe','pipe','inherit']})`. Worktrees to watch = worktrees with a session in `sessions` (active/idle) — `watch(worktreeId, canonicalRoot)` on first sight, `unwatch` after 24 h without activity. **Not verified in scratch** (needs M3 merged); covered by the M3 component tests' pattern plus one test that a daemon with the component answers `status` with `components.fswatch {state, counters}`.
+Register `WatcherService` as a daemon component through M3's component/handler registration (the mechanism M6, M9 and M10 asked M3 for: `DaemonComponent` start/stop, merged after the DB). Bind the ports: `spoolEvents` = `SELECT payload FROM events WHERE worktree = ? AND at BETWEEN ? AND ?` parsed as `SpoolEventView`; `toolClass` = M6's table function; `ignored` = `gitIgnored`; `isSecret` = the M2/M5 secret matcher with the compiled policy's `secretPatterns`; `snapshotVersions(w, p)` = M6 `engine.blobsOf(w, p).map(v => ({ at: v.capturedAt, blob: v.blob, snapshot: v.snapshot, snapshotAt: v.capturedAt, source: null }))`; `pendingRestore` = M6 `engine.pendingRestore` (m6-snapshots v4: `pendingRestore` reads catalog restore marks, valid 15 s, written by restores the `aihub` CLI runs); `notifyFsChange` = M6 engine; `readOnly` = M3 disk mode `read-only`; `maxHashBytes` = policy `staleMaxBytes`; spawn = `spawn(<installed app dir>/bin/aihub-fswatch, [], {stdio: ['pipe','pipe','inherit']})`. Worktrees to watch = worktrees with a session in `sessions` (active/idle) — `watch(worktreeId, canonicalRoot)` on first sight, `unwatch` after 24 h without activity. **Not verified in scratch** (needs M3 merged); covered by the M3 component tests' pattern plus one test that a daemon with the component answers `status` with `components.fswatch {state, counters}`.
 
 - [ ] **Step 7: Commit**
 
