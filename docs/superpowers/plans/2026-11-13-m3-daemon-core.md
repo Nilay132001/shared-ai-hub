@@ -94,8 +94,8 @@ Published M3 contract: `contracts/m3-interfaces.md` (draft v2, same folder).
 | D14 | `Adapter.sessionMeta(sessionId)` takes the session id (the master plan writes `sessionMeta()`), and `readRecords` takes a `limit` | Adopted by the interfaces draft (its Q28, closed) |
 | D15 | The ingester stores an **allow-listed projection** of the 16 contract keys (inside `session` only `app/sessionId/transcriptPath`, inside `hook` only `pid/durMs`); unknown keys are counted (`unknownKeys` in `status`), never stored | M2 decision 5 is enforced, not trusted: a content-bearing key added later (or by a bug) never reaches the DB (Minor 3) |
 | D16 | Logging never throws: a failed append is dropped and counted (`logDropped` in `status`); timer callbacks catch everything | On a real full disk the daemon degrades instead of crash-looping under launchd (review I4) |
-| D18 | **Bounded restart policy (Nilay 2026-11-13, overrides the earlier Q7 recommendation).** launchd `ThrottleInterval 10` plus a daemon-side restart guard (`restart-guard.ts`, `run/restarts.json`): every start past the lock records an attempt, a clean stop marks it clean; after **5 unclean exits within 10 min** (crash, kill -9, start failure) the next start logs **one** line (`restart guard tripped`), sets `tripped` in the file, and exits successfully (0 under launchd, 4 when run by hand) so `KeepAlive {SuccessfulExit:false}` stops respawning. It stays tripped until `aihubd --reset-restart-guard`. A configuration error (bad `AIHUB_HOME`, socket path too long) exits 0 under launchd. `status.restartGuard` shows `{uncleanInWindow, limit, windowMs}` | "Prevent repeated daemon crashes from creating endless restart loops or excessive logs." Tested end to end with real kill -9 crashes |
-| D19 | **Log size cap (Nilay 2026-11-13).** `logs/aihubd.log` is capped at 10 MiB: one "log size cap reached" line, then every later line is dropped and counted (`logDropped`, `logCapped` in `status`). No rotation, nothing deleted; rotation is decided before M15. `launchd.out.log`/`launchd.err.log` only receive one line per start, so the restart guard bounds them too | Same ruling; a drop counter instead of rotation keeps the no-deletion rule |
+| D18 | **Bounded restart policy (Nilay 2026-11-13, overrides the earlier Q7 recommendation).** launchd `ThrottleInterval 10` plus a daemon-side restart guard (`restart-guard.ts`, `run/restarts.json`): every start past the lock records an attempt, a clean stop marks it clean; after **5 unclean exits within 10 min, or 20 within 24 h** (crash, kill -9, start failure; the long horizon bounds slow loops) the next start logs **one** line (`restart guard tripped`), sets `tripped` in the file, and exits successfully (0 under launchd, 4 when run by hand) so `KeepAlive {SuccessfulExit:false}` stops respawning. It stays tripped until `aihubd --reset-restart-guard`. Failures the guard **cannot record** — the lock or `run/restarts.json` cannot be written (full disk, EROFS, damaged run dir) — raise `UncountedStartError` and exit 0 under launchd (5 by hand) after one stderr line; a configuration error (bad `AIHUB_HOME`, socket path too long) also exits 0 under launchd. Crashes print one stderr line (`installCrashHandler`), not a stack trace. `status.restartGuard` shows `{uncleanInWindow, limit, windowMs, uncleanInLongWindow, longLimit, longWindowMs}` | "Prevent repeated daemon crashes from creating endless restart loops or excessive logs." Tested end to end with real kill -9 crashes |
+| D19 | **Log size cap (Nilay 2026-11-13).** `logs/aihubd.log` is capped at 10 MiB: one "log size cap reached" line, then every later line is dropped and counted (`logDropped`, `logCapped` in `status`). No rotation, nothing deleted; rotation is decided before M15. `launchd.out.log`/`launchd.err.log` receive one line per start or crash (crash handler: one line, no stack trace), so the restart guard bounds them too | Same ruling; a drop counter instead of rotation keeps the no-deletion rule |
 | D20 | **Configurable disk thresholds (Nilay 2026-11-13).** `config/daemon.json` = `{"v": 1, "diskThresholds": {…}}` (any subset of the `DiskThresholds` keys; strict: unknown keys or non-positive values refuse the start), overridden as a whole by `AIHUB_DISK_THRESHOLDS`; defaults as D11 | "Use the proposed configurable disk thresholds initially." |
 | D21 | **Installed-copy architecture (Nilay 2026-11-13: "Keep the installed-copy architecture for the daemon").** `aihub daemon install` copies `packages/{core,daemon}/src` (`.ts` only, no tests, no vendored Companion tree) into `<hub home>/app/<16-hex content hash>/` (staging dir + rename) and the plist runs `<app>/packages/daemon/src/main.ts` with the `node` that ran the install. Same sources → same directory (idempotent); new sources → a new directory (the old one is kept, never deleted) | Moving, editing or cleaning up the repo checkout or a worktree never changes or breaks the running daemon |
 | D22 | **Component RPC registration (m3-interfaces v4, for M6+).** `DaemonComponent.rpc?: Record<string, RpcHandler>`; every method is named `<component name>.<verb>` (component names `^[a-z][a-z0-9-]*$`, verbs `^[a-z][a-zA-Z0-9-]*$`); registered as soon as the factory returns, answering `unavailable` until that component's `start()` has finished; a bad name, a duplicate method or a duplicate component name is a start failure (counted by the restart guard). `ping` and `status` stay reserved (a namespaced name contains a dot, so it can never shadow them) | Requested by the M6 planner (snapshot methods); agreed with the coordinator 2026-11-13 |
@@ -169,8 +169,10 @@ No existing file is modified. `scripts/check.sh` already discovers every `*.test
     if the socket path exceeds `MAX_SOCKET_PATH_BYTES = 103`.
   - `createLogger(file, now?, maxBytes = DEFAULT_LOG_MAX_BYTES /* 10 MiB */): Logger` with `log(level, msg, fields?)`
     (never throws), `dropped(): number`, `capped(): boolean`; `nullLogger`.
-  - `guardStart(file, now, pid, policy?, reset?): GuardDecision`, `markCleanStop(file, pid)`, `readRestartState(file)`,
-    `DEFAULT_RESTART_POLICY = {limit: 5, windowMs: 600000}`, `CrashLoopError`.
+  - `guardStart(file, now, pid, policy?, reset?): GuardDecision` (`{allowed, uncleanInWindow, uncleanInLongWindow,
+    newlyTripped?}`), `markCleanStop(file, pid)`, `readRestartState(file)`, `DEFAULT_RESTART_POLICY = {limit: 5,
+    windowMs: 600000, longLimit: 20, longWindowMs: 86400000}`, `CrashLoopError`, `UncountedStartError`,
+    `installCrashHandler(write?, exit?)`.
   - `acquireLock(lockFile, pidFile, runDir): DaemonLock` (throws `AlreadyRunningError`).
   - `handleLine(line, handlers): Promise<string>`, `listenRpc(socketPath, runDir, handlers): Promise<Server>`,
     `RpcError(code, message)`, `RPC_VERSION = 1`, `MAX_REQUEST_BYTES`.
@@ -182,8 +184,9 @@ No existing file is modified. `scripts/check.sh` already discovers every `*.test
     `DaemonContext {paths, log, now}`; `DAEMON_VERSION`. `status` = `{version, pid, state: starting|running|stopping,
     startedAt, uptimeMs, home, logDropped, logCapped, restartGuard: {uncleanInWindow, limit, windowMs}, components}`.
   - `aihubd [--reset-restart-guard]` = `node packages/daemon/src/main.ts`; exit 0 after SIGTERM/SIGINT, 3 if already
-    running, 4 if the restart guard is tripped, 1 on start failure; under launchd (`AIHUB_LAUNCHD=1`) already-running,
-    guard-tripped and configuration errors exit 0.
+    running, 4 if the restart guard is tripped, 5 if a start failure could not be recorded by the guard, 1 on other
+    start failures and crashes; under launchd (`AIHUB_LAUNCHD=1`) already-running, guard-tripped, uncounted start
+    failures and configuration errors exit 0, each after one stderr line.
   - Test helpers: `tempHome()`, `spawnDaemon(home, env?, args?)`, `waitForPing(socket)`, `waitFor(cond)`, `MAIN`.
 
 - [ ] **Step 1: Write the test helpers**
@@ -337,14 +340,17 @@ test('client: a reply that is not JSON rejects with bad-reply instead of throwin
 - [ ] **Step 3: Write the failing daemon tests** (start twice → second exits 3; socket 0600; kill -9 recovery; five
 racing starts; restart guard trips after 5 real kill -9 crashes with one log line and recovers with
 `--reset-restart-guard`; configuration error exits 0 under launchd; component RPC `<name>.<verb>` methods are
-`unavailable` before start and served after; bad names fail registration and count as an unclean start)
+`unavailable` before start and served after; bad names fail registration and count as an unclean start; a `run`
+path that is a file, and an unwritable `restarts.json`, each exit 0 under launchd on six consecutive starts with one
+stderr line each — the start failures the guard cannot record)
 
 **File: `packages/daemon/test/daemon.test.ts`**
 
 ```ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { daemonPaths, MAX_SOCKET_PATH_BYTES } from '../src/daemon-paths.ts';
 import { registerComponentRpc, startDaemon } from '../src/daemon.ts';
 import type { DaemonComponent } from '../src/daemon.ts';
@@ -449,8 +455,8 @@ test('restart guard: 5 kill -9 crashes in the window → next start under launch
   const fixed = spawnDaemon(home, {}, ['--reset-restart-guard']);
   try {
     await waitForPing(p.socket);
-    const st = await rpcCall(p.socket, 'status') as { restartGuard: { uncleanInWindow: number; limit: number } };
-    assert.deepEqual({ ...st.restartGuard, windowMs: undefined }, { uncleanInWindow: 0, limit: 5, windowMs: undefined });
+    const st = await rpcCall(p.socket, 'status') as { restartGuard: Record<string, number> };
+    assert.deepEqual(st.restartGuard, { uncleanInWindow: 0, limit: 5, windowMs: 600_000, uncleanInLongWindow: 0, longLimit: 20, longWindowMs: 86_400_000 });
   } finally {
     fixed.child.kill('SIGTERM');
   }
@@ -507,6 +513,38 @@ test('a bad component RPC name is a start failure (counted by the restart guard)
   const st = JSON.parse(readFileSync(daemonPaths(home).restartsFile, 'utf8')) as { attempts: { clean: boolean }[] };
   assert.deepEqual(st.attempts.map((a) => a.clean), [false]);
 });
+
+test('A1: a start failure the guard cannot record (run dir is a file) exits 0 under launchd every time, one stderr line each; exit 5 by hand', async () => {
+  const home = tempHome();
+  writeFileSync(join(home, 'run'), 'not a directory');            // acquireLock cannot create run/
+  const codes: (number | null)[] = [];
+  for (let i = 0; i < 6; i++) {
+    const d = spawnDaemon(home, { AIHUB_LAUNCHD: '1' });
+    codes.push(await d.exited);
+    assert.equal(d.stderr().trim().split('\n').length, 1, d.stderr());
+    assert.match(d.stderr(), /could not be counted/);
+  }
+  assert.deepEqual(codes, [0, 0, 0, 0, 0, 0], 'launchd never respawns it');
+  const manual = spawnDaemon(home);
+  assert.equal(await manual.exited, 5);
+});
+
+test('A1: an unwritable restarts.json (the guard cannot record the attempt) exits 0 under launchd every time; exit 5 by hand', async () => {
+  const home = tempHome();
+  mkdirSync(join(home, 'run', 'restarts.json'), { recursive: true });   // rename onto a directory fails (EISDIR)
+  const codes: (number | null)[] = [];
+  for (let i = 0; i < 6; i++) {
+    const d = spawnDaemon(home, { AIHUB_LAUNCHD: '1' });
+    codes.push(await d.exited);
+    assert.equal(d.stderr().trim().split('\n').length, 1, d.stderr());
+  }
+  assert.deepEqual(codes, [0, 0, 0, 0, 0, 0]);
+  const manual = spawnDaemon(home);
+  assert.equal(await manual.exited, 5);
+  const p = daemonPaths(home);
+  const log = readFileSync(p.logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.ok(log.every((l) => /restart guard state cannot be written/.test(l.msg)), 'only the one explanatory line per attempt, no stack traces');
+});
 ```
 
 - [ ] **Step 4: Write the failing logger tests (incl. the size cap) and restart-guard tests**
@@ -561,10 +599,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { guardStart, markCleanStop, readRestartState } from '../src/restart-guard.ts';
 import { tempHome } from './helpers.ts';
 
-const policy = { limit: 3, windowMs: 1000 };
+const policy = { limit: 3, windowMs: 1000, longLimit: 1000, longWindowMs: 1000 };
 const file = () => join(tempHome(), 'restarts.json');
 
 test('clean stops never count; unclean attempts inside the window trip the guard at the limit', () => {
@@ -575,7 +615,7 @@ test('clean stops never count; unclean attempts inside the window trip the guard
   }
   assert.deepEqual([1, 2, 3].map((i) => guardStart(f, 200 + i, 2000 + i, policy).allowed), [true, true, true]);   // 3 crashes
   const d = guardStart(f, 300, 3000, policy);
-  assert.deepEqual(d, { allowed: false, uncleanInWindow: 3, newlyTripped: true });
+  assert.deepEqual(d, { allowed: false, uncleanInWindow: 3, uncleanInLongWindow: 3, newlyTripped: true });
   assert.equal(readRestartState(f).tripped?.unclean, 3);
 });
 
@@ -584,7 +624,7 @@ test('a tripped guard stays tripped (no new trip, no new attempt) until reset, e
   for (let i = 0; i < 3; i++) guardStart(f, i, i + 1, policy);
   assert.equal(guardStart(f, 10, 99, policy).allowed, false);
   const later = guardStart(f, 10_000, 100, policy);
-  assert.deepEqual(later, { allowed: false, uncleanInWindow: 0, newlyTripped: false });
+  assert.deepEqual(later, { allowed: false, uncleanInWindow: 0, uncleanInLongWindow: 0, newlyTripped: false });
   const before = readFileSync(f, 'utf8');
   guardStart(f, 10_001, 101, policy);
   assert.equal(readFileSync(f, 'utf8'), before, 'refusals while tripped write nothing');
@@ -614,6 +654,32 @@ test('markCleanStop marks only the latest attempt of that pid and never throws',
   markCleanStop(f, 7);
   assert.deepEqual(readRestartState(f).attempts.map((a) => a.clean), [false, true]);
   assert.doesNotThrow(() => markCleanStop(join(tempHome(), 'missing-dir', 'x.json'), 1));
+});
+
+test('slow crash loops are bounded too: unclean exits spaced beyond the short window trip the long horizon', () => {
+  const f = file();
+  const slow = { limit: 5, windowMs: 1000, longLimit: 4, longWindowMs: 100_000 };
+  const allowed = [0, 1, 2, 3].map((i) => guardStart(f, i * 3000, 10 + i, slow).allowed);   // one crash every 3 s, short window 1 s
+  assert.deepEqual(allowed, [true, true, true, true]);
+  const d = guardStart(f, 12_000, 99, slow);
+  assert.deepEqual(d, { allowed: false, uncleanInWindow: 0, uncleanInLongWindow: 4, newlyTripped: true });
+});
+
+test('the attempts list stays bounded (clean restarts cannot grow the file without limit)', () => {
+  const f = file();
+  for (let i = 0; i < 500; i++) { guardStart(f, i, 10_000 + i); markCleanStop(f, 10_000 + i); }
+  assert.ok(readRestartState(f).attempts.length <= 201);
+});
+
+test('installCrashHandler: an uncaught exception or rejection writes ONE stderr line (no stack trace) and exits 1', () => {
+  const mod = fileURLToPath(new URL('../src/restart-guard.ts', import.meta.url));
+  for (const body of ["setTimeout(() => { throw new Error('boom\\nsecond line'); }, 0);", "Promise.reject(new Error('nope'));"]) {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `import { installCrashHandler } from ${JSON.stringify(mod)}; installCrashHandler(); ${body}`], { encoding: 'utf8' });
+    assert.equal(r.status, 1, r.stderr);
+    const lines = r.stderr.trim().split('\n');
+    assert.equal(lines.length, 1, r.stderr);
+    assert.match(lines[0], /^aihubd: crashed \((uncaught exception|unhandled rejection)\): (boom|nope)$/);
+  }
 });
 ```
 
@@ -893,22 +959,33 @@ export function rpcCall(socketPath: string, method: string, params: Record<strin
 ```ts
 // packages/daemon/src/restart-guard.ts — bounded restart policy (Nilay 2026-11-13: "prevent repeated daemon crashes
 // from creating endless restart loops or excessive logs"). Every start that gets past the lock records an attempt in
-// `run/restarts.json`; a clean stop marks it clean. If `limit` unclean attempts (crash, kill -9, start failure) fall
-// inside `windowMs`, the guard trips: the daemon logs ONE line, sets `tripped` in the file and exits successfully, so
-// launchd's KeepAlive {SuccessfulExit:false} stops respawning it. It stays tripped (later starts refuse without logging)
-// until a manual `aihubd --reset-restart-guard`. Writes are atomic (temp file + rename); nothing is deleted.
+// `run/restarts.json`; a clean stop marks it clean. The guard trips when unclean attempts (crash, kill -9, start failure)
+// reach `limit` within `windowMs` (fast loops: 5 in 10 min) or `longLimit` within `longWindowMs` (slow loops: 20 in
+// 24 h). A tripped guard logs ONE line, sets `tripped` in the file and the daemon exits successfully, so launchd's
+// KeepAlive {SuccessfulExit:false} stops respawning it. It stays tripped (later starts refuse without logging) until
+// `aihubd --reset-restart-guard`. Writes are atomic (temp file + rename); nothing is deleted.
+// A start failure that happens BEFORE the attempt is recorded (the lock or the guard file itself cannot be written —
+// e.g. a full disk, EROFS, a damaged run dir) cannot be counted; it is raised as UncountedStartError, and under launchd
+// main.ts exits 0 for it after one stderr line, so it can never loop either.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 
 export interface RestartAttempt { at: number; pid: number; clean: boolean }
 export interface RestartState { v: 1; attempts: RestartAttempt[]; tripped: { at: number; unclean: number } | null }
-export interface RestartPolicy { limit: number; windowMs: number }
-export const DEFAULT_RESTART_POLICY: Readonly<RestartPolicy> = Object.freeze({ limit: 5, windowMs: 10 * 60_000 });
+export interface RestartPolicy { limit: number; windowMs: number; longLimit: number; longWindowMs: number }
+export const DEFAULT_RESTART_POLICY: Readonly<RestartPolicy> = Object.freeze({
+  limit: 5, windowMs: 10 * 60_000, longLimit: 20, longWindowMs: 24 * 60 * 60_000,
+});
+const MAX_ATTEMPTS_KEPT = 200;
 
 export type GuardDecision =
-  | { allowed: true; uncleanInWindow: number }
-  | { allowed: false; uncleanInWindow: number; newlyTripped: boolean };
+  | { allowed: true; uncleanInWindow: number; uncleanInLongWindow: number }
+  | { allowed: false; uncleanInWindow: number; uncleanInLongWindow: number; newlyTripped: boolean };
 
 export class CrashLoopError extends Error {}
+/** A start failure the restart guard could not record (lock or guard file unwritable). */
+export class UncountedStartError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) { super(message, options); }
+}
 
 const EMPTY: RestartState = { v: 1, attempts: [], tripped: null };
 
@@ -928,18 +1005,21 @@ function writeState(file: string, s: RestartState): void {
   renameSync(tmp, file);
 }
 
-/** Decide whether this start may proceed; records the attempt (or the trip). Call only while holding the lock. */
+/** Decide whether this start may proceed; records the attempt (or the trip). Call only while holding the lock.
+ *  Throws if the state file cannot be written (the caller turns that into UncountedStartError). */
 export function guardStart(file: string, now: number, pid: number, policy: RestartPolicy = DEFAULT_RESTART_POLICY, reset = false): GuardDecision {
   const s = reset ? { ...EMPTY, attempts: [] } : readRestartState(file);
-  const recent = s.attempts.filter((a) => now - a.at < policy.windowMs);
-  const unclean = recent.filter((a) => !a.clean).length;
-  if (s.tripped) return { allowed: false, uncleanInWindow: unclean, newlyTripped: false };
-  if (unclean >= policy.limit) {
-    writeState(file, { v: 1, attempts: recent, tripped: { at: now, unclean } });
-    return { allowed: false, uncleanInWindow: unclean, newlyTripped: true };
+  const horizon = Math.max(policy.windowMs, policy.longWindowMs);
+  const kept = s.attempts.filter((a) => now - a.at < horizon).slice(-MAX_ATTEMPTS_KEPT);
+  const unclean = kept.filter((a) => !a.clean && now - a.at < policy.windowMs).length;
+  const uncleanLong = kept.filter((a) => !a.clean && now - a.at < policy.longWindowMs).length;
+  if (s.tripped) return { allowed: false, uncleanInWindow: unclean, uncleanInLongWindow: uncleanLong, newlyTripped: false };
+  if (unclean >= policy.limit || uncleanLong >= policy.longLimit) {
+    writeState(file, { v: 1, attempts: kept, tripped: { at: now, unclean: Math.max(unclean, uncleanLong) } });
+    return { allowed: false, uncleanInWindow: unclean, uncleanInLongWindow: uncleanLong, newlyTripped: true };
   }
-  writeState(file, { v: 1, attempts: [...recent, { at: now, pid, clean: false }], tripped: null });
-  return { allowed: true, uncleanInWindow: unclean };
+  writeState(file, { v: 1, attempts: [...kept, { at: now, pid, clean: false }], tripped: null });
+  return { allowed: true, uncleanInWindow: unclean, uncleanInLongWindow: uncleanLong };
 }
 
 /** Mark this process's attempt clean (called at the end of a clean stop). Never throws. */
@@ -950,6 +1030,18 @@ export function markCleanStop(file: string, pid: number): void {
     if (mine) mine.clean = true;
     writeState(file, s);
   } catch { /* a failed write only means this stop counts as unclean */ }
+}
+
+/** One stderr line (not a stack trace) per crash, then exit 1 — counted by the guard because the attempt was already
+ *  recorded as unclean. Keeps launchd.err.log at one line per crash. */
+export function installCrashHandler(write: (s: string) => void = (s) => { process.stderr.write(s); }, exit: (code: number) => void = (c) => process.exit(c)): void {
+  const crash = (kind: string) => (e: unknown) => {
+    const msg = e instanceof Error ? e.message : String(e);
+    try { write(`aihubd: ${kind}: ${msg.split('\n')[0].slice(0, 500)}\n`); } catch { /* nothing else we can do */ }
+    exit(1);
+  };
+  process.on('uncaughtException', crash('crashed (uncaught exception)'));
+  process.on('unhandledRejection', crash('crashed (unhandled rejection)'));
 }
 ```
 
@@ -971,7 +1063,8 @@ import { createLogger } from './log.ts';
 import type { Logger } from './log.ts';
 import { daemonPaths } from './daemon-paths.ts';
 import type { DaemonPaths } from './daemon-paths.ts';
-import { CrashLoopError, DEFAULT_RESTART_POLICY, guardStart, markCleanStop } from './restart-guard.ts';
+import { AlreadyRunningError } from './lock.ts';
+import { CrashLoopError, DEFAULT_RESTART_POLICY, guardStart, markCleanStop, UncountedStartError } from './restart-guard.ts';
 import type { GuardDecision, RestartPolicy } from './restart-guard.ts';
 import { listenRpc, RpcError } from './rpc.ts';
 import type { RpcHandler } from './rpc.ts';
@@ -1024,19 +1117,32 @@ export interface DaemonHandle { paths: DaemonPaths; status(): Record<string, unk
 export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const now = opts.now ?? Date.now;
   const paths = daemonPaths(opts.home);
-  const lock: DaemonLock = acquireLock(paths.lockFile, paths.pidFile, paths.run);   // throws AlreadyRunningError
+  let lock: DaemonLock;
+  try {
+    lock = acquireLock(paths.lockFile, paths.pidFile, paths.run);
+  } catch (e) {
+    if (e instanceof AlreadyRunningError) throw e;
+    throw new UncountedStartError(`cannot take the lock: ${(e as Error).message}`, { cause: e });
+  }
   const log = createLogger(paths.logFile, now, opts.logMaxBytes);
   const policy = opts.restartPolicy ?? DEFAULT_RESTART_POLICY;
   let guard: GuardDecision;
   try {
     guard = guardStart(paths.restartsFile, now(), process.pid, policy, opts.resetRestartGuard ?? false);
-  } catch (e) { lock.release(); throw e; }
+  } catch (e) {
+    lock.release();
+    log.log('error', 'restart guard state cannot be written; start not counted', { error: (e as Error).message });
+    throw new UncountedStartError(`cannot record the start in ${paths.restartsFile}: ${(e as Error).message}`, { cause: e });
+  }
   if (!guard.allowed) {
     if (guard.newlyTripped) {
-      log.log('error', 'restart guard tripped: not starting until `aihubd --reset-restart-guard`', { uncleanInWindow: guard.uncleanInWindow, limit: policy.limit, windowMs: policy.windowMs });
+      log.log('error', 'restart guard tripped: not starting until `aihubd --reset-restart-guard`', {
+        uncleanInWindow: guard.uncleanInWindow, limit: policy.limit, windowMs: policy.windowMs,
+        uncleanInLongWindow: guard.uncleanInLongWindow, longLimit: policy.longLimit, longWindowMs: policy.longWindowMs,
+      });
     }
     lock.release();
-    throw new CrashLoopError(`restart guard tripped (${guard.uncleanInWindow} unclean exits within ${policy.windowMs} ms); run aihubd --reset-restart-guard after fixing the cause`);
+    throw new CrashLoopError(`restart guard tripped (${guard.uncleanInWindow} unclean exits in ${policy.windowMs} ms, ${guard.uncleanInLongWindow} in ${policy.longWindowMs} ms); run aihubd --reset-restart-guard after fixing the cause`);
   }
   const startedAt = now();
   let planned: DaemonComponent[] = [];
@@ -1049,7 +1155,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     for (const c of planned) components[c.name] = started.has(c) ? c.status() : { state: 'starting' };
     return { version: DAEMON_VERSION, pid: process.pid, state, startedAt, uptimeMs: now() - startedAt, home: paths.home,
       logDropped: log.dropped(), logCapped: log.capped(),
-      restartGuard: { uncleanInWindow: guard.uncleanInWindow, limit: policy.limit, windowMs: policy.windowMs }, components };
+      restartGuard: { uncleanInWindow: guard.uncleanInWindow, limit: policy.limit, windowMs: policy.windowMs,
+        uncleanInLongWindow: guard.uncleanInLongWindow, longLimit: policy.longLimit, longWindowMs: policy.longWindowMs }, components };
   };
   const handlers: Record<string, RpcHandler> = {
     ping: () => ({ pong: true, pid: process.pid, at: now() }),
@@ -1095,17 +1202,20 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
 
 ```ts
 // packages/daemon/src/main.ts — `aihubd` entry point. Exit codes: 0 stopped by signal, 3 already running, 4 restart guard
-// tripped, 1 start failure. Under launchd (AIHUB_LAUNCHD=1, set by the plist) "already running", "restart guard
-// tripped" and a configuration error (bad AIHUB_HOME / socket path) exit 0, so KeepAlive {SuccessfulExit:false} does
-// not respawn a process that cannot succeed. Other start failures exit 1 and are counted by the restart guard, which
-// stops the loop after 5 unclean exits in 10 min. `--reset-restart-guard` clears a tripped guard (manual recovery).
+// tripped, 5 start failure the guard could not record, 1 other start failure or crash. Under launchd (AIHUB_LAUNCHD=1,
+// set by the plist) "already running", "restart guard tripped", an uncounted start failure (lock or guard file
+// unwritable: full disk, EROFS, damaged run dir) and a configuration error (bad AIHUB_HOME / socket path) all exit 0,
+// each after ONE stderr line, so KeepAlive {SuccessfulExit:false} never respawns a process that cannot succeed. Other
+// start failures and crashes exit 1 and are counted by the restart guard (5 in 10 min or 20 in 24 h stops the loop);
+// a crash writes one stderr line, not a stack trace. `--reset-restart-guard` clears a tripped guard (manual recovery).
 // Task 3.3 starts the components (DB, ingest); Task 3.5 adds configurable disk thresholds.
 import { hubHome } from '../../core/src/paths.ts';
 import { startDaemon } from './daemon.ts';
 import { daemonPaths } from './daemon-paths.ts';
 import { AlreadyRunningError } from './lock.ts';
-import { CrashLoopError } from './restart-guard.ts';
+import { CrashLoopError, installCrashHandler, UncountedStartError } from './restart-guard.ts';
 
+installCrashHandler();
 const underLaunchd = process.env.AIHUB_LAUNCHD === '1';
 const reset = process.argv.includes('--reset-restart-guard');
 
@@ -1133,6 +1243,10 @@ try {
     process.stderr.write(`aihubd: ${e.message}\n`);
     process.exit(underLaunchd ? 0 : 4);
   }
+  if (e instanceof UncountedStartError) {
+    process.stderr.write(`aihubd: start failed and could not be counted (not respawning under launchd): ${e.message}\n`);
+    process.exit(underLaunchd ? 0 : 5);
+  }
   process.stderr.write(`aihubd: start failed: ${(e as Error).message}\n`);
   process.exit(1);
 }
@@ -1141,12 +1255,12 @@ try {
 - [ ] **Step 9: Run the tests to verify they pass**
 
 Run: `node --test packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts packages/daemon/test/restart-guard.test.ts`
-Expected: `ℹ pass 24`, `ℹ fail 0`.
+Expected: `ℹ pass 29`, `ℹ fail 0`.
 
 - [ ] **Step 10: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 24 Node tests.
+Expected: exit 0; M1 baseline + 29 Node tests.
 
 - [ ] **Step 11: Commit**
 
@@ -1175,12 +1289,14 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
     `ROLLBACK` only if a transaction is still open, so SQLite's own rollback on `SQLITE_FULL` does not mask the original
     error — found by the real-`SQLITE_FULL` test in 3.5); `schemaSql(db)`; `SchemaTooNewError`.
   - Tables (columns in the contract `m3-interfaces.md` §3): `sessions`, `events` (append-only: `seq INTEGER PRIMARY KEY
-    AUTOINCREMENT`, `id TEXT NOT NULL UNIQUE`, triggers `events_no_update`/`events_no_delete`, D23), `records`, `records_fts` (+ triggers
+    AUTOINCREMENT`, `id TEXT NOT NULL UNIQUE`, triggers `events_no_replace` (any insert of an existing id is ignored, needs no pragma) and
+    `events_no_update`/`events_no_delete`, D23), `records`, `records_fts` (+ triggers
     `records_ai/ad/au`), `snapshots`, `tasks`, `items`, `leases` (with `heartbeat_at`, matching M2 lease v1), `audit`,
     `ingest_offsets`, `quarantine`.
 
 - [ ] **Step 1: Write the failing DB tests** (incl. the append-only `events` rules: seq order = insert order, the
-duplicate-id dedupe path, UPDATE / DELETE / INSERT OR REPLACE rejected, seq survives VACUUM and a reopen; and the
+duplicate-id dedupe path, UPDATE / DELETE rejected, INSERT OR REPLACE / REPLACE INTO / upsert on an existing id
+change nothing — also on a raw connection without `recursive_triggers` — seq survives VACUUM and a reopen; and the
 migration-append rule; the tests are version-agnostic — "current" is the last migration's version — while v1
 stays pinned by the golden file and its exact table/column set with only migration 1 applied)
 
@@ -1326,7 +1442,7 @@ test('a second connection reads while a write transaction is open (WAL)', () => 
   w.close();
 });
 
-test('events is append-only: seq increases in insert order, a duplicate id is ignored (dedupe path), UPDATE, DELETE and INSERT OR REPLACE are rejected', () => {
+test('events is append-only: seq increases in insert order, a duplicate id is ignored (dedupe path), UPDATE and DELETE are rejected, REPLACE is a no-op', () => {
   const db = openDb(dbFile());
   const ins = (id: string) => db.prepare(`INSERT OR IGNORE INTO events (id, at, app, session_id, event, worktree, tool, payload, source, source_offset, ingested_at)
     VALUES (?, 0, 'claude', 's', 'PreToolUse', NULL, NULL, '{}', 'spool:events.ndjson', 0, 0)`).run(id);
@@ -1339,10 +1455,10 @@ test('events is append-only: seq increases in insert order, a duplicate id is ig
   assert.ok(rows.every((r, i) => i === 0 || r.seq > rows[i - 1].seq));
   assert.throws(() => db.prepare("UPDATE events SET event = 'x' WHERE id = 'a'").run(), /append-only: UPDATE rejected/);
   assert.throws(() => db.prepare("DELETE FROM events WHERE id = 'a'").run(), /append-only: DELETE rejected/);
-  assert.throws(() => db.prepare(`INSERT OR REPLACE INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at)
-    VALUES ('a', 1, 'claude', 's', 'Stop', '{}', 'x', 0, 0)`).run(), /append-only: DELETE rejected/);
-  assert.throws(() => db.prepare(`INSERT INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at)
-    VALUES ('c', 1, 'claude', 's', 'Stop', '{}', 'x', 0, 0)`).run(), /UNIQUE/);
+  assert.equal(db.prepare(`INSERT OR REPLACE INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at)
+    VALUES ('a', 1, 'claude', 's', 'Stop', '{}', 'x', 0, 0)`).run().changes, 0, 'INSERT OR REPLACE of an existing id is a no-op');
+  assert.equal(db.prepare(`INSERT INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at)
+    VALUES ('c', 1, 'claude', 's', 'Stop', '{}', 'x', 0, 0)`).run().changes, 0, 'a plain duplicate insert is a no-op too');
   assert.deepEqual((db.prepare('SELECT seq, id FROM events ORDER BY seq').all() as { seq: number; id: string }[]).map((r) => ({ ...r })), rows.map((r) => ({ ...r })), 'nothing changed');
   db.close();
 });
@@ -1363,9 +1479,38 @@ test('seq is never reused or renumbered: AUTOINCREMENT high-water mark survives 
   db2.close();
 });
 
-test('migration-append rule: versions are 1, 2, 3, … with no gaps, and each has a golden fixture', () => {
+test('migration-append rule: versions are 1, 2, 3, … with no gaps, and each golden equals the schema after migrations 1..N', () => {
   MIGRATIONS.forEach((m, i) => assert.equal(m.version, i + 1, `migration ${i} has version ${m.version}`));
-  for (const m of MIGRATIONS) assert.ok(readFileSync(new URL(`./fixtures/schema-v${m.version}.sql`, import.meta.url), 'utf8').length > 0);
+  for (let n = 1; n <= MIGRATIONS.length; n++) {
+    const golden = readFileSync(new URL(`./fixtures/schema-v${n}.sql`, import.meta.url), 'utf8');
+    const db = openDb(dbFile(), MIGRATIONS.slice(0, n));
+    assert.equal(userVersion(db), n);
+    assert.equal(schemaSql(db), golden, `test/fixtures/schema-v${n}.sql must equal the schema after migrations 1..${n}`);
+    db.close();
+  }
+});
+
+test('append-only holds on a RAW connection without recursive_triggers: REPLACE INTO / INSERT OR REPLACE / UPSERT change nothing', () => {
+  const file = dbFile();
+  const init = openDb(file);
+  const ins = `INSERT INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at) VALUES (?, 0, 'claude', 's', 'e', '{"n":0}', 'x', 0, 0)`;
+  init.prepare(ins).run('a');
+  init.prepare(ins).run('b');
+  init.close();
+  const raw = new DatabaseSync(file);                       // no recursive_triggers, no openDb
+  assert.equal((raw.prepare('PRAGMA recursive_triggers').get() as { recursive_triggers: number }).recursive_triggers, 0);
+  const before = raw.prepare('SELECT seq, id, payload FROM events ORDER BY seq').all();
+  for (const verb of ['INSERT OR REPLACE INTO', 'REPLACE INTO']) {
+    assert.equal(raw.prepare(`${verb} events (id, at, app, session_id, event, payload, source, source_offset, ingested_at) VALUES ('a', 9, 'claude', 's', 'e', '{"n":9}', 'x', 0, 0)`).run().changes, 0, verb);
+  }
+  const upsert = (id: string) => raw.prepare(`INSERT INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at) VALUES (?, 9, 'claude', 's', 'e', '{}', 'x', 0, 0)
+    ON CONFLICT (id) DO UPDATE SET payload = '{"n":9}'`).run(id).changes;
+  assert.equal(upsert('a'), 0, 'an upsert on an existing id is ignored before any update can run');
+  assert.equal(upsert('fresh'), 1, 'a new id still inserts normally');
+  assert.throws(() => raw.prepare("UPDATE OR REPLACE events SET payload = '{}' WHERE id = 'b'").run(), /append-only: UPDATE rejected/);
+  assert.throws(() => raw.prepare("DELETE FROM events WHERE id = 'b'").run(), /append-only: DELETE rejected/);
+  assert.deepEqual(raw.prepare("SELECT seq, id, payload FROM events WHERE id IN ('a', 'b') ORDER BY seq").all(), before);
+  raw.close();
 });
 ```
 
@@ -1386,8 +1531,10 @@ Expected: FAIL — `ENOENT` for `fixtures/schema-v1.sql` / `ERR_MODULE_NOT_FOUND
 // in its contract), adds `test/fixtures/schema-v<N>.sql` as the golden for its version and a test that migrates up from
 // the previous golden. The v1 golden (test/fixtures/schema-v1.sql) fails the build if migration 1 changes.
 // `events` is APPEND-ONLY: `seq` (AUTOINCREMENT, never reused or renumbered, also not by VACUUM) is the cursor for
-// consumers such as M6; triggers reject every UPDATE and DELETE. A milestone that ever needs to delete events must
-// append a migration that changes this rule, with Nilay's approval.
+// consumers such as M6; triggers reject every UPDATE and DELETE, and `events_no_replace` turns ANY insert of an existing
+// id into a no-op (also `INSERT OR REPLACE` / `REPLACE INTO` on a connection without `recursive_triggers`). Never
+// insert `seq` explicitly or touch `sqlite_sequence`; only migrations may. A milestone that ever needs to delete events
+// must append a migration that changes this rule, with Nilay's approval.
 export interface Migration { version: number; sql: string }
 
 const V1 = `
@@ -1421,6 +1568,9 @@ CREATE TABLE events (
   ingested_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX events_session ON events (app, session_id, at);
+CREATE TRIGGER events_no_replace BEFORE INSERT ON events WHEN EXISTS (SELECT 1 FROM events WHERE id = NEW.id) BEGIN
+  SELECT RAISE(IGNORE);
+END;
 CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN
   SELECT RAISE(ABORT, 'events are append-only: UPDATE rejected');
 END;
@@ -1644,6 +1794,9 @@ CREATE TABLE events (
   ingested_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX events_session ON events (app, session_id, at);
+CREATE TRIGGER events_no_replace BEFORE INSERT ON events WHEN EXISTS (SELECT 1 FROM events WHERE id = NEW.id) BEGIN
+  SELECT RAISE(IGNORE);
+END;
 CREATE TRIGGER events_no_update BEFORE UPDATE ON events BEGIN
   SELECT RAISE(ABORT, 'events are append-only: UPDATE rejected');
 END;
@@ -1747,12 +1900,12 @@ CREATE TABLE quarantine (
 - [ ] **Step 6: Run the tests to verify they pass**
 
 Run: `node --test packages/daemon/test/db.test.ts`
-Expected: `ℹ pass 12`, `ℹ fail 0`.
+Expected: `ℹ pass 13`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 36.
+Expected: exit 0; M1 baseline + 42.
 
 - [ ] **Step 8: Commit**
 
@@ -2524,18 +2677,21 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
 
 ```ts
 // packages/daemon/src/main.ts — `aihubd` entry point. Exit codes: 0 stopped by signal, 3 already running, 4 restart guard
-// tripped, 1 start failure. Under launchd (AIHUB_LAUNCHD=1, set by the plist) "already running", "restart guard
-// tripped" and a configuration error (bad AIHUB_HOME / socket path) exit 0, so KeepAlive {SuccessfulExit:false} does
-// not respawn a process that cannot succeed. Other start failures exit 1 and are counted by the restart guard, which
-// stops the loop after 5 unclean exits in 10 min. `--reset-restart-guard` clears a tripped guard (manual recovery).
+// tripped, 5 start failure the guard could not record, 1 other start failure or crash. Under launchd (AIHUB_LAUNCHD=1,
+// set by the plist) "already running", "restart guard tripped", an uncounted start failure (lock or guard file
+// unwritable: full disk, EROFS, damaged run dir) and a configuration error (bad AIHUB_HOME / socket path) all exit 0,
+// each after ONE stderr line, so KeepAlive {SuccessfulExit:false} never respawns a process that cannot succeed. Other
+// start failures and crashes exit 1 and are counted by the restart guard (5 in 10 min or 20 in 24 h stops the loop);
+// a crash writes one stderr line, not a stack trace. `--reset-restart-guard` clears a tripped guard (manual recovery).
 // Task 3.5 adds configurable disk thresholds.
 import { hubHome } from '../../core/src/paths.ts';
 import { startDaemon } from './daemon.ts';
 import { daemonPaths } from './daemon-paths.ts';
 import { AlreadyRunningError } from './lock.ts';
-import { CrashLoopError } from './restart-guard.ts';
+import { CrashLoopError, installCrashHandler, UncountedStartError } from './restart-guard.ts';
 import { hubComponents } from './services.ts';
 
+installCrashHandler();
 const underLaunchd = process.env.AIHUB_LAUNCHD === '1';
 const reset = process.argv.includes('--reset-restart-guard');
 
@@ -2563,6 +2719,10 @@ try {
     process.stderr.write(`aihubd: ${e.message}\n`);
     process.exit(underLaunchd ? 0 : 4);
   }
+  if (e instanceof UncountedStartError) {
+    process.stderr.write(`aihubd: start failed and could not be counted (not respawning under launchd): ${e.message}\n`);
+    process.exit(underLaunchd ? 0 : 5);
+  }
   process.stderr.write(`aihubd: start failed: ${(e as Error).message}\n`);
   process.exit(1);
 }
@@ -2571,12 +2731,12 @@ try {
 - [ ] **Step 9: Run the daemon tests to verify they pass**
 
 Run: `node --test packages/daemon/test/daemon-ingest.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts`
-Expected: `ℹ pass 15`, `ℹ fail 0`, and a line `# first ping <n> ms after spawn; … max <m> ms` (n ≈ 150–200, m < 500).
+Expected: `ℹ pass 17`, `ℹ fail 0`, and a line `# first ping <n> ms after spawn; … max <m> ms` (n ≈ 150–200, m < 500).
 
 - [ ] **Step 10: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 52.
+Expected: exit 0; M1 baseline + 58.
 
 - [ ] **Step 11: Commit**
 
@@ -3165,7 +3325,7 @@ Expected: `ℹ pass 14`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 64.
+Expected: exit 0; M1 baseline + 70.
 
 - [ ] **Step 8: Commit**
 
@@ -3580,19 +3740,22 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
 
 ```ts
 // packages/daemon/src/main.ts — `aihubd` entry point. Exit codes: 0 stopped by signal, 3 already running, 4 restart guard
-// tripped, 1 start failure. Under launchd (AIHUB_LAUNCHD=1, set by the plist) "already running", "restart guard
-// tripped" and a configuration error (bad AIHUB_HOME / socket path) exit 0, so KeepAlive {SuccessfulExit:false} does
-// not respawn a process that cannot succeed. Other start failures exit 1 and are counted by the restart guard, which
-// stops the loop after 5 unclean exits in 10 min. `--reset-restart-guard` clears a tripped guard (manual recovery).
+// tripped, 5 start failure the guard could not record, 1 other start failure or crash. Under launchd (AIHUB_LAUNCHD=1,
+// set by the plist) "already running", "restart guard tripped", an uncounted start failure (lock or guard file
+// unwritable: full disk, EROFS, damaged run dir) and a configuration error (bad AIHUB_HOME / socket path) all exit 0,
+// each after ONE stderr line, so KeepAlive {SuccessfulExit:false} never respawns a process that cannot succeed. Other
+// start failures and crashes exit 1 and are counted by the restart guard (5 in 10 min or 20 in 24 h stops the loop);
+// a crash writes one stderr line, not a stack trace. `--reset-restart-guard` clears a tripped guard (manual recovery).
 // Disk thresholds: config/daemon.json `diskThresholds`, overridden by AIHUB_DISK_THRESHOLDS.
 import { hubHome } from '../../core/src/paths.ts';
 import { startDaemon } from './daemon.ts';
 import { daemonPaths } from './daemon-paths.ts';
 import { resolveThresholds } from './disk.ts';
 import { AlreadyRunningError } from './lock.ts';
-import { CrashLoopError } from './restart-guard.ts';
+import { CrashLoopError, installCrashHandler, UncountedStartError } from './restart-guard.ts';
 import { hubComponents } from './services.ts';
 
+installCrashHandler();
 const underLaunchd = process.env.AIHUB_LAUNCHD === '1';
 const reset = process.argv.includes('--reset-restart-guard');
 
@@ -3622,6 +3785,10 @@ try {
   if (e instanceof CrashLoopError) {
     process.stderr.write(`aihubd: ${e.message}\n`);
     process.exit(underLaunchd ? 0 : 4);
+  }
+  if (e instanceof UncountedStartError) {
+    process.stderr.write(`aihubd: start failed and could not be counted (not respawning under launchd): ${e.message}\n`);
+    process.exit(underLaunchd ? 0 : 5);
   }
   process.stderr.write(`aihubd: start failed: ${(e as Error).message}\n`);
   process.exit(1);
@@ -3715,7 +3882,7 @@ Expected: `ℹ pass 14`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0; M1 baseline + 76.
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 82.
 
 ```bash
 git add packages/daemon/src/disk.ts packages/daemon/src/services.ts packages/daemon/src/main.ts packages/daemon/test/disk.test.ts packages/daemon/test/daemon-ingest.test.ts
@@ -4074,7 +4241,7 @@ Expected: `ℹ pass 5`, `ℹ fail 0`, and for each workload `200 trials, ≥ 100
 
 - [ ] **Step 6: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0; M1 baseline + 81 (adds ≈ 11 s for the 5-trial version).
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 87 (adds ≈ 11 s for the 5-trial version).
 
 ```bash
 git add packages/daemon/test/spool-fixtures.ts packages/daemon/test/crash-worker.ts packages/daemon/test/crash.test.ts
@@ -4219,6 +4386,8 @@ test('changing the checkout after install never changes the installed copy; a re
   assert.notEqual(second.appDir, first.appDir);
   assert.equal(second.done, false);
   assert.match(second.message, /exists with different content/);
+  assert.equal(existsSync(second.appDir), false, 'a refused install copies nothing (no unused app dir accumulates)');
+  assert.deepEqual(readdirSync(join(o.hubHome, 'app')), [first.appDir.split('/').pop()]);
 });
 
 test('install refuses to overwrite a different existing plist', () => {
@@ -4456,15 +4625,17 @@ export function installAgent(o: AgentOptions): AgentResult {
   if (realDomain) actions.push(`launchctl bootstrap gui/${o.uid} ${plistPath}`);
   const res = (done: boolean, message: string): AgentResult => ({ done, plistPath, appDir, actions, message });
   if (!o.approve) return res(false, 'dry run: nothing written; re-run with --approve after review');
+  // Check for a conflicting plist BEFORE copying anything, so a refused install leaves no unused app dir behind.
+  const existing = existsSync(plistPath);
+  if (existing && readFileSync(plistPath, 'utf8') !== plist) {
+    return res(false, `refused: ${plistPath} exists with different content; run uninstall first`);
+  }
   mkdirSync(join(o.hubHome, 'logs'), { recursive: true, mode: 0o700 });   // the plist's StandardOut/ErrPath directory
   if (!existsSync(appDir)) {
     mkdirSync(dirname(appDir), { recursive: true, mode: 0o700 });
     materialise(o.sourceRoot, files, appDir);
   }
-  if (existsSync(plistPath)) {
-    if (readFileSync(plistPath, 'utf8') !== plist) {
-      return res(false, `refused: ${plistPath} exists with different content; run uninstall first`);
-    }
+  if (existing) {
     if (realDomain && o.exec('launchctl', ['print', `gui/${o.uid}/${LAUNCHD_LABEL}`]).status === 0) {
       return res(true, 'already installed and loaded');
     }
@@ -4547,7 +4718,7 @@ Expected: `ℹ pass 13`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm test` (Node + Swift)
-Expected: exit 0; M1 baseline + 94 Node tests; Swift test passes; typecheck reported as skipped (or green, if M2 A3 landed).
+Expected: exit 0; M1 baseline + 100 Node tests; Swift test passes; typecheck reported as skipped (or green, if M2 A3 landed).
 
 - [ ] **Step 8: Commit**
 
@@ -4566,11 +4737,20 @@ any `launchctl` command against `gui/<uid>`. The dry run (`node packages/cli/src
 nothing and may be shown to Nilay. The real install waits for a separate go; when it comes, it uses the installed-copy
 architecture (D21) already implemented here.
 
+**Recovery after a trip, for the eventual real-install runbook (review A4; nothing to run now):** a tripped guard (or
+an uncounted start failure) leaves the agent loaded but not running. After fixing the cause: run the installed copy
+once by hand with `node <hub>/app/<hash>/packages/daemon/src/main.ts --reset-restart-guard` (it clears the guard and
+starts in the foreground), stop it with Ctrl-C, then restart the agent with `launchctl kickstart -k
+gui/<uid>/local.aihub.aihubd` (or log out and in). That `launchctl` call is part of the real install and needs Nilay's
+go like the install itself.
+
 ---
 
 ## M3 acceptance (master plan)
 
-- [ ] `npm test` green (M1 baseline + 94 Node tests + Swift).
+- [ ] `npm test` green (M1 baseline + 100 Node tests + Swift).
+- [ ] **No launchd loop on uncountable start failures (A1):** the two `daemon.test.ts` tests (`run` is a file;
+  unwritable `restarts.json`) exit 0 under launchd on six consecutive starts.
 - [ ] **Append-only `events`:** `db.test.ts` proves UPDATE, DELETE and INSERT OR REPLACE are rejected and the dedupe
   path holds; `crash.test.ts` proves `seq` order equals spool order across every kill and resume.
 - [ ] **Bounded restarts:** `daemon.test.ts` restart-guard test (5 real kill -9 crashes → guard trips with exactly one
@@ -4666,8 +4846,11 @@ from this document task by task and run there.
 | Item | Verified? |
 |---|---|
 | `node:sqlite` present in Node 26.7.0 (no flag, no warning), SQLite 3.53.4, FTS5 | yes |
-| Each task's tests at that task's state, code extracted from this document (3.1: 24, 3.2: 12, 3.3: 13 + 15, 3.4: 14, 3.5: 14, 3.6: 5, 3.7: 13 — all pass, 0 fail) | yes (v4.1) |
-| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 52 files, **407 tests, 407 pass** (M1 313 + 94) | yes (v4.1) |
+| Each task's tests at that task's state, code extracted from this document (3.1: 29, 3.2: 13, 3.3: 13 + 17, 3.4: 14, 3.5: 14, 3.6: 5, 3.7: 13 — all pass, 0 fail) | yes (merge-blocker round) |
+| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 52 files, **413 tests, 413 pass** (M1 313 + 100) | yes (merge-blocker round) |
+| A1: `run` is a file / `restarts.json` unwritable → six launchd-mode starts each exit `0,0,0,0,0,0` with one stderr line each (by hand: exit 5) | yes |
+| V2: a placeholder `schema-v2.sql` with a simulated migration 2 fails the golden test; the generated golden passes | yes |
+| Reduced crash run on the merge-blocker code (`AIHUB_CRASH_TRIALS=20`): ingest 20/20 killed mid-ingest, aihubd 18/20, reconcile 20/20, ledger 20/20 — all consistent | yes |
 | Version-agnostic DB tests: with a simulated migration 2 (plus its golden `schema-v2.sql`) appended, `db`, `daemon-ingest`, `ingest` and `crash` tests pass unchanged (32/32) | yes (v4.1) |
 | Append-only `events`: the `INSERT OR REPLACE` rejection really depends on `recursive_triggers` (with the pragma removed, the test fails) | yes |
 | Restart guard end to end: 3 clean stops, 5 real kill -9 crashes, then starts under `AIHUB_LAUNCHD=1` exit 0 with one log line; manual start exits 4; `--reset-restart-guard` recovers | yes |
@@ -4782,3 +4965,23 @@ coordinator. No schema, code or contract change (contract stays `m3-interfaces.m
 | `db.test.ts` failing migration / newer DB | use `SCHEMA_VERSION + 1`; version stays `SCHEMA_VERSION` |
 | `daemon-ingest.test.ts` status | `components.db.schemaVersion === SCHEMA_VERSION` |
 | `db.test.ts` migration-append rule (unchanged) | versions 1, 2, 3, … without gaps, each with a golden `schema-v<N>.sql` |
+
+## Merge-blocker round (2026-11-13) — review findings A1 and V2, plus cheap Minor ones
+
+The M3 reviewer held the merge at `496b8fc` for A1 (Important) and V2 (Minor). Both are fixed with tests; the cheap
+Minor findings A2, A3, A4 and V1 are fixed too. Contract `m3-interfaces.md` draft v5. Re-verified in scratch: every
+task at its state, the full suite and a reduced crash run (see "Verified in scratch vs not").
+
+| Finding | Status | Where |
+|---|---|---|
+| A1 (Important) start failures before the guard records the attempt loop under launchd | fixed | `daemon.ts` wraps non-`AlreadyRunning` lock errors and guard write errors in `UncountedStartError`; `main.ts` exits 0 for it under launchd (5 by hand) after one stderr line; two `daemon.test.ts` tests (six launchd-mode starts each → all 0). The optional "fail open on ENOSPC so a full disk can still reach read-only" is **not** done: it would make such starts uncounted — Q8 for Nilay |
+| V2 (Minor) golden files only checked for existence | fixed | `db.test.ts`: for every N, `openDb(file, MIGRATIONS.slice(0, N))` must give exactly `schema-v<N>.sql`; a placeholder golden fails it |
+| A2 (Minor) refused re-install leaves an unused app dir | fixed | `installAgent` checks the plist conflict before copying; `launchd.test.ts` asserts no new app dir |
+| A3 (Minor) slow crash loops never bounded; stack traces in `launchd.err.log` | fixed | long horizon 20 unclean exits / 24 h; attempts list capped at 200; `installCrashHandler` writes one line per crash and exits 1; tests in `restart-guard.test.ts` |
+| A4 (Minor) no recovery story under launchd | documented | Task 3.7 Step 9 runbook note (reset by hand, then `launchctl kickstart` at the real-install STOP) |
+| V1 (Minor) INSERT OR REPLACE protection depended on a pragma | fixed | trigger `events_no_replace` (`RAISE(IGNORE)` for an existing id) — needs no pragma; `recursive_triggers` kept as a second layer; raw-connection test; contract adds "never insert `seq` explicitly or touch `sqlite_sequence`" |
+
+**Q8 (new, for Nilay):** on a full disk the guard cannot record a start, so under launchd the daemon now exits 0 and
+stays down until restarted (no loop, one stderr line). The alternative is to let the guard fail open on ENOSPC so the
+daemon can still start and reach read-only mode, at the price of uncounted starts. *Recommendation: keep the current
+behaviour (stay down, no loop) — it follows the "no endless restart loops" ruling; the spool keeps all events.*
