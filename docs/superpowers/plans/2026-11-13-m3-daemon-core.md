@@ -2,8 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-> **Status: PLAN ONLY.** M3 is not approved for implementation. Nilay reviews this plan first; nothing below is run
-> until he approves it.
+> **Status: APPROVED FOR IMPLEMENTATION (Nilay, 2026-11-13)**, with the rulings recorded in "Approval amendments
+> (2026-11-13)" at the end of this plan. Two steps stay STOPs: the real launchd install (Task 3.7 Step 9) and the
+> disk-image run (Task 3.5 Step 8).
 >
 > **Revision: fix round 1 (2026-11-13)** after the independent review (`reviews/m3-plan-review.md`: 0 Critical,
 > 7 Important, 15 Minor). All Important findings are fixed in this version; the "Fix round 1" section at the end maps
@@ -37,17 +38,24 @@ Published M3 contract: `contracts/m3-interfaces.md` (draft v2, same folder).
 
 - All work inside `~/Developer/shared-ai-hub` (or its worktree). Never write to `~/.claude*`, `~/.codex*`, `~/.cursor*`,
   the real hub home `~/Library/Application Support/AIHub`, `~/Library/LaunchAgents`, or any other repository. Tests use
-  temp dirs only (`mkdtempSync(tmpdir())`); temp dirs are left in place (nothing is deleted), as in M1.
+  temp dirs only (`mkdtempSync(tmpdir())`); temp dirs are left in place, as in M1.
+- **Temp cleanup (Nilay 2026-11-13):** "allowed only for clearly identified, disposable lab paths after validation and
+  a preview. Never bypass a security guard that denies deletion." No step in this plan deletes anything; if cleanup of
+  test temp dirs is wanted later, it lists the exact paths (each must be a `mkdtemp` dir created by these tests),
+  shows them, and stops if any guard denies it.
+- **Existing app and Companion configs stay unchanged.** M3 reads and writes no Claude, Codex, Cursor or ClaudeGPT
+  Companion configuration.
 - Synthetic data only: no real AI conversation history is read, parsed or indexed (master plan "History security"; the
   5.7 gate is closed). Adapters pointing at a real app store root are refused in code (Task 3.4).
 - Zero new dependencies; no `npm install`; no system-setting changes. No TypeScript compiler is installed → typecheck
   skipped (M2 Part A3 proposes one, gated on Nilay).
 - TypeScript style: explicit `.ts` import extensions, `import type` for types, no enums, namespaces or parameter
   properties (Node type stripping). Cross-package imports are relative paths (`../../core/src/…`).
-- **launchd: no `launchctl` against the real user domain and no write to the real `~/Library/LaunchAgents` without
-  Nilay's explicit go at that step** (Task 3.7 Step 9 is a STOP). Tests use a temp LaunchAgents dir and a fake user home.
-- **Disk image: none.** A real small APFS disk image for 3.5 is created only with Nilay's approval; until then the real
-  full-disk run is reported as "not run".
+- **launchd (Nilay 2026-11-13: "Do not install the real background daemon or modify launchd yet"):** no `launchctl`
+  against the real user domain and no write to the real `~/Library/LaunchAgents` (Task 3.7 Step 9 is a STOP). Tests use
+  a temp LaunchAgents dir and a fake user home only.
+- **Disk image (Nilay 2026-11-13: "Do not create or mount test disk images without separate approval"):** Task 3.5
+  Step 8 is a STOP; until separately approved the real disk-image run is reported as "not run".
 - **No deletions.** Hub code in M3 never unlinks or truncates: the stale socket is replaced with `rename(2)`, the stale
   lock does not exist (kernel lock), the spool is never truncated or rotated, uninstall moves the plist to `backups/`.
 - The daemon never logs or stores raw command text, prompts, tool output or secrets. The spool already excludes them
@@ -69,22 +77,26 @@ Published M3 contract: `contracts/m3-interfaces.md` (draft v2, same folder).
 
 | # | Decision | Why |
 |---|---|---|
-| D1 | Single-instance lock = exclusive SQLite lock (`PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE`) on `run/aihubd.lock`; pid file informational | Node has no `flock`; an fcntl lock is released by the kernel on kill -9, so there is no stale-lock takeover race and nothing to delete. Verified: 5 simultaneous starts → exactly one survives; kill -9 → next start succeeds |
+| D1 | **Decided 2026-11-13 (recommendation adopted).** Single-instance lock = exclusive SQLite lock (`PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE`) on `run/aihubd.lock`; pid file informational | Node has no `flock`; an fcntl lock is released by the kernel on kill -9, so there is no stale-lock takeover race and nothing to delete. Verified: 5 simultaneous starts → exactly one survives; kill -9 → next start succeeds |
 | D2 | Socket `run/aihubd.sock` in a 0700 dir, bound under a temp name, `chmod 0600`, then `rename(2)` onto the fixed path; bound **right after the lock, before any component starts** | A stale socket from a crash is replaced atomically, never unlinked; no world-accessible window; `ping`/`status` answer while the DB opens and a backlog drains (`status` shows `{"state":"starting"}` per component not yet started) |
 | D3 | RPC = newline-delimited JSON `{"v":1,"id","method","params"}` → `{"v":1,"id","result"}` / `{"v":1,"id","error":{code,message}}`, 1 MiB request cap (one `too-large` error, then the connection closes) | Simple, testable with `nc -U`; M10's MCP server and the CLI reuse `client.ts`. Later methods may add error codes (interfaces Q27) |
 | D4 | Schema version = `PRAGMA user_version`; each migration in its own `BEGIN IMMEDIATE` transaction; DB newer than the code → refuse to open; migration 1 frozen by a golden SQL file | Downgrades never silently corrupt; a changed v1 fails the build |
-| D5 | `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000`, all tables `STRICT` | FULL makes a committed batch survive power loss (NORMAL only survives process crashes) — not testable with kill -9 (page cache survives), stated in 3.6; STRICT catches type bugs |
-| D6 | Extra table `quarantine` (not in the master-plan list) holding offset, length, reason, sha256 and a ≤ 4 KiB sample of each bad spool line | Spec §8: partial lines are "quarantined, counted"; the spool carries no secrets (M2 decision 5), so a sample is safe and helps debugging |
+| D5 | **Decided 2026-11-13 (recommendation adopted).** `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000`, all tables `STRICT` | FULL makes a committed batch survive power loss (NORMAL only survives process crashes) — not testable with kill -9 (page cache survives), stated in 3.6; STRICT catches type bugs |
+| D6 | **Decided 2026-11-13 (recommendation adopted).** Extra table `quarantine` (not in the master-plan list) holding offset, length, reason, sha256 and a ≤ 4 KiB sample of each bad spool line | Spec §8: partial lines are "quarantined, counted"; the spool carries no secrets (M2 decision 5), so a sample is safe and helps debugging |
 | D7 | Spool offsets are byte offsets keyed by `spool:<file name>` plus the inode; a new inode or a file shorter than the offset → re-read from 0 (dedupe makes it safe) | The hook only appends; replacement is the only other case |
 | D8 | Session state from the spool: `SessionEnd` → `ended`, any other event → `active`, applied only when the event is not older than the session's latest activity; reviving an ended session clears `ended_at` (spool and reconciler) | Out-of-order lines must not revive or end a session wrongly; M9.2 refines interruption per app |
 | D9 | Reconciler stores adapter records metadata-only (`text = NULL`, nothing in `records_fts`) | No content may be stored before M5 policy/taint/redaction (spec §7.2) |
 | D10 | **Two-layer history gate.** (a) `Adapter.mode`: `'normal'` (default) adapters whose root overlaps `~/.claude`, `~/.codex`, `~/.cursor` or `~/Library/Application Support/Cursor` (for both `$HOME` and the account home; inside, equal, parent, or symlink into) are refused at reconciler construction while the 5.7 gate is closed; `'lab-only'` adapters may sit on a real root. (b) For a `'lab-only'` adapter the reconciler opens a session's records only if `sessionMeta().cwd` is a lab cwd (`isLabCwd`: lexically inside `~/Developer/aihub-lab` **and** canonical path inside the lab's canonical path), else the session is skipped unopened and counted (`notLab`); M4 adapters re-check inside `readRecords`. Root checks are case-folded and lexical first (a real store path is recognised before any file-system call); the canonical step resolves the nearest existing ancestor and **fails closed** on any error other than "missing" | Spec §7.5 lab-session exception (master plan 4.1, M6/M7/M9 lab runs) works through the M3 reconciler without M4 rewriting the guard (review I1, interfaces Q25); a `realpath` error can no longer open a real store (I3); APFS case-insensitivity handled (Minor 1); odd `$HOME` handled (Minor 2) |
-| D11 | **Degraded mode = worse of quota pressure and volume pressure.** Quota pressure (spec §5: thin ≥ 80 %, pinned-only ≥ 95 % of the snapshot quota) comes from M6 through `quotaUsage()` — 0 in M3. Volume pressure uses **absolute free bytes** on the hub home's volume: thin < 10 GiB, pinned-only < 2 GiB, read-only < 256 MiB or a write failing with ENOSPC/SQLITE_FULL. Hysteresis: quota 2 points, volume 10 %, read-only exits at 2 × 256 MiB | A normal, fairly full dev disk is not degraded (review I2: percent-of-volume would pin a 1 TB disk at 85 % used in `thin` forever). The byte defaults are proposals → Q4 |
-| D12 | launchd label `local.aihub.aihubd`; `KeepAlive {SuccessfulExit:false}`, `RunAtLoad`, `ThrottleInterval 10`, `ProcessType Background`, `Umask 077`, `AIHUB_HOME` and `AIHUB_LAUNCHD=1` set explicitly; under launchd "already running" exits 0 | `local.` avoids implying a domain we do not own; restart on crash, not after a clean stop, and not every 10 s because another instance holds the lock (Minor 4). A persistent start failure (exit 1) is still retried every 10 s — R9 |
+| D11 | **Degraded mode = worse of quota pressure and volume pressure.** Quota pressure (spec §5: thin ≥ 80 %, pinned-only ≥ 95 % of the snapshot quota) comes from M6 through `quotaUsage()` — 0 in M3. Volume pressure uses **absolute free bytes** on the hub home's volume: thin < 10 GiB, pinned-only < 2 GiB, read-only < 256 MiB or a write failing with ENOSPC/SQLITE_FULL. Hysteresis: quota 2 points, volume 10 %, read-only exits at 2 × 256 MiB | A normal, fairly full dev disk is not degraded (review I2: percent-of-volume would pin a 1 TB disk at 85 % used in `thin` forever). **Defaults approved 2026-11-13** ("use the proposed configurable disk thresholds initially"); configurable via `config/daemon.json` `diskThresholds`, overridden by `AIHUB_DISK_THRESHOLDS` (D20) |
+| D12 | launchd label `local.aihub.aihubd`; `KeepAlive {SuccessfulExit:false}`, `RunAtLoad`, `ThrottleInterval 10`, `ProcessType Background`, `Umask 077`, `AIHUB_HOME` and `AIHUB_LAUNCHD=1` set explicitly; under launchd "already running" exits 0 | `local.` avoids implying a domain we do not own; restart on crash, not after a clean stop, and not every 10 s because another instance holds the lock (Minor 4). Repeated failures are bounded by the restart guard (D18) |
 | D13 | The daemon's own paths (`run/`, socket, lock, pid, log, spool file, backups) live in `packages/daemon/src/daemon-paths.ts`, not in `packages/core/src/paths.ts` | M2 Part A1 edits `paths.ts`; keeping M3 out of it avoids a merge conflict. After M2 merges, `spoolFile` should come from core (open item O1) |
 | D14 | `Adapter.sessionMeta(sessionId)` takes the session id (the master plan writes `sessionMeta()`), and `readRecords` takes a `limit` | Adopted by the interfaces draft (its Q28, closed) |
 | D15 | The ingester stores an **allow-listed projection** of the 16 contract keys (inside `session` only `app/sessionId/transcriptPath`, inside `hook` only `pid/durMs`); unknown keys are counted (`unknownKeys` in `status`), never stored | M2 decision 5 is enforced, not trusted: a content-bearing key added later (or by a bug) never reaches the DB (Minor 3) |
 | D16 | Logging never throws: a failed append is dropped and counted (`logDropped` in `status`); timer callbacks catch everything | On a real full disk the daemon degrades instead of crash-looping under launchd (review I4) |
+| D18 | **Bounded restart policy (Nilay 2026-11-13, overrides the earlier Q7 recommendation).** launchd `ThrottleInterval 10` plus a daemon-side restart guard (`restart-guard.ts`, `run/restarts.json`): every start past the lock records an attempt, a clean stop marks it clean; after **5 unclean exits within 10 min** (crash, kill -9, start failure) the next start logs **one** line (`restart guard tripped`), sets `tripped` in the file, and exits successfully (0 under launchd, 4 when run by hand) so `KeepAlive {SuccessfulExit:false}` stops respawning. It stays tripped until `aihubd --reset-restart-guard`. A configuration error (bad `AIHUB_HOME`, socket path too long) exits 0 under launchd. `status.restartGuard` shows `{uncleanInWindow, limit, windowMs}` | "Prevent repeated daemon crashes from creating endless restart loops or excessive logs." Tested end to end with real kill -9 crashes |
+| D19 | **Log size cap (Nilay 2026-11-13).** `logs/aihubd.log` is capped at 10 MiB: one "log size cap reached" line, then every later line is dropped and counted (`logDropped`, `logCapped` in `status`). No rotation, nothing deleted; rotation is decided before M15. `launchd.out.log`/`launchd.err.log` only receive one line per start, so the restart guard bounds them too | Same ruling; a drop counter instead of rotation keeps the no-deletion rule |
+| D20 | **Configurable disk thresholds (Nilay 2026-11-13).** `config/daemon.json` = `{"v": 1, "diskThresholds": {…}}` (any subset of the `DiskThresholds` keys; strict: unknown keys or non-positive values refuse the start), overridden as a whole by `AIHUB_DISK_THRESHOLDS`; defaults as D11 | "Use the proposed configurable disk thresholds initially." |
+| D21 | **Installed-copy architecture (Nilay 2026-11-13: "Keep the installed-copy architecture for the daemon").** `aihub daemon install` copies `packages/{core,daemon}/src` (`.ts` only, no tests, no vendored Companion tree) into `<hub home>/app/<16-hex content hash>/` (staging dir + rename) and the plist runs `<app>/packages/daemon/src/main.ts` with the `node` that ran the install. Same sources → same directory (idempotent); new sources → a new directory (the old one is kept, never deleted) | Moving, editing or cleaning up the repo checkout or a worktree never changes or breaks the running daemon |
 | D17 | Ingest runs in passes of ≤ 2000 lines, continuing on the next event-loop turn (`setImmediate`) while a backlog remains; the first pass and the first reconcile tick are not awaited by `start()` | A large backlog (downtime, inode reset, unrotated spool) never blocks `ping`/`status` past the client's 2 s timeout (review I7). Measured: first ping 157–181 ms after spawn, max status latency 140 ms during a 100 k-line backlog |
 
 ## Dependencies
@@ -99,8 +111,8 @@ System tool used read-only in one test: `/usr/bin/plutil -lint` (skipped if abse
 | Gate | Where | Until approved |
 |---|---|---|
 | Implement M3 at all | whole plan | plan only |
-| Real APFS disk-image run for 3.5 (`hdiutil create`, attach, fill, run `aihubd` with `AIHUB_HOME` on it and the `AIHUB_DISK_THRESHOLDS` test override) | Task 3.5 Step 8 | "not run, needs Nilay's approval" in the M3 report |
-| `aihub daemon install --approve` into the real `~/Library/LaunchAgents` (writes the plist and runs `launchctl bootstrap gui/<uid>`) and any `uninstall --approve` there (`launchctl bootout`) | Task 3.7 Step 9 | **STOP** — not run; tests use temp dirs and a fake home only |
+| Real APFS disk-image run for 3.5 — **STOP: Nilay 2026-11-13, "do not create or mount test disk images without separate approval"** (`hdiutil create`, attach, fill, run `aihubd` with `AIHUB_HOME` on it and the `AIHUB_DISK_THRESHOLDS` test override) | Task 3.5 Step 8 | "not run, needs Nilay's approval" in the M3 report |
+| **STOP (Nilay 2026-11-13: "do not install the real background daemon or modify launchd yet").** `aihub daemon install --approve` into the real `~/Library/LaunchAgents` (writes the plist and runs `launchctl bootstrap gui/<uid>`) and any `uninstall --approve` there (`launchctl bootout`) | Task 3.7 Step 9 | **STOP** — not run; tests use temp dirs and a fake home only |
 | Merging the M3 branch to `main` | after independent review | not merged |
 
 ## File Structure
@@ -108,11 +120,12 @@ System tool used read-only in one test: `/usr/bin/plutil -lint` (skipped if abse
 ```
 packages/daemon/src/
   daemon-paths.ts     # run dir, socket (≤ 103 bytes), lock, pid, log, spool file, backups — under the hub home
-  log.ts              # structured NDJSON logger (sync append, 0600, never throws, counts dropped lines)
+  log.ts              # structured NDJSON logger (sync append, 0600, never throws, 10 MiB cap + drop counter)
   lock.ts             # single-instance lock (exclusive SQLite lock) + pid file
   rpc.ts              # NDJSON RPC protocol, request handling, 0600 socket listener (rename into place)
   client.ts           # rpcCall(socket, method, params, timeout)
-  daemon.ts           # lifecycle: lock → socket → components; ping/status; stop in reverse
+  restart-guard.ts    # bounded restart policy: attempts in run/restarts.json, trip after 5 unclean exits / 10 min
+  daemon.ts           # lifecycle: lock → restart guard → socket → components; ping/status; stop in reverse
   main.ts             # `aihubd` entry point (exit 0 / 1 / 3)
   schema.ts           # MIGRATIONS (v1 SQL), SCHEMA_VERSION
   db.ts               # openDb (WAL, FULL, FK, busy timeout), migrate, tx (safe rollback), schemaSql
@@ -122,12 +135,12 @@ packages/daemon/src/
   canonical.ts        # canonicalPath (nearest existing ancestor, fail closed), case-folded isInside
   adapter.ts          # Adapter interface (+ mode), store-root guard, isLabCwd, StubAdapter
   reconciler.ts       # reconciler component (30 s + on start), lab-only session check, idle/interrupted marking
-  disk.ts             # free-space source, quota+volume nextMode, disk monitor, AIHUB_DISK_THRESHOLDS parser
+  disk.ts             # free-space source, quota+volume nextMode, disk monitor, configurable thresholds
   services.ts         # hubComponents(): db → disk → ingest → reconciler
-  launchd.ts          # plist render, approval-gated install/uninstall logic
+  launchd.ts          # plist render, installed copy under <hub>/app, approval-gated install/uninstall logic
 packages/daemon/test/
   helpers.ts  spool-fixtures.ts  crash-worker.ts  fixtures/schema-v1.sql
-  rpc.test.ts daemon.test.ts log.test.ts db.test.ts ingest.test.ts daemon-ingest.test.ts reconciler.test.ts
+  rpc.test.ts daemon.test.ts log.test.ts restart-guard.test.ts db.test.ts ingest.test.ts daemon-ingest.test.ts reconciler.test.ts
   disk.test.ts crash.test.ts launchd.test.ts
 packages/cli/src/main.ts            # `aihub daemon install|uninstall [--approve] [--launch-agents-dir DIR]`
 packages/cli/test/daemon-cli.test.ts
@@ -137,30 +150,36 @@ No existing file is modified. `scripts/check.sh` already discovers every `*.test
 
 ---
 
-### Task 3.1: `aihubd` process, unix-socket RPC, structured logs, single-instance lock
+### Task 3.1: `aihubd` process, unix-socket RPC, structured logs, single-instance lock, restart guard
 
 **Files:**
-- Create: `packages/daemon/src/daemon-paths.ts`, `log.ts`, `lock.ts`, `rpc.ts`, `client.ts`, `daemon.ts`, `main.ts`
-- Test: `packages/daemon/test/helpers.ts`, `rpc.test.ts`, `daemon.test.ts`, `log.test.ts` (first version; Task 3.3 adds one test)
+- Create: `packages/daemon/src/daemon-paths.ts`, `log.ts`, `lock.ts`, `rpc.ts`, `client.ts`, `restart-guard.ts`, `daemon.ts`, `main.ts`
+- Test: `packages/daemon/test/helpers.ts`, `rpc.test.ts`, `daemon.test.ts`, `log.test.ts` (first version; Task 3.3 adds one test), `restart-guard.test.ts`
 
 **Interfaces:**
 - Consumes: `hubHome(env)`, `hubPaths(home)`, `HubPaths` from `packages/core/src/paths.ts`.
 - Produces:
   - `daemonPaths(home: string): DaemonPaths` — `HubPaths` plus `run`, `socket` (`<home>/run/aihubd.sock`), `lockFile`,
-    `pidFile`, `logFile` (`<home>/logs/aihubd.log`), `spoolFile` (`<home>/spool/events.ndjson`), `backups`; throws if
-    the socket path exceeds `MAX_SOCKET_PATH_BYTES = 103`.
-  - `createLogger(file, now?): Logger` with `log(level, msg, fields?)` (never throws) and `dropped(): number`; `nullLogger`.
+    `pidFile`, `restartsFile` (`<home>/run/restarts.json`), `logFile` (`<home>/logs/aihubd.log`), `spoolFile`
+    (`<home>/spool/events.ndjson`), `backups`, `app` (`<home>/app`), `configFile` (`<home>/config/daemon.json`); throws
+    if the socket path exceeds `MAX_SOCKET_PATH_BYTES = 103`.
+  - `createLogger(file, now?, maxBytes = DEFAULT_LOG_MAX_BYTES /* 10 MiB */): Logger` with `log(level, msg, fields?)`
+    (never throws), `dropped(): number`, `capped(): boolean`; `nullLogger`.
+  - `guardStart(file, now, pid, policy?, reset?): GuardDecision`, `markCleanStop(file, pid)`, `readRestartState(file)`,
+    `DEFAULT_RESTART_POLICY = {limit: 5, windowMs: 600000}`, `CrashLoopError`.
   - `acquireLock(lockFile, pidFile, runDir): DaemonLock` (throws `AlreadyRunningError`).
   - `handleLine(line, handlers): Promise<string>`, `listenRpc(socketPath, runDir, handlers): Promise<Server>`,
     `RpcError(code, message)`, `RPC_VERSION = 1`, `MAX_REQUEST_BYTES`.
   - `rpcCall(socketPath, method, params?, timeoutMs?): Promise<unknown>` (rejects with `RpcCallError{code}`; codes
     include `timeout`, `bad-reply`, errno names).
-  - `startDaemon({home, now?, components?}): Promise<DaemonHandle>`; `DaemonComponent {name, start, stop, status}`;
+  - `startDaemon({home, now?, components?, restartPolicy?, resetRestartGuard?, logMaxBytes?}): Promise<DaemonHandle>`
+    (throws `AlreadyRunningError` or `CrashLoopError`); `DaemonComponent {name, start, stop, status}`;
     `DaemonContext {paths, log, now}`; `DAEMON_VERSION`. `status` = `{version, pid, state: starting|running|stopping,
-    startedAt, uptimeMs, home, logDropped, components}`.
-  - `aihubd` = `node packages/daemon/src/main.ts`; exit 0 after SIGTERM/SIGINT, 3 if already running (0 under launchd,
-    `AIHUB_LAUNCHD=1`), 1 on start failure.
-  - Test helpers: `tempHome()`, `spawnDaemon(home)`, `waitForPing(socket)`, `waitFor(cond)`, `MAIN`.
+    startedAt, uptimeMs, home, logDropped, logCapped, restartGuard: {uncleanInWindow, limit, windowMs}, components}`.
+  - `aihubd [--reset-restart-guard]` = `node packages/daemon/src/main.ts`; exit 0 after SIGTERM/SIGINT, 3 if already
+    running, 4 if the restart guard is tripped, 1 on start failure; under launchd (`AIHUB_LAUNCHD=1`) already-running,
+    guard-tripped and configuration errors exit 0.
+  - Test helpers: `tempHome()`, `spawnDaemon(home, env?, args?)`, `waitForPing(socket)`, `waitFor(cond)`, `MAIN`.
 
 - [ ] **Step 1: Write the test helpers**
 
@@ -184,8 +203,8 @@ export const tempHome = (): string => realpathSync(mkdtempSync(join(tmpdir(), 'a
 
 export interface Spawned { child: ChildProcess; stdout: () => string; stderr: () => string; exited: Promise<number | null> }
 
-export function spawnDaemon(home: string, extraEnv: Record<string, string> = {}): Spawned {
-  const child = spawn(process.execPath, [MAIN], { env: { ...process.env, AIHUB_HOME: home, ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
+export function spawnDaemon(home: string, extraEnv: Record<string, string> = {}, args: string[] = []): Spawned {
+  const child = spawn(process.execPath, [MAIN, ...args], { env: { ...process.env, AIHUB_HOME: home, ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   let err = '';
   child.stdout!.on('data', (b) => { out += b; });
@@ -310,7 +329,9 @@ test('client: a reply that is not JSON rejects with bad-reply instead of throwin
 });
 ```
 
-- [ ] **Step 3: Write the failing daemon tests** (start twice → second exits 3; socket 0600; kill -9 recovery; five racing starts)
+- [ ] **Step 3: Write the failing daemon tests** (start twice → second exits 3; socket 0600; kill -9 recovery; five
+racing starts; restart guard trips after 5 real kill -9 crashes with one log line and recovers with
+`--reset-restart-guard`; configuration error exits 0 under launchd)
 
 **File: `packages/daemon/test/daemon.test.ts`**
 
@@ -389,16 +410,62 @@ test('aihubd: five simultaneous starts → exactly one keeps running', async () 
   w.child.kill('SIGTERM');
   assert.equal(await w.exited, 0);
 });
+
+test('restart guard: 5 kill -9 crashes in the window → next start under launchd exits 0 with ONE log line and stays down; reset recovers; clean stops never count', async () => {
+  const home = tempHome();
+  const p = daemonPaths(home);
+  for (let i = 0; i < 3; i++) {                            // clean stops do not count
+    const d = spawnDaemon(home);
+    await waitForPing(p.socket);
+    d.child.kill('SIGTERM');
+    assert.equal(await d.exited, 0);
+  }
+  for (let i = 0; i < 5; i++) {                            // five crashes
+    const d = spawnDaemon(home, { AIHUB_LAUNCHD: '1' });
+    await waitForPing(p.socket);
+    d.child.kill('SIGKILL');
+    await d.exited;
+  }
+  const tripped = spawnDaemon(home, { AIHUB_LAUNCHD: '1' });
+  assert.equal(await tripped.exited, 0, 'exits successfully so launchd KeepAlive {SuccessfulExit:false} stops respawning');
+  assert.match(tripped.stderr(), /restart guard tripped/);
+  const again = spawnDaemon(home, { AIHUB_LAUNCHD: '1' });
+  assert.equal(await again.exited, 0);
+  const manual = spawnDaemon(home);
+  assert.equal(await manual.exited, 4, 'a manual start reports the tripped guard with exit 4');
+  const logLines = readFileSync(p.logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(logLines.filter((l) => /restart guard tripped/.test(l.msg)).length, 1, 'exactly one log line however often it is started');
+  assert.ok(JSON.parse(readFileSync(p.restartsFile, 'utf8')).tripped, 'status flag in run/restarts.json');
+
+  const fixed = spawnDaemon(home, {}, ['--reset-restart-guard']);
+  try {
+    await waitForPing(p.socket);
+    const st = await rpcCall(p.socket, 'status') as { restartGuard: { uncleanInWindow: number; limit: number } };
+    assert.deepEqual({ ...st.restartGuard, windowMs: undefined }, { uncleanInWindow: 0, limit: 5, windowMs: undefined });
+  } finally {
+    fixed.child.kill('SIGTERM');
+  }
+  assert.equal(await fixed.exited, 0);
+});
+
+test('a configuration error under launchd exits 0 (no respawn loop); without launchd it exits 1', async () => {
+  const longHome = '/' + 'x'.repeat(120);
+  const a = spawnDaemon(longHome, { AIHUB_LAUNCHD: '1' });
+  assert.equal(await a.exited, 0);
+  assert.match(a.stderr(), /configuration error/);
+  const b = spawnDaemon(longHome);
+  assert.equal(await b.exited, 1);
+});
 ```
 
-- [ ] **Step 4: Write the failing logger tests**
+- [ ] **Step 4: Write the failing logger tests (incl. the size cap) and restart-guard tests**
 
 **File: `packages/daemon/test/log.test.ts`**
 
 ```ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createLogger } from '../src/log.ts';
 import { tempHome } from './helpers.ts';
@@ -418,12 +485,91 @@ test('an unwritable log never throws: the line is dropped and counted (stand-in 
   assert.doesNotThrow(() => log.log('error', 'disk mode', { to: 'read-only' }));
   assert.equal(log.dropped(), 1);
 });
+
+test('size cap: past maxBytes one "cap reached" line is written, then lines are dropped and counted; a new logger on a full file stays capped', () => {
+  const file = join(tempHome(), 'logs', 'aihubd.log');
+  const log = createLogger(file, () => 0, 2000);
+  for (let i = 0; i < 200; i++) log.log('info', 'ingest', { inserted: i });
+  const lines = readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(lines.filter((l) => /cap reached/.test(l.msg)).length, 1);
+  assert.ok(statSync(file).size <= 2000 + 200, `file is ${statSync(file).size} bytes`);
+  assert.equal(log.capped(), true);
+  assert.equal(log.dropped() + lines.length - 1, 200, 'every line is either written or counted');
+  const again = createLogger(file, () => 0, 2000);
+  again.log('info', 'started', {});
+  assert.equal(again.capped(), true);
+  assert.equal(again.dropped(), 1);
+  assert.equal(readFileSync(file, 'utf8').trim().split('\n').length, lines.length, 'nothing more written');
+});
+```
+
+**File: `packages/daemon/test/restart-guard.test.ts`**
+
+```ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { guardStart, markCleanStop, readRestartState } from '../src/restart-guard.ts';
+import { tempHome } from './helpers.ts';
+
+const policy = { limit: 3, windowMs: 1000 };
+const file = () => join(tempHome(), 'restarts.json');
+
+test('clean stops never count; unclean attempts inside the window trip the guard at the limit', () => {
+  const f = file();
+  for (let i = 0; i < 10; i++) {
+    assert.equal(guardStart(f, 100 + i, 1000 + i, policy).allowed, true);
+    markCleanStop(f, 1000 + i);
+  }
+  assert.deepEqual([1, 2, 3].map((i) => guardStart(f, 200 + i, 2000 + i, policy).allowed), [true, true, true]);   // 3 crashes
+  const d = guardStart(f, 300, 3000, policy);
+  assert.deepEqual(d, { allowed: false, uncleanInWindow: 3, newlyTripped: true });
+  assert.equal(readRestartState(f).tripped?.unclean, 3);
+});
+
+test('a tripped guard stays tripped (no new trip, no new attempt) until reset, even after the window', () => {
+  const f = file();
+  for (let i = 0; i < 3; i++) guardStart(f, i, i + 1, policy);
+  assert.equal(guardStart(f, 10, 99, policy).allowed, false);
+  const later = guardStart(f, 10_000, 100, policy);
+  assert.deepEqual(later, { allowed: false, uncleanInWindow: 0, newlyTripped: false });
+  const before = readFileSync(f, 'utf8');
+  guardStart(f, 10_001, 101, policy);
+  assert.equal(readFileSync(f, 'utf8'), before, 'refusals while tripped write nothing');
+  assert.equal(guardStart(f, 10_002, 102, policy, true).allowed, true, 'reset clears the history');
+  assert.equal(readRestartState(f).tripped, null);
+});
+
+test('unclean attempts older than the window do not count', () => {
+  const f = file();
+  guardStart(f, 0, 1, policy);
+  guardStart(f, 1, 2, policy);
+  guardStart(f, 2, 3, policy);
+  assert.equal(guardStart(f, 5000, 4, policy).allowed, true);
+});
+
+test('a corrupt state file is treated as empty (it must not block the daemon forever)', () => {
+  const f = file();
+  writeFileSync(f, '{not json');
+  assert.equal(guardStart(f, 1, 1, policy).allowed, true);
+  assert.equal(readRestartState(f).attempts.length, 1);
+});
+
+test('markCleanStop marks only the latest attempt of that pid and never throws', () => {
+  const f = file();
+  guardStart(f, 1, 7, policy);
+  guardStart(f, 2, 7, policy);
+  markCleanStop(f, 7);
+  assert.deepEqual(readRestartState(f).attempts.map((a) => a.clean), [false, true]);
+  assert.doesNotThrow(() => markCleanStop(join(tempHome(), 'missing-dir', 'x.json'), 1));
+});
 ```
 
 - [ ] **Step 5: Run the tests to verify they fail**
 
-Run: `node --test packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts`
-Expected: FAIL — `ERR_MODULE_NOT_FOUND` for `../src/rpc.ts` / `../src/client.ts` / `../src/log.ts`.
+Run: `node --test packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts packages/daemon/test/restart-guard.test.ts`
+Expected: FAIL — `ERR_MODULE_NOT_FOUND` for `../src/rpc.ts` / `../src/client.ts` / `../src/log.ts` / `../src/restart-guard.ts`.
 
 - [ ] **Step 6: Implement the paths, logger and lock**
 
@@ -437,7 +583,8 @@ import { hubPaths } from '../../core/src/paths.ts';
 import type { HubPaths } from '../../core/src/paths.ts';
 
 export interface DaemonPaths extends HubPaths {
-  run: string; socket: string; lockFile: string; pidFile: string; logFile: string; spoolFile: string; backups: string;
+  run: string; socket: string; lockFile: string; pidFile: string; restartsFile: string; logFile: string; spoolFile: string;
+  backups: string; app: string; configFile: string;
 }
 
 // macOS sun_path is 104 bytes including the terminating NUL.
@@ -451,8 +598,9 @@ export function daemonPaths(home: string): DaemonPaths {
     throw new Error(`socket path is ${Buffer.byteLength(socket)} bytes, over the macOS limit of ${MAX_SOCKET_PATH_BYTES}: ${socket}`);
   }
   return {
-    ...p, run, socket, lockFile: join(run, 'aihubd.lock'), pidFile: join(run, 'aihubd.pid'),
+    ...p, run, socket, lockFile: join(run, 'aihubd.lock'), pidFile: join(run, 'aihubd.pid'), restartsFile: join(run, 'restarts.json'),
     logFile: join(p.logs, 'aihubd.log'), spoolFile: join(p.spool, 'events.ndjson'), backups: join(home, 'backups'),
+    app: join(home, 'app'), configFile: join(p.config, 'daemon.json'),
   };
 }
 ```
@@ -464,30 +612,53 @@ export function daemonPaths(home: string): DaemonPaths {
 // already logged). Callers log ids, counts and reasons only — never spool payloads, record text or secrets.
 // Logging never throws: on a full disk (or any write error) the line is dropped and counted, so a failing log can
 // never crash the daemon (spec §8 "disk full → degraded", not "crash-loop").
-import { appendFileSync, mkdirSync } from 'node:fs';
+// Size cap (Nilay 2026-11-13: no excessive logs): once the file reaches `maxBytes` (default 10 MiB), one final
+// "log size cap reached" line is written and every later line is dropped and counted. Nothing is rotated or deleted;
+// rotation is decided before M15.
+import { appendFileSync, mkdirSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 export type LogFields = Record<string, string | number | boolean | null>;
-export interface Logger { log(level: LogLevel, msg: string, fields?: LogFields): void; dropped(): number }
+export interface Logger { log(level: LogLevel, msg: string, fields?: LogFields): void; dropped(): number; capped(): boolean }
 
-export function createLogger(file: string, now: () => number = Date.now): Logger {
+export const DEFAULT_LOG_MAX_BYTES = 10 * 1024 * 1024;
+
+export function createLogger(file: string, now: () => number = Date.now, maxBytes: number = DEFAULT_LOG_MAX_BYTES): Logger {
   let dropped = 0;
+  let size = 0;
+  let capped = false;
   try { mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); } catch { /* counted on first write */ }
+  try { size = statSync(file).size; } catch { size = 0; }
+  if (size >= maxBytes) capped = true;
+  const append = (obj: Record<string, unknown>): boolean => {
+    try {
+      const line = JSON.stringify(obj) + '\n';
+      appendFileSync(file, line, { mode: 0o600 });
+      size += Buffer.byteLength(line);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   return {
     log(level, msg, fields = {}) {
-      try {
-        const line = JSON.stringify({ at: new Date(now()).toISOString(), level, msg, pid: process.pid, ...fields });
-        appendFileSync(file, line + '\n', { mode: 0o600 });
-      } catch {
+      if (capped) { dropped++; return; }
+      const entry = { at: new Date(now()).toISOString(), level, msg, pid: process.pid, ...fields };
+      if (size + Buffer.byteLength(JSON.stringify(entry)) + 1 > maxBytes) {
+        capped = true;
         dropped++;
+        append({ at: new Date(now()).toISOString(), level: 'warn', msg: 'log size cap reached; further lines are dropped and counted', pid: process.pid, maxBytes });
+        return;
       }
+      if (!append(entry)) dropped++;
     },
     dropped: () => dropped,
+    capped: () => capped,
   };
 }
 
-export const nullLogger: Logger = { log() {}, dropped: () => 0 };
+export const nullLogger: Logger = { log() {}, dropped: () => 0, capped: () => false };
 ```
 
 **File: `packages/daemon/src/lock.ts`**
@@ -664,7 +835,72 @@ export function rpcCall(socketPath: string, method: string, params: Record<strin
 }
 ```
 
-- [ ] **Step 8: Implement the daemon lifecycle and entry point**
+- [ ] **Step 8: Implement the restart guard, the daemon lifecycle and the entry point**
+
+**File: `packages/daemon/src/restart-guard.ts`**
+
+```ts
+// packages/daemon/src/restart-guard.ts — bounded restart policy (Nilay 2026-11-13: "prevent repeated daemon crashes
+// from creating endless restart loops or excessive logs"). Every start that gets past the lock records an attempt in
+// `run/restarts.json`; a clean stop marks it clean. If `limit` unclean attempts (crash, kill -9, start failure) fall
+// inside `windowMs`, the guard trips: the daemon logs ONE line, sets `tripped` in the file and exits successfully, so
+// launchd's KeepAlive {SuccessfulExit:false} stops respawning it. It stays tripped (later starts refuse without logging)
+// until a manual `aihubd --reset-restart-guard`. Writes are atomic (temp file + rename); nothing is deleted.
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+
+export interface RestartAttempt { at: number; pid: number; clean: boolean }
+export interface RestartState { v: 1; attempts: RestartAttempt[]; tripped: { at: number; unclean: number } | null }
+export interface RestartPolicy { limit: number; windowMs: number }
+export const DEFAULT_RESTART_POLICY: Readonly<RestartPolicy> = Object.freeze({ limit: 5, windowMs: 10 * 60_000 });
+
+export type GuardDecision =
+  | { allowed: true; uncleanInWindow: number }
+  | { allowed: false; uncleanInWindow: number; newlyTripped: boolean };
+
+export class CrashLoopError extends Error {}
+
+const EMPTY: RestartState = { v: 1, attempts: [], tripped: null };
+
+export function readRestartState(file: string): RestartState {
+  try {
+    const s = JSON.parse(readFileSync(file, 'utf8')) as RestartState;
+    if (s?.v !== 1 || !Array.isArray(s.attempts)) return { ...EMPTY, attempts: [] };
+    return { v: 1, attempts: s.attempts.filter((a) => Number.isSafeInteger(a?.at) && typeof a.clean === 'boolean'), tripped: s.tripped ?? null };
+  } catch {
+    return { ...EMPTY, attempts: [] };   // missing or unreadable: start fresh (a corrupt file must not block the daemon forever)
+  }
+}
+
+function writeState(file: string, s: RestartState): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(s) + '\n', { mode: 0o600 });
+  renameSync(tmp, file);
+}
+
+/** Decide whether this start may proceed; records the attempt (or the trip). Call only while holding the lock. */
+export function guardStart(file: string, now: number, pid: number, policy: RestartPolicy = DEFAULT_RESTART_POLICY, reset = false): GuardDecision {
+  const s = reset ? { ...EMPTY, attempts: [] } : readRestartState(file);
+  const recent = s.attempts.filter((a) => now - a.at < policy.windowMs);
+  const unclean = recent.filter((a) => !a.clean).length;
+  if (s.tripped) return { allowed: false, uncleanInWindow: unclean, newlyTripped: false };
+  if (unclean >= policy.limit) {
+    writeState(file, { v: 1, attempts: recent, tripped: { at: now, unclean } });
+    return { allowed: false, uncleanInWindow: unclean, newlyTripped: true };
+  }
+  writeState(file, { v: 1, attempts: [...recent, { at: now, pid, clean: false }], tripped: null });
+  return { allowed: true, uncleanInWindow: unclean };
+}
+
+/** Mark this process's attempt clean (called at the end of a clean stop). Never throws. */
+export function markCleanStop(file: string, pid: number): void {
+  try {
+    const s = readRestartState(file);
+    const mine = s.attempts.findLast((a) => a.pid === pid);
+    if (mine) mine.clean = true;
+    writeState(file, s);
+  } catch { /* a failed write only means this stop counts as unclean */ }
+}
+```
 
 **File: `packages/daemon/src/daemon.ts`**
 
@@ -673,7 +909,7 @@ export function rpcCall(socketPath: string, method: string, params: Record<strin
 // The socket is bound right after the lock, before any component starts, so `ping`/`status` answer while the DB opens
 // and a backlog is ingested (`status` shows such components as {"state":"starting"}). Components are created by a
 // factory that runs only after the lock is held; their start() must not block for long (ingest and reconcile defer
-// their first pass).
+// their first pass). After the lock, the restart guard decides whether this start may proceed (crash-loop bound).
 import type { Server } from 'node:net';
 import { acquireLock } from './lock.ts';
 import type { DaemonLock } from './lock.ts';
@@ -681,6 +917,8 @@ import { createLogger } from './log.ts';
 import type { Logger } from './log.ts';
 import { daemonPaths } from './daemon-paths.ts';
 import type { DaemonPaths } from './daemon-paths.ts';
+import { CrashLoopError, DEFAULT_RESTART_POLICY, guardStart, markCleanStop } from './restart-guard.ts';
+import type { GuardDecision, RestartPolicy } from './restart-guard.ts';
 import { listenRpc } from './rpc.ts';
 import type { RpcHandler } from './rpc.ts';
 
@@ -697,6 +935,9 @@ export interface DaemonOptions {
   home: string;
   now?: () => number;
   components?: (ctx: DaemonContext) => DaemonComponent[];
+  restartPolicy?: RestartPolicy;
+  resetRestartGuard?: boolean;
+  logMaxBytes?: number;
 }
 export interface DaemonHandle { paths: DaemonPaths; status(): Record<string, unknown>; stop(): Promise<void> }
 
@@ -704,7 +945,19 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const now = opts.now ?? Date.now;
   const paths = daemonPaths(opts.home);
   const lock: DaemonLock = acquireLock(paths.lockFile, paths.pidFile, paths.run);   // throws AlreadyRunningError
-  const log = createLogger(paths.logFile, now);
+  const log = createLogger(paths.logFile, now, opts.logMaxBytes);
+  const policy = opts.restartPolicy ?? DEFAULT_RESTART_POLICY;
+  let guard: GuardDecision;
+  try {
+    guard = guardStart(paths.restartsFile, now(), process.pid, policy, opts.resetRestartGuard ?? false);
+  } catch (e) { lock.release(); throw e; }
+  if (!guard.allowed) {
+    if (guard.newlyTripped) {
+      log.log('error', 'restart guard tripped: not starting until `aihubd --reset-restart-guard`', { uncleanInWindow: guard.uncleanInWindow, limit: policy.limit, windowMs: policy.windowMs });
+    }
+    lock.release();
+    throw new CrashLoopError(`restart guard tripped (${guard.uncleanInWindow} unclean exits within ${policy.windowMs} ms); run aihubd --reset-restart-guard after fixing the cause`);
+  }
   const startedAt = now();
   let planned: DaemonComponent[] = [];
   const started = new Set<DaemonComponent>();
@@ -715,7 +968,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     const components: Record<string, unknown> = {};
     for (const c of planned) components[c.name] = started.has(c) ? c.status() : { state: 'starting' };
     return { version: DAEMON_VERSION, pid: process.pid, state, startedAt, uptimeMs: now() - startedAt, home: paths.home,
-      logDropped: log.dropped(), components };
+      logDropped: log.dropped(), logCapped: log.capped(),
+      restartGuard: { uncleanInWindow: guard.uncleanInWindow, limit: policy.limit, windowMs: policy.windowMs }, components };
   };
   const handlers: Record<string, RpcHandler> = {
     ping: () => ({ pong: true, pid: process.pid, at: now() }),
@@ -723,7 +977,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   };
 
   let stopping: Promise<void> | null = null;
-  const stop = (): Promise<void> => {
+  const stop = (clean = true): Promise<void> => {
     stopping ??= (async () => {
       state = 'stopping';
       if (server) await new Promise<void>((r) => server!.close(() => r()));
@@ -731,7 +985,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
         if (!started.has(c)) continue;
         try { await c.stop(); } catch (e) { log.log('error', 'component stop failed', { component: c.name, error: (e as Error).message }); }
       }
-      log.log('info', 'stopped', {});
+      log.log('info', 'stopped', { clean });
+      if (clean) markCleanStop(paths.restartsFile, process.pid);   // a failed start stays counted as unclean
       lock.release();
     })();
     return stopping;
@@ -746,27 +1001,44 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     }
   } catch (e) {
     log.log('error', 'start failed', { error: (e as Error).message });
-    await stop();
+    await stop(false);
     throw e;
   }
   state = 'running';
   log.log('info', 'started', { version: DAEMON_VERSION, socket: paths.socket });
-  return { paths, status, stop };
+  return { paths, status, stop: () => stop(true) };
 }
 ```
 
 **File: `packages/daemon/src/main.ts`**
 
 ```ts
-// packages/daemon/src/main.ts — `aihubd` entry point. Exit codes: 0 stopped by signal, 3 already running, 1 start failure.
-// Under launchd (AIHUB_LAUNCHD=1, set by the plist) "already running" exits 0, so KeepAlive {SuccessfulExit:false}
-// does not restart it every 10 s.
+// packages/daemon/src/main.ts — `aihubd` entry point. Exit codes: 0 stopped by signal, 3 already running, 4 restart guard
+// tripped, 1 start failure. Under launchd (AIHUB_LAUNCHD=1, set by the plist) "already running", "restart guard
+// tripped" and a configuration error (bad AIHUB_HOME / socket path) exit 0, so KeepAlive {SuccessfulExit:false} does
+// not respawn a process that cannot succeed. Other start failures exit 1 and are counted by the restart guard, which
+// stops the loop after 5 unclean exits in 10 min. `--reset-restart-guard` clears a tripped guard (manual recovery).
+// Task 3.3 starts the components (DB, ingest); Task 3.5 adds configurable disk thresholds.
 import { hubHome } from '../../core/src/paths.ts';
 import { startDaemon } from './daemon.ts';
+import { daemonPaths } from './daemon-paths.ts';
 import { AlreadyRunningError } from './lock.ts';
+import { CrashLoopError } from './restart-guard.ts';
+
+const underLaunchd = process.env.AIHUB_LAUNCHD === '1';
+const reset = process.argv.includes('--reset-restart-guard');
+
+let home: string;
+try {
+  home = hubHome();
+  daemonPaths(home);
+} catch (e) {
+  process.stderr.write(`aihubd: configuration error: ${(e as Error).message}\n`);
+  process.exit(underLaunchd ? 0 : 1);
+}
 
 try {
-  const d = await startDaemon({ home: hubHome() });
+  const d = await startDaemon({ home, resetRestartGuard: reset });
   const shutdown = () => { void d.stop().then(() => process.exit(0)); };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
@@ -774,7 +1046,11 @@ try {
 } catch (e) {
   if (e instanceof AlreadyRunningError) {
     process.stderr.write(`aihubd: ${e.message}\n`);
-    process.exit(process.env.AIHUB_LAUNCHD === '1' ? 0 : 3);
+    process.exit(underLaunchd ? 0 : 3);
+  }
+  if (e instanceof CrashLoopError) {
+    process.stderr.write(`aihubd: ${e.message}\n`);
+    process.exit(underLaunchd ? 0 : 4);
   }
   process.stderr.write(`aihubd: start failed: ${(e as Error).message}\n`);
   process.exit(1);
@@ -783,19 +1059,19 @@ try {
 
 - [ ] **Step 9: Run the tests to verify they pass**
 
-Run: `node --test packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts`
-Expected: `ℹ pass 13`, `ℹ fail 0`.
+Run: `node --test packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts packages/daemon/test/restart-guard.test.ts`
+Expected: `ℹ pass 21`, `ℹ fail 0`.
 
 - [ ] **Step 10: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 13 Node tests.
+Expected: exit 0; M1 baseline + 21 Node tests.
 
 - [ ] **Step 11: Commit**
 
 ```bash
-git add packages/daemon/src/daemon-paths.ts packages/daemon/src/log.ts packages/daemon/src/lock.ts packages/daemon/src/rpc.ts packages/daemon/src/client.ts packages/daemon/src/daemon.ts packages/daemon/src/main.ts packages/daemon/test/helpers.ts packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts
-git commit -m "feat(daemon): aihubd with single-instance lock, 0600 unix-socket RPC (ping, status) and structured logs
+git add packages/daemon/src/daemon-paths.ts packages/daemon/src/log.ts packages/daemon/src/lock.ts packages/daemon/src/rpc.ts packages/daemon/src/client.ts packages/daemon/src/restart-guard.ts packages/daemon/src/daemon.ts packages/daemon/src/main.ts packages/daemon/test/helpers.ts packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts packages/daemon/test/restart-guard.test.ts
+git commit -m "feat(daemon): aihubd with single-instance lock, 0600 unix-socket RPC, capped structured logs and restart guard
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
@@ -1295,7 +1571,7 @@ Expected: `ℹ pass 8`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 21.
+Expected: exit 0; M1 baseline + 29.
 
 - [ ] **Step 8: Commit**
 
@@ -1896,7 +2172,7 @@ test('the socket answers during a 100 k-line backlog: first ping soon after star
 ```ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { openDb } from '../src/db.ts';
 import { createIngestService } from '../src/ingest-service.ts';
@@ -1933,6 +2209,22 @@ test('an ingest error while logging is broken does not escape runOnce (no crash-
   assert.equal(reported, 1);
   assert.equal(ing.status().errors, 1);
   assert.equal(log.dropped(), 1);
+});
+
+test('size cap: past maxBytes one "cap reached" line is written, then lines are dropped and counted; a new logger on a full file stays capped', () => {
+  const file = join(tempHome(), 'logs', 'aihubd.log');
+  const log = createLogger(file, () => 0, 2000);
+  for (let i = 0; i < 200; i++) log.log('info', 'ingest', { inserted: i });
+  const lines = readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(lines.filter((l) => /cap reached/.test(l.msg)).length, 1);
+  assert.ok(statSync(file).size <= 2000 + 200, `file is ${statSync(file).size} bytes`);
+  assert.equal(log.capped(), true);
+  assert.equal(log.dropped() + lines.length - 1, 200, 'every line is either written or counted');
+  const again = createLogger(file, () => 0, 2000);
+  again.log('info', 'started', {});
+  assert.equal(again.capped(), true);
+  assert.equal(again.dropped(), 1);
+  assert.equal(readFileSync(file, 'utf8').trim().split('\n').length, lines.length, 'nothing more written');
 });
 ```
 
@@ -2046,16 +2338,33 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
 **File: `packages/daemon/src/main.ts`**
 
 ```ts
-// packages/daemon/src/main.ts — `aihubd` entry point. Exit codes: 0 stopped by signal, 3 already running, 1 start failure.
-// Under launchd (AIHUB_LAUNCHD=1, set by the plist) "already running" exits 0, so KeepAlive {SuccessfulExit:false}
-// does not restart it every 10 s.
+// packages/daemon/src/main.ts — `aihubd` entry point. Exit codes: 0 stopped by signal, 3 already running, 4 restart guard
+// tripped, 1 start failure. Under launchd (AIHUB_LAUNCHD=1, set by the plist) "already running", "restart guard
+// tripped" and a configuration error (bad AIHUB_HOME / socket path) exit 0, so KeepAlive {SuccessfulExit:false} does
+// not respawn a process that cannot succeed. Other start failures exit 1 and are counted by the restart guard, which
+// stops the loop after 5 unclean exits in 10 min. `--reset-restart-guard` clears a tripped guard (manual recovery).
+// Task 3.5 adds configurable disk thresholds.
 import { hubHome } from '../../core/src/paths.ts';
 import { startDaemon } from './daemon.ts';
+import { daemonPaths } from './daemon-paths.ts';
 import { AlreadyRunningError } from './lock.ts';
+import { CrashLoopError } from './restart-guard.ts';
 import { hubComponents } from './services.ts';
 
+const underLaunchd = process.env.AIHUB_LAUNCHD === '1';
+const reset = process.argv.includes('--reset-restart-guard');
+
+let home: string;
 try {
-  const d = await startDaemon({ home: hubHome(), components: hubComponents() });
+  home = hubHome();
+  daemonPaths(home);
+} catch (e) {
+  process.stderr.write(`aihubd: configuration error: ${(e as Error).message}\n`);
+  process.exit(underLaunchd ? 0 : 1);
+}
+
+try {
+  const d = await startDaemon({ home, resetRestartGuard: reset, components: hubComponents() });
   const shutdown = () => { void d.stop().then(() => process.exit(0)); };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
@@ -2063,7 +2372,11 @@ try {
 } catch (e) {
   if (e instanceof AlreadyRunningError) {
     process.stderr.write(`aihubd: ${e.message}\n`);
-    process.exit(process.env.AIHUB_LAUNCHD === '1' ? 0 : 3);
+    process.exit(underLaunchd ? 0 : 3);
+  }
+  if (e instanceof CrashLoopError) {
+    process.stderr.write(`aihubd: ${e.message}\n`);
+    process.exit(underLaunchd ? 0 : 4);
   }
   process.stderr.write(`aihubd: start failed: ${(e as Error).message}\n`);
   process.exit(1);
@@ -2073,12 +2386,12 @@ try {
 - [ ] **Step 9: Run the daemon tests to verify they pass**
 
 Run: `node --test packages/daemon/test/daemon-ingest.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts`
-Expected: `ℹ pass 9`, `ℹ fail 0`, and a line `# first ping <n> ms after spawn; … max <m> ms` (n ≈ 150–200, m < 500).
+Expected: `ℹ pass 12`, `ℹ fail 0`, and a line `# first ping <n> ms after spawn; … max <m> ms` (n ≈ 150–200, m < 500).
 
 - [ ] **Step 10: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 37.
+Expected: exit 0; M1 baseline + 45.
 
 - [ ] **Step 11: Commit**
 
@@ -2667,7 +2980,7 @@ Expected: `ℹ pass 14`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 49.
+Expected: exit 0; M1 baseline + 57.
 
 - [ ] **Step 8: Commit**
 
@@ -2685,7 +2998,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 **Files:**
 - Create: `packages/daemon/src/disk.ts`
 - Modify: `packages/daemon/src/services.ts` (disk monitor gates ingest and reconcile), `packages/daemon/src/main.ts`
-  (`AIHUB_DISK_THRESHOLDS` test override), `packages/daemon/test/daemon-ingest.test.ts` (status includes disk and reconciler)
+  (configurable thresholds: `config/daemon.json`, `AIHUB_DISK_THRESHOLDS`), `packages/daemon/test/daemon-ingest.test.ts` (status includes disk and reconciler)
 - Test: `packages/daemon/test/disk.test.ts`
 
 **Interfaces:**
@@ -2694,26 +3007,28 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
   - `type DiskMode = 'normal' | 'thin' | 'pinned-only' | 'read-only'`; `FreeSpace {totalBytes, freeBytes}`;
     `type FreeSpaceSource = () => FreeSpace`; `statfsSource(path)`; `DiskThresholds {quotaThinPct 80, quotaPinnedPct 95,
     quotaHysteresisPct 2, thinFreeBytes 10 GiB, pinnedFreeBytes 2 GiB, minFreeBytes 256 MiB, freeHysteresis 1.1}`
-    (`DEFAULT_THRESHOLDS`); `isDiskFullError(e)`; `parseThresholds(json)`.
+    (`DEFAULT_THRESHOLDS`, approved 2026-11-13); `isDiskFullError(e)`; `parseThresholds(json)`, `thresholdsFrom(obj)`;
+    `resolveThresholds(configFile, envValue): {thresholds, source: 'default'|'config'|'env'}`.
   - `nextMode(prev, freeSpace, enospc, quotaPct = 0, thresholds?): DiskMode` (pure; worse of quota and volume pressure).
   - `createDiskMonitor({source, log, thresholds?, intervalMs?=10000, now?, quotaUsage?})` → component `disk` with
     `mode()`, `canWrite()`, `sample()`, `reportWriteError(e)`.
   - `hubComponents({adapters?, freeSpace?, thresholds?, quotaUsage?, ingestIntervalMs?, reconcileIntervalMs?, diskIntervalMs?})`
     — final order db → disk → ingest → reconciler. M6 passes `quotaUsage`.
-  - Status: `components.disk = {mode, since, enospc, quotaPct, freeBytes, totalBytes}`.
+  - Status: `components.disk = {mode, since, enospc, quotaPct, freeBytes, totalBytes, thresholds}`.
 
 - [ ] **Step 1: Write the failing disk tests** (absolute-byte volume thresholds, quota thresholds, hysteresis, ENOSPC,
-threshold override parsing, read-only pauses ingest without loss, a **real** `SQLITE_FULL` via `PRAGMA max_page_count`)
+threshold override parsing, configurable thresholds (file and env), read-only pauses ingest without loss, a **real**
+`SQLITE_FULL` via `PRAGMA max_page_count`)
 
 **File: `packages/daemon/test/disk.test.ts`**
 
 ```ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openDb } from '../src/db.ts';
-import { createDiskMonitor, DEFAULT_THRESHOLDS, isDiskFullError, nextMode, parseThresholds, statfsSource } from '../src/disk.ts';
+import { createDiskMonitor, DEFAULT_THRESHOLDS, isDiskFullError, nextMode, parseThresholds, resolveThresholds, statfsSource } from '../src/disk.ts';
 import type { DiskMode, FreeSpace } from '../src/disk.ts';
 import { createIngestService } from '../src/ingest-service.ts';
 import { nullLogger } from '../src/log.ts';
@@ -2774,7 +3089,7 @@ test('monitor: modes enter and exit with an injected free-space source and quota
   let f = free(100 * GiB);
   let quota = 0;
   const logs: string[] = [];
-  const log: Logger = { log: (_l, msg, fields) => logs.push(`${msg}:${fields?.to}`), dropped: () => 0 };
+  const log: Logger = { log: (_l, msg, fields) => logs.push(`${msg}:${fields?.to}`), dropped: () => 0, capped: () => false };
   const m = createDiskMonitor({ source: () => f, quotaUsage: () => quota, log });
   assert.equal(m.sample(), 'normal');
   quota = 85; assert.equal(m.sample(), 'thin');
@@ -2850,6 +3165,28 @@ test('statfsSource returns plausible numbers for the temp volume (read-only call
   const f = statfsSource(tempHome())();
   assert.ok(f.totalBytes > 0 && f.freeBytes >= 0 && f.freeBytes <= f.totalBytes);
 });
+
+test('thresholds are configurable: env AIHUB_DISK_THRESHOLDS > config/daemon.json diskThresholds > approved defaults', () => {
+  const cfg = join(tempHome(), 'daemon.json');
+  assert.deepEqual(resolveThresholds(cfg, undefined), { thresholds: { ...DEFAULT_THRESHOLDS }, source: 'default' });
+  writeFileSync(cfg, JSON.stringify({ v: 1, diskThresholds: { thinFreeBytes: 20 * GiB } }));
+  const c = resolveThresholds(cfg, undefined);
+  assert.equal(c.source, 'config');
+  assert.equal(c.thresholds.thinFreeBytes, 20 * GiB);
+  assert.equal(c.thresholds.minFreeBytes, DEFAULT_THRESHOLDS.minFreeBytes);
+  const e = resolveThresholds(cfg, '{"minFreeBytes": 1073741824}');
+  assert.equal(e.source, 'env');
+  assert.equal(e.thresholds.minFreeBytes, GiB);
+  assert.equal(e.thresholds.thinFreeBytes, DEFAULT_THRESHOLDS.thinFreeBytes, 'env replaces the config, it does not merge with it');
+  writeFileSync(cfg, JSON.stringify({ v: 1, other: 1 }));
+  assert.throws(() => resolveThresholds(cfg, undefined), /unknown key other/);
+  writeFileSync(cfg, JSON.stringify({ v: 1, diskThresholds: { thinFreeBytes: -1 } }));
+  assert.throws(() => resolveThresholds(cfg, undefined), /positive/);
+  assert.equal(DEFAULT_THRESHOLDS.thinFreeBytes, 10 * GiB);
+  assert.equal(DEFAULT_THRESHOLDS.pinnedFreeBytes, 2 * GiB);
+  assert.equal(DEFAULT_THRESHOLDS.minFreeBytes, 256 * MiB);
+  assert.deepEqual([DEFAULT_THRESHOLDS.quotaThinPct, DEFAULT_THRESHOLDS.quotaPinnedPct], [80, 95]);
+});
 ```
 
 - [ ] **Step 2: Run them to verify they fail**
@@ -2870,9 +3207,10 @@ Expected: FAIL — `ERR_MODULE_NOT_FOUND` for `../src/disk.ts`.
 //   read-only       free < minFreeBytes (256 MiB), or a DB write failed with ENOSPC / SQLITE_FULL: no DB writes
 //                   (ingest and reconcile pause; the spool keeps the events, so nothing is lost); RPC keeps working.
 // Leaving a mode needs headroom (quota: 2 points; volume: 10 % above the byte threshold; read-only: 2 × minFreeBytes),
-// so the mode does not flap. Nothing here ever deletes data to free space (spec §11). The byte defaults are proposals
-// for Nilay (plan Q4).
-import { statfsSync } from 'node:fs';
+// so the mode does not flap. Nothing here ever deletes data to free space (spec §11). The defaults were approved by
+// Nilay on 2026-11-13 ("use the proposed configurable disk thresholds initially") and are configurable: the
+// `diskThresholds` object in `config/daemon.json`, overridden by the AIHUB_DISK_THRESHOLDS environment variable.
+import { readFileSync, statfsSync } from 'node:fs';
 import type { DaemonComponent } from './daemon.ts';
 import type { Logger } from './log.ts';
 
@@ -2901,10 +3239,14 @@ export function isDiskFullError(e: unknown): boolean {
   return x.code === 'ENOSPC' || x.errcode === 13 || /database or disk is full/i.test(x.message ?? '');
 }
 
-/** Test-run override (`AIHUB_DISK_THRESHOLDS`, JSON with a subset of DiskThresholds keys, all positive numbers). Used
- *  only for the approval-gated disk-image run; anything malformed is an error (the daemon refuses to start). */
+/** Parse a threshold override (JSON object with a subset of DiskThresholds keys, all positive numbers,
+ *  freeHysteresis > 1). Anything malformed is an error: the daemon refuses to start rather than guess. */
 export function parseThresholds(json: string): DiskThresholds {
-  const v = JSON.parse(json) as Record<string, unknown>;
+  return thresholdsFrom(JSON.parse(json) as unknown);
+}
+
+export function thresholdsFrom(v0: unknown): DiskThresholds {
+  const v = v0 as Record<string, unknown>;
   if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('AIHUB_DISK_THRESHOLDS must be a JSON object');
   const out: DiskThresholds = { ...DEFAULT_THRESHOLDS };
   for (const [k, x] of Object.entries(v)) {
@@ -2914,6 +3256,24 @@ export function parseThresholds(json: string): DiskThresholds {
     (out as unknown as Record<string, number>)[k] = x;
   }
   return out;
+}
+
+export type ThresholdsSource = 'default' | 'config' | 'env';
+
+/** Effective thresholds: AIHUB_DISK_THRESHOLDS (env) > `diskThresholds` in config/daemon.json > defaults. The config
+ *  file is `{"v": 1, "diskThresholds": {...}}`; a missing file means defaults; an invalid one is an error. */
+export function resolveThresholds(configFile: string, envValue: string | undefined): { thresholds: DiskThresholds; source: ThresholdsSource } {
+  if (envValue !== undefined && envValue !== '') return { thresholds: parseThresholds(envValue), source: 'env' };
+  let text: string;
+  try { text = readFileSync(configFile, 'utf8'); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { thresholds: { ...DEFAULT_THRESHOLDS }, source: 'default' };
+    throw e;
+  }
+  const cfg = JSON.parse(text) as Record<string, unknown>;
+  if (cfg === null || typeof cfg !== 'object' || cfg.v !== 1) throw new Error(`${configFile}: must be an object with "v": 1`);
+  for (const k of Object.keys(cfg)) if (k !== 'v' && k !== 'diskThresholds') throw new Error(`${configFile}: unknown key ${k}`);
+  if (cfg.diskThresholds === undefined) return { thresholds: { ...DEFAULT_THRESHOLDS }, source: 'default' };
+  return { thresholds: thresholdsFrom(cfg.diskThresholds), source: 'config' };
 }
 
 const RANK = { normal: 0, thin: 1, 'pinned-only': 2, 'read-only': 3 } as const;
@@ -2980,7 +3340,7 @@ export function createDiskMonitor(o: DiskMonitorOptions): DiskMonitor {
     start() { sample(); timer = setInterval(sample, o.intervalMs ?? 10_000); },
     stop() { if (timer) clearInterval(timer); timer = null; },
     status() {
-      return { mode, since, enospc, quotaPct, freeBytes: last?.freeBytes ?? null, totalBytes: last?.totalBytes ?? null };
+      return { mode, since, enospc, quotaPct, freeBytes: last?.freeBytes ?? null, totalBytes: last?.totalBytes ?? null, thresholds: th };
     },
   };
 }
@@ -3034,18 +3394,37 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
 **File: `packages/daemon/src/main.ts`**
 
 ```ts
-// packages/daemon/src/main.ts — `aihubd` entry point. Exit codes: 0 stopped by signal, 3 already running, 1 start failure.
-// Under launchd (AIHUB_LAUNCHD=1, set by the plist) "already running" exits 0, so KeepAlive {SuccessfulExit:false}
-// does not restart it every 10 s. AIHUB_DISK_THRESHOLDS (JSON) is a test-run override for the gated disk-image run.
+// packages/daemon/src/main.ts — `aihubd` entry point. Exit codes: 0 stopped by signal, 3 already running, 4 restart guard
+// tripped, 1 start failure. Under launchd (AIHUB_LAUNCHD=1, set by the plist) "already running", "restart guard
+// tripped" and a configuration error (bad AIHUB_HOME / socket path) exit 0, so KeepAlive {SuccessfulExit:false} does
+// not respawn a process that cannot succeed. Other start failures exit 1 and are counted by the restart guard, which
+// stops the loop after 5 unclean exits in 10 min. `--reset-restart-guard` clears a tripped guard (manual recovery).
+// Disk thresholds: config/daemon.json `diskThresholds`, overridden by AIHUB_DISK_THRESHOLDS.
 import { hubHome } from '../../core/src/paths.ts';
 import { startDaemon } from './daemon.ts';
-import { parseThresholds } from './disk.ts';
+import { daemonPaths } from './daemon-paths.ts';
+import { resolveThresholds } from './disk.ts';
 import { AlreadyRunningError } from './lock.ts';
+import { CrashLoopError } from './restart-guard.ts';
 import { hubComponents } from './services.ts';
 
+const underLaunchd = process.env.AIHUB_LAUNCHD === '1';
+const reset = process.argv.includes('--reset-restart-guard');
+
+let home: string;
 try {
-  const thresholds = process.env.AIHUB_DISK_THRESHOLDS ? parseThresholds(process.env.AIHUB_DISK_THRESHOLDS) : undefined;
-  const d = await startDaemon({ home: hubHome(), components: hubComponents({ thresholds }) });
+  home = hubHome();
+  daemonPaths(home);
+} catch (e) {
+  process.stderr.write(`aihubd: configuration error: ${(e as Error).message}\n`);
+  process.exit(underLaunchd ? 0 : 1);
+}
+
+try {
+  const d = await startDaemon({
+    home, resetRestartGuard: reset,
+    components: (ctx) => hubComponents({ thresholds: resolveThresholds(ctx.paths.configFile, process.env.AIHUB_DISK_THRESHOLDS).thresholds })(ctx),
+  });
   const shutdown = () => { void d.stop().then(() => process.exit(0)); };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
@@ -3053,7 +3432,11 @@ try {
 } catch (e) {
   if (e instanceof AlreadyRunningError) {
     process.stderr.write(`aihubd: ${e.message}\n`);
-    process.exit(process.env.AIHUB_LAUNCHD === '1' ? 0 : 3);
+    process.exit(underLaunchd ? 0 : 3);
+  }
+  if (e instanceof CrashLoopError) {
+    process.stderr.write(`aihubd: ${e.message}\n`);
+    process.exit(underLaunchd ? 0 : 4);
   }
   process.stderr.write(`aihubd: start failed: ${(e as Error).message}\n`);
   process.exit(1);
@@ -3142,11 +3525,11 @@ test('the socket answers during a 100 k-line backlog: first ping soon after star
 - [ ] **Step 6: Run the tests to verify they pass**
 
 Run: `node --test packages/daemon/test/disk.test.ts packages/daemon/test/daemon-ingest.test.ts`
-Expected: `ℹ pass 13`, `ℹ fail 0`.
+Expected: `ℹ pass 14`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0; M1 baseline + 60.
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 69.
 
 ```bash
 git add packages/daemon/src/disk.ts packages/daemon/src/services.ts packages/daemon/src/main.ts packages/daemon/test/disk.test.ts packages/daemon/test/daemon-ingest.test.ts
@@ -3155,9 +3538,10 @@ git commit -m "feat(daemon): disk monitor with quota and free-space degraded mod
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
-- [ ] **Step 8: APPROVAL GATE — real disk-image run (do not run without Nilay's go)**
+- [ ] **Step 8: STOP — real disk-image run (Nilay 2026-11-13: "Do not create or mount test disk images without
+separate approval")**
 
-Not part of the automated suite. With Nilay's explicit approval only:
+Not part of the automated suite. Only after Nilay's separate approval:
 1. `mkdir -p ~/Developer/aihub-lab/disk && hdiutil create -size 512m -fs APFS -volname aihub-full ~/Developer/aihub-lab/disk/aihub-full.dmg && hdiutil attach ~/Developer/aihub-lab/disk/aihub-full.dmg`
 2. Start the daemon on it with thresholds scaled to the volume:
    `AIHUB_HOME=/Volumes/aihub-full/hub AIHUB_DISK_THRESHOLDS='{"thinFreeBytes":209715200,"pinnedFreeBytes":104857600,"minFreeBytes":33554432}' node packages/daemon/src/main.ts`
@@ -3499,7 +3883,7 @@ Expected: `ℹ pass 5`, `ℹ fail 0`, and for each workload `200 trials, ≥ 100
 
 - [ ] **Step 6: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0; M1 baseline + 65 (adds ≈ 11 s for the 5-trial version).
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 74 (adds ≈ 11 s for the 5-trial version).
 
 ```bash
 git add packages/daemon/test/spool-fixtures.ts packages/daemon/test/crash-worker.ts packages/daemon/test/crash.test.ts
@@ -3510,7 +3894,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 ---
 
-### Task 3.7: launchd plist and approval-gated `aihub daemon install/uninstall`
+### Task 3.7: launchd plist, installed copy and approval-gated `aihub daemon install/uninstall`
 
 **Files:**
 - Create: `packages/daemon/src/launchd.ts`, `packages/cli/src/main.ts`
@@ -3520,49 +3904,61 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Consumes: `ulid()` (core ids), `hubHome()` (core paths), `canonicalPath` (3.4).
 - Produces:
   - `LAUNCHD_LABEL = 'local.aihub.aihubd'`; `renderPlist({nodePath, mainPath, hubHome, label?}): string`.
+  - `installedCopy(sourceRoot, hubHome): {files, appDir, mainPath}` (D21: `.ts` files of `packages/{core,daemon}/src`
+    without `vendor-companion`, `appDir = <hub>/app/<16-hex sha256 of paths + contents>`).
   - `installAgent(o: AgentOptions): AgentResult`, `uninstallAgent(o)`; `AgentOptions {userHome, hubHome,
-    launchAgentsDir?, approve, uid, exec, nodePath, mainPath}`; `AgentResult {done, plistPath, actions, message}`;
+    launchAgentsDir?, approve, uid, exec, nodePath, sourceRoot}`; `AgentResult {done, plistPath, appDir, actions, message}`;
     `type Exec = (cmd, args) => {status, stderr}`.
   - Gate: without `approve` → dry run (nothing written or run). "Real domain" = the target dir's canonical, case-folded
     path equals `<userHome>/Library/LaunchAgents` (fails closed). Only for the real domain with `approve`:
     `launchctl print gui/<uid>/local.aihub.aihubd` (identical plist already present → done if loaded),
-    `launchctl bootstrap gui/<uid> <plist>`, `launchctl bootout gui/<uid>/local.aihub.aihubd`; a real-domain install
-    whose `mainPath` is inside `.claude/worktrees/` is refused. Install creates `<hub>/logs` (0700). Uninstall moves the
-    plist to `<hub>/backups/launchd/local.aihub.aihubd.<ulid>.plist`.
+    `launchctl bootstrap gui/<uid> <plist>`, `launchctl bootout gui/<uid>/local.aihub.aihubd`. Install (approved)
+    copies the sources into `appDir` (staging dir + rename; skipped if it exists), creates `<hub>/logs` (0700) and writes
+    a plist that runs `<appDir>/packages/daemon/src/main.ts`. Uninstall moves the plist to
+    `<hub>/backups/launchd/local.aihub.aihubd.<ulid>.plist` and leaves installed copies in place.
   - CLI: `node packages/cli/src/main.ts daemon install|uninstall [--approve] [--launch-agents-dir DIR]`; exit 0 done,
     2 dry run, 1 refused/failed, 64 usage.
 
-- [ ] **Step 1: Write the failing launchd tests** (temp LaunchAgents dir; fake user home for the "real domain" path with
-a recording `exec`; case variant; worktree refusal; `plutil -lint`)
+- [ ] **Step 1: Write the failing launchd tests** (temp LaunchAgents dir; installed copy contents, idempotence and
+independence from the checkout; the installed copy actually runs and answers ping; fake user home for the "real
+domain" path with a recording `exec`; case variant; `plutil -lint`)
 
 **File: `packages/daemon/test/launchd.test.ts`**
 
 ```ts
+// Every test uses a temp LaunchAgents dir or a FAKE user home with a recording `exec`: the real ~/Library/LaunchAgents
+// and launchctl are never touched (Nilay 2026-11-13: no real install, no launchd change).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { installAgent, LAUNCHD_LABEL, renderPlist, uninstallAgent } from '../src/launchd.ts';
+import { fileURLToPath } from 'node:url';
+import { installAgent, installedCopy, LAUNCHD_LABEL, renderPlist, uninstallAgent } from '../src/launchd.ts';
 import type { AgentOptions } from '../src/launchd.ts';
-import { tempHome } from './helpers.ts';
+import { rpcCall } from '../src/client.ts';
+import { tempHome, waitForPing } from './helpers.ts';
+
+const REPO = fileURLToPath(new URL('../../../', import.meta.url));
 
 function opts(over: Partial<AgentOptions> = {}) {
   const calls: string[][] = [];
   const o: AgentOptions = {
     userHome: tempHome(), hubHome: tempHome(), approve: false, uid: 501,
     exec: (cmd, args) => { calls.push([cmd, ...args]); return { status: 0, stderr: '' }; },
-    nodePath: '/usr/local/bin/node', mainPath: '/Users/fake/aihub/packages/daemon/src/main.ts', ...over,
+    nodePath: process.execPath, sourceRoot: REPO, ...over,
   };
   return { o, calls };
 }
 
-test('renderPlist: label, program, AIHUB_HOME, logs; XML-escaped; plutil -lint accepts it', () => {
+test('renderPlist: label, program, AIHUB_HOME, AIHUB_LAUNCHD, throttle, logs; XML-escaped; plutil -lint accepts it', () => {
   const xml = renderPlist({ nodePath: '/n', mainPath: '/a & b/<main>.ts', hubHome: '/h' });
   assert.match(xml, /<key>Label<\/key><string>local\.aihub\.aihubd<\/string>/);
   assert.match(xml, /<string>\/a &amp; b\/&lt;main&gt;\.ts<\/string>/);
   assert.match(xml, /<key>AIHUB_HOME<\/key><string>\/h<\/string>/);
   assert.match(xml, /<key>AIHUB_LAUNCHD<\/key><string>1<\/string>/);
+  assert.match(xml, /<key>ThrottleInterval<\/key><integer>10<\/integer>/);
+  assert.match(xml, /<key>SuccessfulExit<\/key><false\/>/);
   assert.match(xml, /<string>\/h\/logs\/launchd\.err\.log<\/string>/);
   const f = join(tempHome(), 'x.plist');
   writeFileSync(f, xml);
@@ -3572,19 +3968,66 @@ test('renderPlist: label, program, AIHUB_HOME, logs; XML-escaped; plutil -lint a
   }
 });
 
-test('install into a temp LaunchAgents dir: dry run writes nothing; --approve writes 0644 plist; launchctl never runs', () => {
+test('installedCopy: core + daemon sources only (no tests, no vendored Companion), content-addressed under <hub>/app', () => {
+  const hub = tempHome();
+  const c = installedCopy(REPO, hub);
+  assert.ok(c.files.includes('packages/daemon/src/main.ts'));
+  assert.ok(c.files.includes('packages/core/src/paths.ts'));
+  assert.ok(c.files.every((f) => f.endsWith('.ts') && !f.includes('/test/') && !f.includes('vendor-companion')));
+  assert.match(c.appDir, new RegExp(`^${hub}/app/[0-9a-f]{16}$`));
+  assert.equal(installedCopy(REPO, hub).appDir, c.appDir, 'same sources → same directory');
+});
+
+test('install into a temp LaunchAgents dir: dry run writes nothing; --approve copies the daemon under the hub home and the plist runs that copy; launchctl never runs', () => {
   const dir = join(tempHome(), 'LaunchAgents');
   const { o, calls } = opts({ launchAgentsDir: dir });
   const dry = installAgent(o);
   assert.equal(dry.done, false);
-  assert.deepEqual(dry.actions, [`write ${join(dir, `${LAUNCHD_LABEL}.plist`)}`]);
+  assert.match(dry.actions[0], new RegExp(`^copy \\d+ files from .* -> ${dry.appDir}$`));
   assert.equal(existsSync(dir), false);
+  assert.equal(existsSync(join(o.hubHome, 'app')), false);
   const r = installAgent({ ...o, approve: true });
   assert.equal(r.done, true);
   assert.equal(statSync(r.plistPath).mode & 0o777, 0o644);
-  assert.equal(readFileSync(r.plistPath, 'utf8'), renderPlist({ nodePath: o.nodePath, mainPath: o.mainPath, hubHome: o.hubHome }));
+  const mainPath = join(r.appDir, 'packages', 'daemon', 'src', 'main.ts');
+  assert.equal(readFileSync(r.plistPath, 'utf8'), renderPlist({ nodePath: o.nodePath, mainPath, hubHome: o.hubHome }));
+  assert.ok(!readFileSync(r.plistPath, 'utf8').includes(REPO), 'the plist never points into the checkout');
+  assert.equal(readFileSync(join(r.appDir, 'packages', 'daemon', 'src', 'ingest.ts'), 'utf8'), readFileSync(join(REPO, 'packages', 'daemon', 'src', 'ingest.ts'), 'utf8'));
+  assert.ok(existsSync(join(o.hubHome, 'logs')), 'install creates the logs dir the plist points at');
+  assert.deepEqual(readdirSync(join(o.hubHome, 'app')), [r.appDir.split('/').pop()], 'no staging leftovers');
   assert.equal(installAgent({ ...o, approve: true }).done, true, 'identical re-install is a no-op');
   assert.deepEqual(calls, []);
+});
+
+test('the installed copy runs on its own: aihubd from <hub>/app answers ping', async () => {
+  const { o } = opts({ launchAgentsDir: join(tempHome(), 'LaunchAgents'), approve: true });
+  const r = installAgent(o);
+  const home = tempHome();
+  const child = spawn(process.execPath, [join(r.appDir, 'packages', 'daemon', 'src', 'main.ts')], { env: { ...process.env, AIHUB_HOME: home }, stdio: 'ignore' });
+  const exited = new Promise<number | null>((res) => child.on('exit', res));
+  try {
+    await waitForPing(join(home, 'run', 'aihubd.sock'));
+    assert.equal(((await rpcCall(join(home, 'run', 'aihubd.sock'), 'ping')) as { pid: number }).pid, child.pid);
+  } finally {
+    child.kill('SIGTERM');
+  }
+  assert.equal(await exited, 0);
+});
+
+test('changing the checkout after install never changes the installed copy; a reinstall gets a new directory and is refused while the old plist is in place', () => {
+  const src = tempHome();
+  cpSync(join(REPO, 'packages', 'core', 'src'), join(src, 'packages', 'core', 'src'), { recursive: true });
+  cpSync(join(REPO, 'packages', 'daemon', 'src'), join(src, 'packages', 'daemon', 'src'), { recursive: true });
+  const dir = join(tempHome(), 'LaunchAgents');
+  const { o } = opts({ launchAgentsDir: dir, sourceRoot: src, approve: true });
+  const first = installAgent(o);
+  const before = readFileSync(join(first.appDir, 'packages', 'daemon', 'src', 'log.ts'), 'utf8');
+  writeFileSync(join(src, 'packages', 'daemon', 'src', 'log.ts'), before + '\n// edited in the checkout\n');
+  assert.equal(readFileSync(join(first.appDir, 'packages', 'daemon', 'src', 'log.ts'), 'utf8'), before);
+  const second = installAgent(o);
+  assert.notEqual(second.appDir, first.appDir);
+  assert.equal(second.done, false);
+  assert.match(second.message, /exists with different content/);
 });
 
 test('install refuses to overwrite a different existing plist', () => {
@@ -3598,17 +4041,27 @@ test('install refuses to overwrite a different existing plist', () => {
   assert.equal(readFileSync(r.plistPath, 'utf8'), 'someone else');
 });
 
-test('the (fake) real LaunchAgents domain: launchctl only with approve, with the exact arguments', () => {
+test('the (fake) real LaunchAgents domain: launchctl only with approve, with the exact arguments; print before re-bootstrap', () => {
   const { o, calls } = opts();
+  const plist = join(o.userHome, 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`);
   const dry = installAgent(o);
   assert.equal(dry.done, false);
-  assert.ok(dry.actions.includes(`launchctl bootstrap gui/501 ${join(o.userHome, 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`)}`));
+  assert.ok(dry.actions.includes(`launchctl bootstrap gui/501 ${plist}`));
   assert.deepEqual(calls, []);
-  assert.equal(installAgent({ ...o, approve: true }).done, true);
-  assert.deepEqual(calls, [['launchctl', 'bootstrap', 'gui/501', join(o.userHome, 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`)]]);
+  assert.equal(installAgent({ ...o, approve: true }).message, 'installed and loaded');
+  assert.equal(installAgent({ ...o, approve: true }).message, 'already installed and loaded');
+  assert.deepEqual(calls, [['launchctl', 'bootstrap', 'gui/501', plist], ['launchctl', 'print', `gui/501/${LAUNCHD_LABEL}`]]);
   assert.equal(uninstallAgent(o).done, false, 'uninstall dry run');
   assert.equal(uninstallAgent({ ...o, approve: true }).done, true);
-  assert.deepEqual(calls[1], ['launchctl', 'bootout', `gui/501/${LAUNCHD_LABEL}`]);
+  assert.deepEqual(calls[2], ['launchctl', 'bootout', `gui/501/${LAUNCHD_LABEL}`]);
+});
+
+test('real domain: a case variant or symlink of ~/Library/LaunchAgents counts as the real domain', () => {
+  const { o, calls } = opts({ approve: true });
+  mkdirSync(join(o.userHome, 'Library', 'LaunchAgents'), { recursive: true });
+  const r = installAgent({ ...o, launchAgentsDir: join(o.userHome, 'library', 'launchagents') });
+  assert.equal(r.done, true);
+  assert.equal(calls[0][1], 'bootstrap', 'launchctl is part of the (gated) real-domain install');
 });
 
 test('a failing launchctl bootstrap is reported, not hidden', () => {
@@ -3618,7 +4071,7 @@ test('a failing launchctl bootstrap is reported, not hidden', () => {
   assert.match(r.message, /bootstrap failed \(5\)/);
 });
 
-test('uninstall moves the plist into the hub backups (never deletes); nothing installed → nothing to do', () => {
+test('uninstall moves the plist into the hub backups and leaves the installed copy (never deletes); nothing installed → nothing to do', () => {
   const dir = join(tempHome(), 'LaunchAgents');
   const { o, calls } = opts({ launchAgentsDir: dir });
   assert.equal(uninstallAgent({ ...o, approve: true }).message, 'not installed: nothing to do');
@@ -3631,31 +4084,7 @@ test('uninstall moves the plist into the hub backups (never deletes); nothing in
   const backups = readdirSync(join(o.hubHome, 'backups', 'launchd'));
   assert.equal(backups.length, 1);
   assert.equal(readFileSync(join(o.hubHome, 'backups', 'launchd', backups[0]), 'utf8'), content);
-  assert.deepEqual(calls, []);
-});
-
-test('real domain: identical re-install checks launchctl print first and does not bootstrap twice', () => {
-  const { o, calls } = opts({ approve: true });
-  assert.equal(installAgent(o).message, 'installed and loaded');
-  assert.equal(installAgent(o).message, 'already installed and loaded');
-  assert.deepEqual(calls.map((c) => c[1]), ['bootstrap', 'print']);
-  assert.ok(existsSync(join(o.hubHome, 'logs')), 'install creates the logs dir the plist points at');
-});
-
-test('real domain: a case variant or symlink of ~/Library/LaunchAgents counts as the real domain', () => {
-  const { o, calls } = opts({ approve: true });
-  mkdirSync(join(o.userHome, 'Library', 'LaunchAgents'), { recursive: true });
-  const r = installAgent({ ...o, launchAgentsDir: join(o.userHome, 'library', 'launchagents') });
-  assert.equal(r.done, true);
-  assert.equal(calls[0][1], 'bootstrap', 'launchctl is part of the (gated) real-domain install');
-});
-
-test('real domain: install from a .claude/worktrees checkout is refused after approval; the dry run still shows the plan', () => {
-  const { o, calls } = opts({ mainPath: '/Users/fake/aihub/.claude/worktrees/x/packages/daemon/src/main.ts' });
-  assert.match(installAgent(o).message, /dry run/);
-  const r = installAgent({ ...o, approve: true });
-  assert.equal(r.done, false);
-  assert.match(r.message, /worktrees/);
+  assert.ok(existsSync(ins.appDir), 'installed copy kept');
   assert.deepEqual(calls, []);
 });
 ```
@@ -3722,12 +4151,16 @@ Expected: FAIL — `ERR_MODULE_NOT_FOUND` for `../src/launchd.ts`; the CLI tests
 // packages/daemon/src/launchd.ts — launchd agent for aihubd (master plan 3.7) and the approval-gated install/uninstall
 // logic behind `aihub daemon install|uninstall`. Without `approve` nothing is written and nothing is run: the caller gets
 // the plan (dry run). launchctl is run ONLY when the target directory is the user's real ~/Library/LaunchAgents AND
-// `approve` is set; tests pass a fake user home and a recording `exec`, so they never reach launchd.
-// Uninstall never deletes: the plist is moved into <hub home>/backups/launchd/. "Real domain" is decided on canonical,
-// case-folded paths (a symlink or case variant of ~/Library/LaunchAgents counts as real). A real-domain install from a
-// `.claude/worktrees/` checkout is refused (the worktree may be cleaned up; plan Q3).
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join, sep } from 'node:path';
+// `approve` is set; tests pass a fake user home and a recording `exec`, so they never reach launchd. The real install
+// is a Nilay-only STOP (2026-11-13: "do not install the real background daemon or modify launchd yet").
+// Installed-copy architecture (Nilay 2026-11-13): install copies packages/{core,daemon}/src (`.ts` files only, without
+// the vendored Companion tree) from the source checkout into <hub home>/app/<content hash>/ and the plist runs that
+// copy, so moving, editing or cleaning up the checkout never changes or breaks the running daemon. The same sources
+// give the same directory (idempotent). Nothing is ever deleted: uninstall moves the plist into <hub>/backups/launchd/
+// and leaves installed copies in place. "Real domain" is decided on canonical, case-folded paths (fails closed).
+import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { ulid } from '../../core/src/ids.ts';
 import { canonicalPath } from './canonical.ts';
 
@@ -3780,9 +4213,41 @@ export interface AgentOptions {
   uid: number;
   exec: Exec;
   nodePath: string;
-  mainPath: string;
+  sourceRoot: string;          // the checkout containing packages/core/src and packages/daemon/src
 }
-export interface AgentResult { done: boolean; plistPath: string; actions: string[]; message: string }
+export interface AgentResult { done: boolean; plistPath: string; appDir: string; actions: string[]; message: string }
+
+const COPIED = ['packages/core/src', 'packages/daemon/src'];
+const SKIP_DIR = 'vendor-companion';
+const MODULE_PKG = '{ "private": true, "type": "module" }\n';
+
+/** The files an installed copy contains (relative paths, sorted) and its content-addressed directory. */
+export function installedCopy(sourceRoot: string, hubHome: string): { files: string[]; appDir: string; mainPath: string } {
+  const files: string[] = [];
+  for (const base of COPIED) {
+    for (const rel of readdirSync(join(sourceRoot, base), { recursive: true }) as string[]) {
+      if (!rel.endsWith('.ts') || rel.split('/').includes(SKIP_DIR)) continue;
+      files.push(join(base, rel));
+    }
+  }
+  files.sort();
+  const h = createHash('sha256');
+  for (const f of files) h.update(f).update('\0').update(readFileSync(join(sourceRoot, f))).update('\0');
+  const appDir = join(hubHome, 'app', h.digest('hex').slice(0, 16));
+  return { files, appDir, mainPath: join(appDir, 'packages', 'daemon', 'src', 'main.ts') };
+}
+
+/** Copy into a fresh staging dir, then rename it into place (a crash never leaves a half-written app dir). */
+function materialise(sourceRoot: string, files: string[], appDir: string): void {
+  const staging = join(dirname(appDir), `.staging-${ulid()}`);
+  for (const f of files) {
+    mkdirSync(dirname(join(staging, f)), { recursive: true });
+    cpSync(join(sourceRoot, f), join(staging, f));
+  }
+  writeFileSync(join(staging, 'package.json'), MODULE_PKG);
+  for (const pkg of ['core', 'daemon']) writeFileSync(join(staging, 'packages', pkg, 'package.json'), MODULE_PKG);
+  renameSync(staging, appDir);
+}
 
 const target = (o: AgentOptions) => {
   const real = join(o.userHome, 'Library', 'LaunchAgents');
@@ -3794,20 +4259,23 @@ const target = (o: AgentOptions) => {
 
 export function installAgent(o: AgentOptions): AgentResult {
   const { dir, plistPath, realDomain } = target(o);
-  const plist = renderPlist({ nodePath: o.nodePath, mainPath: o.mainPath, hubHome: o.hubHome });
-  const actions = [`write ${plistPath}`];
+  const { files, appDir, mainPath } = installedCopy(o.sourceRoot, o.hubHome);
+  const plist = renderPlist({ nodePath: o.nodePath, mainPath, hubHome: o.hubHome });
+  const actions = [`copy ${files.length} files from ${o.sourceRoot} -> ${appDir}`, `write ${plistPath}`];
   if (realDomain) actions.push(`launchctl bootstrap gui/${o.uid} ${plistPath}`);
-  if (!o.approve) return { done: false, plistPath, actions, message: 'dry run: nothing written; re-run with --approve after review' };
-  if (realDomain && o.mainPath.includes(`${sep}.claude${sep}worktrees${sep}`)) {
-    return { done: false, plistPath, actions, message: `refused: ${o.mainPath} is inside a .claude/worktrees checkout; install from a stable path` };
-  }
+  const res = (done: boolean, message: string): AgentResult => ({ done, plistPath, appDir, actions, message });
+  if (!o.approve) return res(false, 'dry run: nothing written; re-run with --approve after review');
   mkdirSync(join(o.hubHome, 'logs'), { recursive: true, mode: 0o700 });   // the plist's StandardOut/ErrPath directory
+  if (!existsSync(appDir)) {
+    mkdirSync(dirname(appDir), { recursive: true, mode: 0o700 });
+    materialise(o.sourceRoot, files, appDir);
+  }
   if (existsSync(plistPath)) {
     if (readFileSync(plistPath, 'utf8') !== plist) {
-      return { done: false, plistPath, actions, message: `refused: ${plistPath} exists with different content; run uninstall first` };
+      return res(false, `refused: ${plistPath} exists with different content; run uninstall first`);
     }
     if (realDomain && o.exec('launchctl', ['print', `gui/${o.uid}/${LAUNCHD_LABEL}`]).status === 0) {
-      return { done: true, plistPath, actions, message: 'already installed and loaded' };
+      return res(true, 'already installed and loaded');
     }
   } else {
     mkdirSync(dir, { recursive: true });
@@ -3815,13 +4283,13 @@ export function installAgent(o: AgentOptions): AgentResult {
   }
   if (realDomain) {
     const r = o.exec('launchctl', ['bootstrap', `gui/${o.uid}`, plistPath]);
-    if (r.status !== 0) return { done: false, plistPath, actions, message: `launchctl bootstrap failed (${r.status}): ${r.stderr.trim()}` };
+    if (r.status !== 0) return res(false, `launchctl bootstrap failed (${r.status}): ${r.stderr.trim()}`);
   }
-  return { done: true, plistPath, actions, message: realDomain ? 'installed and loaded' : 'plist written (not loaded: not the real LaunchAgents dir)' };
+  return res(true, realDomain ? 'installed and loaded' : 'plist written (not loaded: not the real LaunchAgents dir)');
 }
 
-export function uninstallAgent(o: AgentOptions): AgentResult {
-  const { plistPath, realDomain } = target(o);
+export function uninstallAgent(o: Omit<AgentOptions, 'sourceRoot' | 'nodePath'>): Omit<AgentResult, 'appDir'> {
+  const { plistPath, realDomain } = target(o as AgentOptions);
   const backupDir = join(o.hubHome, 'backups', 'launchd');
   const backup = join(backupDir, `${LAUNCHD_LABEL}.${ulid()}.plist`);
   const actions: string[] = [];
@@ -3832,7 +4300,7 @@ export function uninstallAgent(o: AgentOptions): AgentResult {
   if (realDomain) o.exec('launchctl', ['bootout', `gui/${o.uid}/${LAUNCHD_LABEL}`]);   // "not loaded" is fine: the move still happens
   mkdirSync(backupDir, { recursive: true, mode: 0o700 });
   renameSync(plistPath, backup);
-  return { done: true, plistPath, actions, message: `uninstalled; plist kept at ${backup}` };
+  return { done: true, plistPath, actions, message: `uninstalled; plist kept at ${backup}; installed copies under ${join(o.hubHome, 'app')} are left in place` };
 }
 ```
 
@@ -3850,6 +4318,7 @@ import { hubHome } from '../../core/src/paths.ts';
 import { installAgent, uninstallAgent } from '../../daemon/src/launchd.ts';
 import type { Exec } from '../../daemon/src/launchd.ts';
 
+// The real install (no --launch-agents-dir) is a Nilay-only STOP; tests always pass a temp --launch-agents-dir.
 const USAGE = 'usage: aihub daemon install|uninstall [--approve] [--launch-agents-dir DIR]\n';
 const args = process.argv.slice(2);
 const exec: Exec = (cmd, a) => {
@@ -3868,7 +4337,7 @@ function main(): number {
   }
   const opts = {
     userHome: homedir(), hubHome: hubHome(), launchAgentsDir, approve, uid: process.getuid!(), exec,
-    nodePath: process.execPath, mainPath: fileURLToPath(new URL('../../daemon/src/main.ts', import.meta.url)),
+    nodePath: process.execPath, sourceRoot: fileURLToPath(new URL('../../../', import.meta.url)),
   };
   const r = args[1] === 'install' ? installAgent(opts) : uninstallAgent(opts);
   process.stdout.write(`${r.message}\n${r.actions.map((a) => `  ${r.done ? 'did' : 'would'}: ${a}`).join('\n')}${r.actions.length ? '\n' : ''}`);
@@ -3882,35 +4351,40 @@ process.exit(main());
 - [ ] **Step 6: Run the tests to verify they pass**
 
 Run: `node --test packages/daemon/test/launchd.test.ts packages/cli/test/daemon-cli.test.ts`
-Expected: `ℹ pass 12`, `ℹ fail 0`.
+Expected: `ℹ pass 13`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm test` (Node + Swift)
-Expected: exit 0; M1 baseline + 77 Node tests; Swift test passes; typecheck reported as skipped (or green, if M2 A3 landed).
+Expected: exit 0; M1 baseline + 87 Node tests; Swift test passes; typecheck reported as skipped (or green, if M2 A3 landed).
 
 - [ ] **Step 8: Commit**
 
 ```bash
 git add packages/daemon/src/launchd.ts packages/cli/src/main.ts packages/daemon/test/launchd.test.ts packages/cli/test/daemon-cli.test.ts
-git commit -m "feat(cli): approval-gated aihub daemon install/uninstall with launchd plist
+git commit -m "feat(cli): approval-gated aihub daemon install/uninstall from an installed copy
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
-- [ ] **Step 9: STOP — real launchd install (Nilay only)**
+- [ ] **Step 9: STOP — real launchd install (Nilay 2026-11-13: "Do not install the real background daemon or modify
+launchd yet")**
 
 Do **not** run `node packages/cli/src/main.ts daemon install --approve` without `--launch-agents-dir`, and do not run
-any `launchctl` command against `gui/<uid>`. Show Nilay the dry-run output
-(`node packages/cli/src/main.ts daemon install`, exit 2, which writes nothing) and wait for his explicit go. The real
-install also needs his decision on where the daemon runs from (Q3); the code already refuses a real-domain install from a
-`.claude/worktrees/` checkout.
+any `launchctl` command against `gui/<uid>`. The dry run (`node packages/cli/src/main.ts daemon install`, exit 2) writes
+nothing and may be shown to Nilay. The real install waits for a separate go; when it comes, it uses the installed-copy
+architecture (D21) already implemented here.
 
 ---
 
 ## M3 acceptance (master plan)
 
-- [ ] `npm test` green (M1 baseline + 77 Node tests + Swift).
+- [ ] `npm test` green (M1 baseline + 87 Node tests + Swift).
+- [ ] **Bounded restarts:** `daemon.test.ts` restart-guard test (5 real kill -9 crashes → guard trips with exactly one
+  log line, exits 0 under launchd, stays down, recovers with `--reset-restart-guard`) and `restart-guard.test.ts` green.
+- [ ] **Log cap:** `log.test.ts` size-cap test green (one cap line, then dropped and counted).
+- [ ] **Installed copy:** `launchd.test.ts` proves the plist runs `<hub>/app/<hash>/…/main.ts`, the copy answers ping,
+  and editing the checkout does not change it.
 - [ ] **200/200 crash trials consistent** for each of ingest, daemon, reconcile and ledger:
   `AIHUB_CRASH_TRIALS=200 node --test packages/daemon/test/crash.test.ts` (background). The snapshot workload is M6's (O4).
 - [ ] **No event lost while the daemon is down**: `daemon-ingest.test.ts` green; socket answers during a 100 k backlog.
@@ -3930,12 +4404,12 @@ install also needs his decision on where the daemon runs from (Q3); the code alr
 | R1 | Spool growth: M3 never truncates or rotates `events.ndjson` (no-deletion rule, and the hook appends by path) | Needs a rotation protocol agreed with M2 (daemon renames the file, hook re-creates by path, daemon drains the renamed file after a grace period; archive or delete only with approval). Capped ingest passes (D17) keep a huge spool from blocking the socket meanwhile. O2 / Q6 |
 | R2 | A hook killed between a short `write(2)` and its lone `\n` (M2 §1) leaves a partial line that the next hook's line is appended to → that whole line is quarantined, one real event lost (review Minor 8) | Counted in `quarantine`, never silent. Possible later improvement: try to recover a trailing valid frame after the last `{"v":1,` inside a quarantined line. Known M2/M3 limit |
 | R3 | `synchronous=FULL` costs fsyncs (≈ 2–2.5 s per 100 k lines; ledger trials ≈ 0.7 s); kill -9 cannot show its power-loss benefit | Switch to `NORMAL` (safe for process crashes) if the M15 soak shows I/O load. Q5 |
-| R4 | `logs/aihubd.log` and `logs/launchd.err.log` have no rotation (no deletion allowed) | O3 / Q6: size-capped rename to `aihubd.<ulid>.log`, archive policy needs Nilay |
+| R4 | `logs/aihubd.log` has no rotation (no deletion allowed) | Capped at 10 MiB with a drop counter (D19); launchd's own logs get one line per start and are bounded by the restart guard. Rotation is decided before M15 (O3) |
 | R5 | One DB connection is shared by ingest (timer) and reconciler (async ticks). Safe because every transaction is synchronous inside `tx()`; a future `await` inside a `tx()` callback would break it | Comment on `tx()` + review rule: no `await` inside `tx()`. Later milestones that need parallel readers open a second, read-only connection (WAL allows it; tested in 3.2) |
 | R6 | Snapshot quotas (spec §5) are M6's; M3 reports quota pressure 0 | M6 passes `quotaUsage` to `hubComponents` |
 | R7 | Socket path limit (104 bytes). The default home gives ≈ 64 bytes; a long `AIHUB_HOME` fails fast with a clear error | Tested; acceptable |
-| R8 | The launchd plist runs `node` + the repo's `main.ts` from the checkout; moving either (or a node upgrade) breaks the agent | Q3; worktree installs are refused for the real domain |
-| R9 | A persistent start failure (schema too new, socket path too long) exits 1 → launchd retries every 10 s and `launchd.err.log` grows | Rare and visible; a backoff or `KeepAlive {Crashed:true}` trade-off is Q7 |
+| R8 | The plist pins the `node` binary that ran the install; a node upgrade that removes that path breaks the agent (the repo checkout no longer matters: installed copy, D21) | Reinstall after a node upgrade; the restart guard stops a broken agent from looping |
+| R9 | A persistent start failure (schema too new, bad threshold config) | Exits 1 and is counted; the restart guard stops respawning after 5 in 10 min (D18); configuration errors exit 0 under launchd at once |
 | R10 | A crash between `listen()` on the temp socket name and `rename()` leaves one inert `run/aihubd.<pid>.<ms>.sock` (never removed, no-deletion rule) (review Minor 13) | Accepted and documented; at most one per crash at that instant |
 
 ## Self-review
@@ -3999,11 +4473,13 @@ from this document task by task and run there.
 | Item | Verified? |
 |---|---|
 | `node:sqlite` present in Node 26.7.0 (no flag, no warning), SQLite 3.53.4, FTS5 | yes |
-| Each task's tests at that task's state, code extracted from this document (3.1: 13, 3.2: 8, 3.3: 13 + 9, 3.4: 14, 3.5: 13, 3.6: 5, 3.7: 12 — all pass, 0 fail) | yes |
-| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 51 files, **390 tests, 390 pass** (M1 313 + 77) | yes |
+| Each task's tests at that task's state, code extracted from this document (3.1: 21, 3.2: 8, 3.3: 13 + 12, 3.4: 14, 3.5: 14, 3.6: 5, 3.7: 13 — all pass, 0 fail) | yes (approval amendments) |
+| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 52 files, **400 tests, 400 pass** (M1 313 + 87) | yes (approval amendments) |
+| Restart guard end to end: 3 clean stops, 5 real kill -9 crashes, then starts under `AIHUB_LAUNCHD=1` exit 0 with one log line; manual start exits 4; `--reset-restart-guard` recovers | yes |
+| Installed copy: install into a temp hub home copies the sources, the plist points into `<hub>/app/<hash>`, and `aihubd` started from the copy answers ping | yes |
 | Socket latency during a 100 k-line backlog: first ping 132–181 ms after spawn, max status latency 121–341 ms (341 ms only with 5000-line passes; 2000-line passes ≤ 140 ms) | yes |
 | Real `SQLITE_FULL` via `PRAGMA max_page_count` → read-only, failed batch rolled back, backlog ingested after room returns (this test found that `tx()` masked the original error when SQLite had already rolled back — fixed) | yes |
-| Crash harness at **200 trials per workload** (final code): ingest 200/200 consistent (199 killed mid-ingest, 95 s); aihubd 200/200 (189 mid-ingest, 84 s); reconcile 200/200 (200 mid-write, 88 s); ledger 200/200 (200 mid-write, 131 s); total 6 min 37 s | yes (scratch, background) |
+| Crash harness at **200 trials per workload** (fix-round code; the approval amendments do not change any write path, and the 5-trial harness was re-run on the amended code): ingest 200/200 consistent (199 killed mid-ingest, 95 s); aihubd 200/200 (189 mid-ingest, 84 s); reconcile 200/200 (200 mid-write, 88 s); ledger 200/200 (200 mid-write, 131 s); total 6 min 37 s | yes (scratch, background) |
 | Harness catches a real bug (offset committed in a separate transaction): 20-trial run fails on its first trial; a 5-trial run once missed it (probabilistic at the default count) | yes |
 | `plutil -lint` on the rendered plist | yes |
 | Swift tests | not re-run (M3 changes no Swift code) |
@@ -4025,30 +4501,28 @@ from this document task by task and run there.
 - **O7** Interfaces Q26: `records.at` stays `NOT NULL`; M4's documented fallback time (`toAdapterRecord`) is acceptable
   as long as M8/M9 never present it as a recorded time (their `NormalisedRecord.at` keeps `null`).
 
-## Questions for Nilay
+## Rulings (Nilay, 2026-11-13) — the former open questions
 
-- **Q1** OK to use an exclusive SQLite lock as the single-instance lock (D1) instead of a pid-file protocol?
-  *Recommendation: yes.*
-- **Q2** OK to add the `quarantine` table (D6) and to keep a ≤ 4 KiB sample of each bad spool line there?
-  *Recommendation: yes (the spool holds no secrets; D15 limits what valid lines store).*
-- **Q3** For the real launchd install: run the daemon from the repo checkout or from an installed copy (e.g.
-  `~/Library/Application Support/AIHub/app/`)? *Recommendation: an installed copy plus a pinned node path, decided
-  before the Task 3.7 Step 9 STOP; worktree checkouts are already refused.*
-- **Q4** Degraded thresholds (D11): volume thin < 10 GiB free, pinned-only < 2 GiB, read-only < 256 MiB; quota 80 / 95 %.
-  *Recommendation: accept these defaults; raise read-only to 1 GiB if the Mac's disk is often near full.*
-- **Q5** `synchronous=FULL` (D5) vs `NORMAL`. *Recommendation: keep FULL unless the M15 soak shows I/O load.*
-- **Q6** Spool and log growth: M3 never rotates or deletes (R1, R4). A rotation/archive policy needs your rules and an M2
-  protocol. *Recommendation: decide before M15; until then growth is reported in `status` (`lagBytes`) only.*
-- **Q7** launchd retry on persistent start failure (R9): keep `KeepAlive {SuccessfulExit:false}` (retries every 10 s)
-  or use `{Crashed:true}` (no retry after a clean error exit, but also none after an uncaught exception)?
-  *Recommendation: keep the current setting; start failures are rare and visible in `launchd.err.log`.*
+| # | Question | Ruling |
+|---|---|---|
+| Q1 | Exclusive SQLite lock as the single-instance lock (D1) | **Decided 2026-11-13 (recommendation adopted).** |
+| Q2 | `quarantine` table with ≤ 4 KiB samples (D6) | **Decided 2026-11-13 (recommendation adopted).** |
+| Q3 | Where the launchd agent runs from | **"Keep the installed-copy architecture for the daemon."** → D21, Task 3.7. |
+| Q4 | Degraded thresholds (D11) | **"Use the proposed configurable disk thresholds initially."** → defaults kept, configurable (D20). |
+| Q5 | `synchronous=FULL` vs `NORMAL` (D5) | **Decided 2026-11-13 (recommendation adopted):** keep FULL unless the M15 soak shows I/O load. |
+| Q6 | Spool and log growth | Spool and log rotation beyond the crash-loop and log-size caps **is decided before M15** (O2, O3). |
+| Q7 | launchd retry on persistent start failure | **"Prevent repeated daemon crashes from creating endless restart loops or excessive logs."** Overrides the earlier recommendation → D18 (restart guard), D19 (log cap). |
+| — | Real launchd install | **"Do not install the real background daemon or modify launchd yet."** → Task 3.7 Step 9 STOP. |
+| — | Disk images | **"Do not create or mount test disk images without separate approval."** → Task 3.5 Step 8 STOP. |
+| — | Temp cleanup | **"Allowed only for clearly identified, disposable lab paths after validation and a preview. Never bypass a security guard that denies deletion."** → Global Constraints. |
+| — | Data and configs | Synthetic data only; existing app and Companion configs stay unchanged → Global Constraints. |
 
 ## Fix round 1 (review `reviews/m3-plan-review.md`)
 
 | Finding | Status | Where |
 |---|---|---|
 | I1 lab-session exception blocked by the root guard | fixed | D10; `adapter.ts` (`mode`, `isLabCwd`), `reconciler.ts`; tests in `reconciler.test.ts`; contract §2 |
-| I2 thresholds on the wrong quantity | fixed (defaults → Q4) | D11; `disk.ts` (`nextMode` with quota + absolute free bytes); `disk.test.ts`; contract §4 |
+| I2 thresholds on the wrong quantity | fixed (defaults approved 2026-11-13) | D11; `disk.ts` (`nextMode` with quota + absolute free bytes); `disk.test.ts`; contract §4 |
 | I3 guard fails open on `realpath` error | fixed | `canonical.ts`, `adapter.ts` `overlapsRealStore`; ENOENT-under-symlink and ELOOP tests |
 | I4 logger throws → crash-loop | fixed | D16; `log.ts`, `ingest-service.ts`, `reconciler.ts`; `log.test.ts`; `logDropped` in status |
 | I5 disk-image run cannot show its purpose | fixed | Task 3.5 Step 8 (512 MiB image + `AIHUB_DISK_THRESHOLDS`, expected transitions); real `SQLITE_FULL` test (it found the masked-error bug in `tx()`) |
@@ -4057,17 +4531,32 @@ from this document task by task and run there.
 | Minor 1 case-sensitive lexical check | fixed | `canonical.ts` `isInside` (case-folded); test |
 | Minor 2 `homedir()` follows `$HOME` | fixed | `realStoreRoots` guards `homedir()` and `userInfo().homedir` |
 | Minor 3 unknown spool keys stored verbatim | fixed | D15; `spool-record.ts` projection; `unknownKeys` count; test |
-| Minor 4 launchd restart loop on exit 3 | fixed (exit 1 case → R9/Q7) | `main.ts` `AIHUB_LAUNCHD=1` → exit 0; plist env |
+| Minor 4 launchd restart loop on exit 3 | fixed (exit 1 case → restart guard D18, approval amendments) | `main.ts` `AIHUB_LAUNCHD=1` → exit 0; plist env |
 | Minor 5 `active` with `ended_at` set | fixed | reconciler `upSession` clears `ended_at` on revive; test |
 | Minor 6 `leases` lacks `heartbeat_at` | fixed | `schema.ts` + golden |
 | Minor 7 FULL vs NORMAL untested; last commit unchecked | fixed (documented + check) | `crash.test.ts` limit note; worker prints `c <offset>`, harness asserts stored ≥ last |
 | Minor 8 partial line + next line lost | documented | R2 |
 | Minor 9 re-install re-bootstraps | fixed | `installAgent` runs `launchctl print` first for an identical plist; test |
 | Minor 10 lexical `realDomain` | fixed | canonical, case-folded comparison (fails closed); test |
-| Minor 11 logs dir missing; worktree path | fixed | install creates `<hub>/logs`; real-domain install from `.claude/worktrees/` refused; test |
+| Minor 11 logs dir missing; worktree path | fixed; worktree part superseded | install creates `<hub>/logs`; the worktree refusal was replaced by the installed copy (D21, approval amendments): the checkout no longer runs |
 | Minor 12 stream parsed after too-large; client JSON throw | fixed | `rpc.ts` (stop parsing, destroy; also a > 1 MiB line inside one chunk — found while testing), `client.ts` `bad-reply`; tests |
 | Minor 13 leftover temp socket | documented | R10, comment in `rpc.ts` |
 | Minor 14 duplicated `SpoolRecordV1` / `spoolFile` | documented | O1 |
 | Minor 15 stale totals; no tsc step | fixed | "M1 baseline + N" everywhere; Global Constraints typecheck rule |
 | N1 (re-review) requests ≥ 2 MiB got EPIPE instead of `too-large` | fixed | `rpc.ts`: reply + half-close, discard the client's remaining bytes, destroy when the client ends or after 1 s; `rpc.test.ts` now sends 1 MiB + 10, 2 MiB and 8 MiB in one write and requires exactly one `too-large` reply and no client error |
 | Re-review observation: `freeHysteresis` ≤ 1 accepted by the test override | fixed | `parseThresholds` requires > 1; test |
+
+## Approval amendments (2026-11-13)
+
+Nilay approved M3 for implementation with the rulings above. Changes made to this plan for them, re-verified in scratch
+(see "Verified in scratch vs not"):
+
+| Ruling | Change |
+|---|---|
+| Installed-copy architecture | `launchd.ts` `installedCopy` + staging/rename copy into `<hub>/app/<hash>/`; plist runs the copy; CLI passes `sourceRoot`; the worktree refusal of fix round 1 is dropped because the checkout no longer runs; uninstall keeps copies (D21, Task 3.7, contract §5) |
+| No real install / no launchd change | Task 3.7 Step 9 STOP quotes the ruling; tests use temp dirs and a fake home only |
+| Bounded restarts + log cap | `restart-guard.ts` (5 unclean exits / 10 min → one log line, exit 0 under launchd, `run/restarts.json` `tripped`, `--reset-restart-guard`); configuration errors exit 0 under launchd; `log.ts` 10 MiB cap with a drop counter (D18, D19, Task 3.1, contract §0/§1) |
+| Configurable thresholds | `resolveThresholds`: `config/daemon.json` `diskThresholds` < `AIHUB_DISK_THRESHOLDS`; approved defaults unchanged (D20, Task 3.5, contract §4) |
+| No disk images | Task 3.5 Step 8 STOP quotes the ruling |
+| Temp cleanup, synthetic data, configs unchanged | Global Constraints |
+| D1, D5, D6 | marked "decided 2026-11-13 (recommendation adopted)"; rotation decided before M15 |
