@@ -4,6 +4,10 @@
 
 > **Status: PLAN ONLY.** M3 is not approved for implementation. Nilay reviews this plan first; nothing below is run
 > until he approves it.
+>
+> **Revision: fix round 1 (2026-11-13)** after the independent review (`reviews/m3-plan-review.md`: 0 Critical,
+> 7 Important, 15 Minor). All Important findings are fixed in this version; the "Fix round 1" section at the end maps
+> each finding to where it is handled.
 
 **Goal:** The `aihubd` daemon core: a single-instance process with a unix-socket RPC (`ping`, `status`), structured logs,
 the SQLite schema v1 with migrations and FTS5, a crash-safe spool ingester, a reconciler loop over the `Adapter`
@@ -12,10 +16,13 @@ agent install — all tested on synthetic data in temp hub homes.
 
 **Architecture:** `packages/daemon` (zero dependencies, Node built-ins only). `daemon.ts` owns the lifecycle: take the
 single-instance lock (an exclusive SQLite lock on `run/aihubd.lock`, released by the kernel on any exit, so no stale
-lock exists), start the components in order (db → disk → ingest → reconciler), then bind the RPC socket. Every DB
-write path commits its data and its source offset in one transaction, so a crash at any instant keeps a whole batch or
-none of it, and re-reading after a crash is harmless because event ids are primary keys. Nothing in M3 deletes a file:
-stale sockets are replaced by `rename(2)`, and uninstall moves the plist into the hub's `backups/`.
+lock exists), bind the RPC socket at once (so `ping`/`status` answer during startup and backlogs), then start the
+components in order (db → disk → ingest → reconciler); ingest runs in capped passes that yield to the event loop and
+the first reconcile tick is not awaited. Every DB write path commits its data and its source offset in one
+transaction, so a crash at any instant keeps a whole batch or none of it, and re-reading after a crash is harmless
+because event ids are primary keys. Logging never throws (a full disk drops log lines, it never crashes the daemon).
+Nothing in M3 deletes a file: stale sockets are replaced by `rename(2)`, and uninstall moves the plist into the hub's
+`backups/`.
 
 **Tech Stack:** Node 26.7 (type stripping, `node:test`, `node:sqlite` with SQLite 3.53.4 and FTS5, `node:net` unix
 sockets, `fs.statfsSync`), macOS `plutil` (lint only, read-only), launchd (only at an approval STOP).
@@ -23,8 +30,8 @@ sockets, `fs.statfsSync`), macOS `plutil` (lint only, read-only), launchd (only 
 **Spec:** `docs/superpowers/specs/2026-11-11-shared-ai-hub-design.md` (§4 architecture, §5 data and storage and quotas,
 §7.2 what is stored, §7.5 history gate, §8 failure handling, §11 guarantees) and the master plan M3 section
 (`docs/superpowers/plans/2026-11-11-shared-ai-hub-master-plan.md`). Spool format: M2 contract
-`m2-formats.md` §1 (draft v1, 2026-11-13, in the coordinator's shared notes `contracts/`). Published M3 contract:
-`contracts/m3-interfaces.md` (draft v1, same folder).
+`m2-formats.md` §1 (draft v2, 2026-11-13 — §1 unchanged since v1; in the coordinator's shared notes `contracts/`).
+Published M3 contract: `contracts/m3-interfaces.md` (draft v2, same folder).
 
 ## Global Constraints
 
@@ -44,36 +51,45 @@ sockets, `fs.statfsSync`), macOS `plutil` (lint only, read-only), launchd (only 
 - **No deletions.** Hub code in M3 never unlinks or truncates: the stale socket is replaced with `rename(2)`, the stale
   lock does not exist (kernel lock), the spool is never truncated or rotated, uninstall moves the plist to `backups/`.
 - The daemon never logs or stores raw command text, prompts, tool output or secrets. The spool already excludes them
-  (M2 decision 5); records from adapters are stored **metadata-only** (`text = NULL`) until M5 (spec §7.2).
+  (M2 decision 5) and the ingester stores only an allow-listed projection of the contract keys (D15); records from
+  adapters are stored **metadata-only** (`text = NULL`) until M5 (spec §7.2).
+- **Typecheck when available:** if M2 Part A3 has landed (`node_modules/.bin/tsc` exists), run
+  `node_modules/.bin/tsc --noEmit -p tsconfig.json` before every commit and fix type errors in M3 code first.
 - File writes during implementation use the Write/Edit tools. If a guard, hook or permission blocks a command: stop and
   report the exact command and message; never reword, relocate or work around it.
 - Every commit: Conventional Commits, explicit paths staged, message ends with
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. One commit per task minimum.
 - Spec §11: no task claims more than is guaranteed. 3.5's guarantee is "never deletes pinned data to free space; DB
-  writes stop at read-only" — measured with an injected free-space source, not a full disk.
+  writes stop at read-only" — measured with an injected free-space source and a real `SQLITE_FULL`
+  (`PRAGMA max_page_count`), not a full disk.
+- Test-count expectations below are written as "M1 baseline + N new" (M1 baseline = 313 Node tests). If M2 merges
+  first, the baseline is M1 + M2's count.
 
 ## Decisions (made in this plan; Nilay may overrule)
 
 | # | Decision | Why |
 |---|---|---|
 | D1 | Single-instance lock = exclusive SQLite lock (`PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE`) on `run/aihubd.lock`; pid file informational | Node has no `flock`; an fcntl lock is released by the kernel on kill -9, so there is no stale-lock takeover race and nothing to delete. Verified: 5 simultaneous starts → exactly one survives; kill -9 → next start succeeds |
-| D2 | Socket `run/aihubd.sock` in a 0700 dir, bound under a temp name, `chmod 0600`, then `rename(2)` onto the fixed path | A stale socket from a crash is replaced atomically, never unlinked; no window where the socket is world-accessible |
-| D3 | RPC = newline-delimited JSON `{"v":1,"id","method","params"}` → `{"v":1,"id","result"}` / `{"v":1,"id","error":{code,message}}`, 1 MiB request cap | Simple, testable with `nc -U`; M10's MCP server and the CLI reuse `client.ts` |
+| D2 | Socket `run/aihubd.sock` in a 0700 dir, bound under a temp name, `chmod 0600`, then `rename(2)` onto the fixed path; bound **right after the lock, before any component starts** | A stale socket from a crash is replaced atomically, never unlinked; no world-accessible window; `ping`/`status` answer while the DB opens and a backlog drains (`status` shows `{"state":"starting"}` per component not yet started) |
+| D3 | RPC = newline-delimited JSON `{"v":1,"id","method","params"}` → `{"v":1,"id","result"}` / `{"v":1,"id","error":{code,message}}`, 1 MiB request cap (one `too-large` error, then the connection closes) | Simple, testable with `nc -U`; M10's MCP server and the CLI reuse `client.ts`. Later methods may add error codes (interfaces Q27) |
 | D4 | Schema version = `PRAGMA user_version`; each migration in its own `BEGIN IMMEDIATE` transaction; DB newer than the code → refuse to open; migration 1 frozen by a golden SQL file | Downgrades never silently corrupt; a changed v1 fails the build |
-| D5 | `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000`, all tables `STRICT` | FULL makes a committed batch survive power loss (NORMAL only survives process crashes); STRICT catches type bugs |
+| D5 | `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000`, all tables `STRICT` | FULL makes a committed batch survive power loss (NORMAL only survives process crashes) — not testable with kill -9 (page cache survives), stated in 3.6; STRICT catches type bugs |
 | D6 | Extra table `quarantine` (not in the master-plan list) holding offset, length, reason, sha256 and a ≤ 4 KiB sample of each bad spool line | Spec §8: partial lines are "quarantined, counted"; the spool carries no secrets (M2 decision 5), so a sample is safe and helps debugging |
 | D7 | Spool offsets are byte offsets keyed by `spool:<file name>` plus the inode; a new inode or a file shorter than the offset → re-read from 0 (dedupe makes it safe) | The hook only appends; replacement is the only other case |
-| D8 | Session state from the spool: `SessionEnd` → `ended`, any other event → `active`, applied only when the event is not older than the session's latest activity | Out-of-order lines must not revive or end a session wrongly; M9.2 refines interruption per app |
+| D8 | Session state from the spool: `SessionEnd` → `ended`, any other event → `active`, applied only when the event is not older than the session's latest activity; reviving an ended session clears `ended_at` (spool and reconciler) | Out-of-order lines must not revive or end a session wrongly; M9.2 refines interruption per app |
 | D9 | Reconciler stores adapter records metadata-only (`text = NULL`, nothing in `records_fts`) | No content may be stored before M5 policy/taint/redaction (spec §7.2) |
-| D10 | Store-root guard refuses `~/.claude`, `~/.codex`, `~/.cursor`, `~/Library/Application Support/Cursor`, anything inside them, any parent of them, and any symlink resolving into them, while the 5.7 gate is closed; the lexical check runs before any file-system call | The real stores are never touched, not even stat'ed, by M3; M4 adds the lab-cwd exception inside its adapters |
-| D11 | Degraded modes on volume usage of the hub home: `thin` ≥ 80 %, `pinned-only` ≥ 95 %, `read-only` when free < 256 MiB or a write fails with ENOSPC/SQLITE_FULL; 2-point hysteresis; read-only exits at 2 × 256 MiB free | Master plan 3.5 thresholds; hysteresis avoids flapping. M3 has no snapshots, so `thin`/`pinned-only` only change `status` (M6 acts on them); `read-only` stops all DB writes (ingest, reconcile) — the spool keeps the events |
-| D12 | launchd label `local.aihub.aihubd`; `KeepAlive {SuccessfulExit:false}`, `RunAtLoad`, `ThrottleInterval 10`, `ProcessType Background`, `Umask 077`, `AIHUB_HOME` set explicitly | `local.` avoids implying a domain we do not own; restart on crash but not after a clean stop |
+| D10 | **Two-layer history gate.** (a) `Adapter.mode`: `'normal'` (default) adapters whose root overlaps `~/.claude`, `~/.codex`, `~/.cursor` or `~/Library/Application Support/Cursor` (for both `$HOME` and the account home; inside, equal, parent, or symlink into) are refused at reconciler construction while the 5.7 gate is closed; `'lab-only'` adapters may sit on a real root. (b) For a `'lab-only'` adapter the reconciler opens a session's records only if `sessionMeta().cwd` is a lab cwd (`isLabCwd`: lexically inside `~/Developer/aihub-lab` **and** canonical path inside the lab's canonical path), else the session is skipped unopened and counted (`notLab`); M4 adapters re-check inside `readRecords`. Root checks are case-folded and lexical first (a real store path is recognised before any file-system call); the canonical step resolves the nearest existing ancestor and **fails closed** on any error other than "missing" | Spec §7.5 lab-session exception (master plan 4.1, M6/M7/M9 lab runs) works through the M3 reconciler without M4 rewriting the guard (review I1, interfaces Q25); a `realpath` error can no longer open a real store (I3); APFS case-insensitivity handled (Minor 1); odd `$HOME` handled (Minor 2) |
+| D11 | **Degraded mode = worse of quota pressure and volume pressure.** Quota pressure (spec §5: thin ≥ 80 %, pinned-only ≥ 95 % of the snapshot quota) comes from M6 through `quotaUsage()` — 0 in M3. Volume pressure uses **absolute free bytes** on the hub home's volume: thin < 10 GiB, pinned-only < 2 GiB, read-only < 256 MiB or a write failing with ENOSPC/SQLITE_FULL. Hysteresis: quota 2 points, volume 10 %, read-only exits at 2 × 256 MiB | A normal, fairly full dev disk is not degraded (review I2: percent-of-volume would pin a 1 TB disk at 85 % used in `thin` forever). The byte defaults are proposals → Q4 |
+| D12 | launchd label `local.aihub.aihubd`; `KeepAlive {SuccessfulExit:false}`, `RunAtLoad`, `ThrottleInterval 10`, `ProcessType Background`, `Umask 077`, `AIHUB_HOME` and `AIHUB_LAUNCHD=1` set explicitly; under launchd "already running" exits 0 | `local.` avoids implying a domain we do not own; restart on crash, not after a clean stop, and not every 10 s because another instance holds the lock (Minor 4). A persistent start failure (exit 1) is still retried every 10 s — R9 |
 | D13 | The daemon's own paths (`run/`, socket, lock, pid, log, spool file, backups) live in `packages/daemon/src/daemon-paths.ts`, not in `packages/core/src/paths.ts` | M2 Part A1 edits `paths.ts`; keeping M3 out of it avoids a merge conflict. After M2 merges, `spoolFile` should come from core (open item O1) |
-| D14 | `Adapter.sessionMeta(sessionId)` takes the session id (the master plan writes `sessionMeta()`), and `readRecords` takes a `limit` | A per-session meta call is what the reconciler and the 4.1 cwd check need; the limit bounds a transaction |
+| D14 | `Adapter.sessionMeta(sessionId)` takes the session id (the master plan writes `sessionMeta()`), and `readRecords` takes a `limit` | Adopted by the interfaces draft (its Q28, closed) |
+| D15 | The ingester stores an **allow-listed projection** of the 16 contract keys (inside `session` only `app/sessionId/transcriptPath`, inside `hook` only `pid/durMs`); unknown keys are counted (`unknownKeys` in `status`), never stored | M2 decision 5 is enforced, not trusted: a content-bearing key added later (or by a bug) never reaches the DB (Minor 3) |
+| D16 | Logging never throws: a failed append is dropped and counted (`logDropped` in `status`); timer callbacks catch everything | On a real full disk the daemon degrades instead of crash-looping under launchd (review I4) |
+| D17 | Ingest runs in passes of ≤ 2000 lines, continuing on the next event-loop turn (`setImmediate`) while a backlog remains; the first pass and the first reconcile tick are not awaited by `start()` | A large backlog (downtime, inode reset, unrotated spool) never blocks `ping`/`status` past the client's 2 s timeout (review I7). Measured: first ping 157–181 ms after spawn, max status latency 140 ms during a 100 k-line backlog |
 
 ## Dependencies
 
-None new. Runtime: Node built-ins only (`node:sqlite`, `node:net`, `node:fs`, `node:crypto`, `node:zlib`,
+None new. Runtime: Node built-ins only (`node:sqlite`, `node:net`, `node:fs`, `node:os`, `node:crypto`, `node:zlib`,
 `node:child_process`). `node:sqlite` is available in Node 26.7.0 without a flag and without a warning; SQLite version
 3.53.4; FTS5 compiled in (checked 2026-11-13: `new DatabaseSync(':memory:').exec('create virtual table t using fts5(a)')`).
 System tool used read-only in one test: `/usr/bin/plutil -lint` (skipped if absent).
@@ -83,7 +99,7 @@ System tool used read-only in one test: `/usr/bin/plutil -lint` (skipped if abse
 | Gate | Where | Until approved |
 |---|---|---|
 | Implement M3 at all | whole plan | plan only |
-| Real small APFS disk image for the 3.5 full-disk run (`hdiutil create -size 64m …`, mount, fill to 95 % / 100 %, run the daemon with `AIHUB_HOME` on it) | Task 3.5 Step 8 | "not run, needs Nilay's approval" in the M3 report |
+| Real APFS disk-image run for 3.5 (`hdiutil create`, attach, fill, run `aihubd` with `AIHUB_HOME` on it and the `AIHUB_DISK_THRESHOLDS` test override) | Task 3.5 Step 8 | "not run, needs Nilay's approval" in the M3 report |
 | `aihub daemon install --approve` into the real `~/Library/LaunchAgents` (writes the plist and runs `launchctl bootstrap gui/<uid>`) and any `uninstall --approve` there (`launchctl bootout`) | Task 3.7 Step 9 | **STOP** — not run; tests use temp dirs and a fake home only |
 | Merging the M3 branch to `main` | after independent review | not merged |
 
@@ -92,26 +108,27 @@ System tool used read-only in one test: `/usr/bin/plutil -lint` (skipped if abse
 ```
 packages/daemon/src/
   daemon-paths.ts     # run dir, socket (≤ 103 bytes), lock, pid, log, spool file, backups — under the hub home
-  log.ts              # structured NDJSON logger (sync append, 0600)
+  log.ts              # structured NDJSON logger (sync append, 0600, never throws, counts dropped lines)
   lock.ts             # single-instance lock (exclusive SQLite lock) + pid file
   rpc.ts              # NDJSON RPC protocol, request handling, 0600 socket listener (rename into place)
   client.ts           # rpcCall(socket, method, params, timeout)
-  daemon.ts           # lifecycle: lock → components → socket; ping/status; stop in reverse
+  daemon.ts           # lifecycle: lock → socket → components; ping/status; stop in reverse
   main.ts             # `aihubd` entry point (exit 0 / 1 / 3)
   schema.ts           # MIGRATIONS (v1 SQL), SCHEMA_VERSION
-  db.ts               # openDb (WAL, FULL, FK, busy timeout), migrate, tx, schemaSql
-  spool-record.ts     # M2 spool record v1 validation
-  ingest.ts           # ingestSpool: CRC verify, quarantine, dedupe, transactional offsets
-  ingest-service.ts   # periodic ingest component
-  adapter.ts          # Adapter interface, store-root guard, StubAdapter
-  reconciler.ts       # reconciler component (30 s + on start), idle/interrupted marking
-  disk.ts             # free-space source, nextMode, disk monitor component
+  db.ts               # openDb (WAL, FULL, FK, busy timeout), migrate, tx (safe rollback), schemaSql
+  spool-record.ts     # M2 spool record v1 validation + allow-listed projection
+  ingest.ts           # ingestSpool: CRC verify, quarantine, dedupe, transactional offsets, capped passes
+  ingest-service.ts   # periodic ingest component (drains backlogs in yielding passes)
+  canonical.ts        # canonicalPath (nearest existing ancestor, fail closed), case-folded isInside
+  adapter.ts          # Adapter interface (+ mode), store-root guard, isLabCwd, StubAdapter
+  reconciler.ts       # reconciler component (30 s + on start), lab-only session check, idle/interrupted marking
+  disk.ts             # free-space source, quota+volume nextMode, disk monitor, AIHUB_DISK_THRESHOLDS parser
   services.ts         # hubComponents(): db → disk → ingest → reconciler
   launchd.ts          # plist render, approval-gated install/uninstall logic
 packages/daemon/test/
   helpers.ts  spool-fixtures.ts  crash-worker.ts  fixtures/schema-v1.sql
-  rpc.test.ts daemon.test.ts db.test.ts ingest.test.ts daemon-ingest.test.ts reconciler.test.ts disk.test.ts
-  crash.test.ts launchd.test.ts
+  rpc.test.ts daemon.test.ts log.test.ts db.test.ts ingest.test.ts daemon-ingest.test.ts reconciler.test.ts
+  disk.test.ts crash.test.ts launchd.test.ts
 packages/cli/src/main.ts            # `aihub daemon install|uninstall [--approve] [--launch-agents-dir DIR]`
 packages/cli/test/daemon-cli.test.ts
 ```
@@ -124,7 +141,7 @@ No existing file is modified. `scripts/check.sh` already discovers every `*.test
 
 **Files:**
 - Create: `packages/daemon/src/daemon-paths.ts`, `log.ts`, `lock.ts`, `rpc.ts`, `client.ts`, `daemon.ts`, `main.ts`
-- Test: `packages/daemon/test/helpers.ts`, `packages/daemon/test/rpc.test.ts`, `packages/daemon/test/daemon.test.ts`
+- Test: `packages/daemon/test/helpers.ts`, `rpc.test.ts`, `daemon.test.ts`, `log.test.ts` (first version; Task 3.3 adds one test)
 
 **Interfaces:**
 - Consumes: `hubHome(env)`, `hubPaths(home)`, `HubPaths` from `packages/core/src/paths.ts`.
@@ -132,15 +149,18 @@ No existing file is modified. `scripts/check.sh` already discovers every `*.test
   - `daemonPaths(home: string): DaemonPaths` — `HubPaths` plus `run`, `socket` (`<home>/run/aihubd.sock`), `lockFile`,
     `pidFile`, `logFile` (`<home>/logs/aihubd.log`), `spoolFile` (`<home>/spool/events.ndjson`), `backups`; throws if
     the socket path exceeds `MAX_SOCKET_PATH_BYTES = 103`.
-  - `createLogger(file, now?): Logger` with `log(level, msg, fields?)`; `nullLogger`.
+  - `createLogger(file, now?): Logger` with `log(level, msg, fields?)` (never throws) and `dropped(): number`; `nullLogger`.
   - `acquireLock(lockFile, pidFile, runDir): DaemonLock` (throws `AlreadyRunningError`).
   - `handleLine(line, handlers): Promise<string>`, `listenRpc(socketPath, runDir, handlers): Promise<Server>`,
     `RpcError(code, message)`, `RPC_VERSION = 1`, `MAX_REQUEST_BYTES`.
-  - `rpcCall(socketPath, method, params?, timeoutMs?): Promise<unknown>` (rejects with `RpcCallError{code}`).
+  - `rpcCall(socketPath, method, params?, timeoutMs?): Promise<unknown>` (rejects with `RpcCallError{code}`; codes
+    include `timeout`, `bad-reply`, errno names).
   - `startDaemon({home, now?, components?}): Promise<DaemonHandle>`; `DaemonComponent {name, start, stop, status}`;
-    `DaemonContext {paths, log, now}`; `DAEMON_VERSION`.
-  - `aihubd` = `node packages/daemon/src/main.ts`; exit 0 after SIGTERM/SIGINT, 3 if already running, 1 on start failure.
-  - Test helpers: `tempHome()`, `spawnDaemon(home)`, `waitForPing(socket)`, `waitFor(cond)`.
+    `DaemonContext {paths, log, now}`; `DAEMON_VERSION`. `status` = `{version, pid, state: starting|running|stopping,
+    startedAt, uptimeMs, home, logDropped, components}`.
+  - `aihubd` = `node packages/daemon/src/main.ts`; exit 0 after SIGTERM/SIGINT, 3 if already running (0 under launchd,
+    `AIHUB_LAUNCHD=1`), 1 on start failure.
+  - Test helpers: `tempHome()`, `spawnDaemon(home)`, `waitForPing(socket)`, `waitFor(cond)`, `MAIN`.
 
 - [ ] **Step 1: Write the test helpers**
 
@@ -202,8 +222,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { handleLine, listenRpc, RpcError } from '../src/rpc.ts';
-import { rpcCall } from '../src/client.ts';
+import { connect, createServer } from 'node:net';
+import { handleLine, listenRpc, MAX_REQUEST_BYTES, RpcError } from '../src/rpc.ts';
+import { rpcCall, RpcCallError } from '../src/client.ts';
 import { tempHome } from './helpers.ts';
 
 const handlers = {
@@ -246,6 +267,40 @@ test('listenRpc: socket 0600 in a 0700 dir, replaces a stale socket file, answer
     assert.ok(statSync(sock).isSocket());
     assert.equal(statSync(run).mode & 0o777, 0o700);
     assert.deepEqual(await rpcCall(sock, 'echo', { b: 2 }), { got: { b: 2 } });
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('a too-large request gets one too-large error and the connection is closed; later bytes are ignored', async () => {
+  const run = join(tempHome(), 'run');
+  const sock = join(run, 'aihubd.sock');
+  const server = await listenRpc(sock, run, handlers);
+  try {
+    const replies = await new Promise<string>((resolve) => {
+      const c = connect(sock);
+      let out = '';
+      c.setEncoding('utf8');
+      c.on('data', (d: string) => { out += d; });
+      c.on('close', () => resolve(out));
+      c.on('error', () => resolve(out));
+      c.write('x'.repeat(MAX_REQUEST_BYTES + 10));
+      c.write('\n{"v":1,"id":2,"method":"echo"}\n');
+    });
+    const lines = replies.trim().split('\n');
+    assert.equal(lines.length, 1);
+    assert.equal(JSON.parse(lines[0]).error.code, 'too-large');
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test('client: a reply that is not JSON rejects with bad-reply instead of throwing', async () => {
+  const sock = join(tempHome(), 'bad.sock');
+  const server = createServer((c) => c.on('data', () => c.end('not json\n')));
+  await new Promise<void>((r) => server.listen(sock, r));
+  try {
+    await assert.rejects(rpcCall(sock, 'ping'), (e: unknown) => e instanceof RpcCallError && e.code === 'bad-reply');
   } finally {
     await new Promise((r) => server.close(r));
   }
@@ -333,12 +388,41 @@ test('aihubd: five simultaneous starts → exactly one keeps running', async () 
 });
 ```
 
-- [ ] **Step 4: Run the tests to verify they fail**
+- [ ] **Step 4: Write the failing logger tests**
 
-Run: `node --test packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts`
-Expected: FAIL — `ERR_MODULE_NOT_FOUND` for `../src/rpc.ts` / `../src/client.ts`.
+**File: `packages/daemon/test/log.test.ts`**
 
-- [ ] **Step 5: Implement the paths, logger and lock**
+```ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { createLogger } from '../src/log.ts';
+import { tempHome } from './helpers.ts';
+
+test('logger writes one JSON object per line with level, msg, pid and fields', () => {
+  const file = join(tempHome(), 'logs', 'aihubd.log');
+  const log = createLogger(file, () => 0);
+  log.log('info', 'hello', { n: 1 });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { at: '1970-01-01T00:00:00.000Z', level: 'info', msg: 'hello', pid: process.pid, n: 1 });
+  assert.equal(log.dropped(), 0);
+});
+
+test('an unwritable log never throws: the line is dropped and counted (stand-in for ENOSPC)', () => {
+  const dir = join(tempHome(), 'logs', 'aihubd.log');
+  mkdirSync(dir, { recursive: true });               // the log path is a directory → EISDIR on every append
+  const log = createLogger(dir);
+  assert.doesNotThrow(() => log.log('error', 'disk mode', { to: 'read-only' }));
+  assert.equal(log.dropped(), 1);
+});
+```
+
+- [ ] **Step 5: Run the tests to verify they fail**
+
+Run: `node --test packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts`
+Expected: FAIL — `ERR_MODULE_NOT_FOUND` for `../src/rpc.ts` / `../src/client.ts` / `../src/log.ts`.
+
+- [ ] **Step 6: Implement the paths, logger and lock**
 
 **File: `packages/daemon/src/daemon-paths.ts`**
 
@@ -375,24 +459,32 @@ export function daemonPaths(home: string): DaemonPaths {
 ```ts
 // packages/daemon/src/log.ts — structured logs: one JSON object per line, appended synchronously (a crash loses nothing
 // already logged). Callers log ids, counts and reasons only — never spool payloads, record text or secrets.
+// Logging never throws: on a full disk (or any write error) the line is dropped and counted, so a failing log can
+// never crash the daemon (spec §8 "disk full → degraded", not "crash-loop").
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 export type LogFields = Record<string, string | number | boolean | null>;
-export interface Logger { log(level: LogLevel, msg: string, fields?: LogFields): void }
+export interface Logger { log(level: LogLevel, msg: string, fields?: LogFields): void; dropped(): number }
 
 export function createLogger(file: string, now: () => number = Date.now): Logger {
-  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  let dropped = 0;
+  try { mkdirSync(dirname(file), { recursive: true, mode: 0o700 }); } catch { /* counted on first write */ }
   return {
     log(level, msg, fields = {}) {
-      const line = JSON.stringify({ at: new Date(now()).toISOString(), level, msg, pid: process.pid, ...fields });
-      appendFileSync(file, line + '\n', { mode: 0o600 });
+      try {
+        const line = JSON.stringify({ at: new Date(now()).toISOString(), level, msg, pid: process.pid, ...fields });
+        appendFileSync(file, line + '\n', { mode: 0o600 });
+      } catch {
+        dropped++;
+      }
     },
+    dropped: () => dropped,
   };
 }
 
-export const nullLogger: Logger = { log() {} };
+export const nullLogger: Logger = { log() {}, dropped: () => 0 };
 ```
 
 **File: `packages/daemon/src/lock.ts`**
@@ -432,7 +524,7 @@ export function acquireLock(lockFile: string, pidFile: string, runDir: string): 
 }
 ```
 
-- [ ] **Step 6: Implement the RPC protocol, listener and client**
+- [ ] **Step 7: Implement the RPC protocol, listener and client**
 
 **File: `packages/daemon/src/rpc.ts`**
 
@@ -442,6 +534,8 @@ export function acquireLock(lockFile: string, pidFile: string, runDir: string): 
 // Response: {"v":1,"id":<same>,"result":{...}}\n  or  {"v":1,"id":<same|null>,"error":{"code":"...","message":"..."}}\n
 // The socket is bound under a fresh temporary name inside the 0700 run dir, chmod 0600, then renamed onto the fixed
 // path, so a stale socket left by a crash is replaced atomically (never unlinked) and no client ever sees a 0755 socket.
+// Known leftover: a crash between listen() and rename() leaves one `aihubd.<pid>.<ms>.sock` in run/ (never removed,
+// no-deletion rule); it is inert.
 import { chmodSync, mkdirSync, renameSync } from 'node:fs';
 import { createServer } from 'node:net';
 import type { Server, Socket } from 'node:net';
@@ -487,21 +581,27 @@ export async function handleLine(line: string, handlers: Record<string, RpcHandl
 function serveConnection(sock: Socket, handlers: Record<string, RpcHandler>): void {
   let buf = '';
   let chain = Promise.resolve();
+  let closed = false;
+  // one too-large error, then the connection is closed and the rest of the stream is ignored
+  const tooLarge = () => {
+    buf = '';
+    closed = true;
+    chain = chain.then(() => { sock.end(errorResponse(null, 'too-large', `request over ${MAX_REQUEST_BYTES} bytes`), () => sock.destroy()); });
+  };
   sock.setEncoding('utf8');
   sock.on('error', () => sock.destroy());
   sock.on('data', (chunk: string) => {
+    if (closed) return;
     buf += chunk;
     let nl: number;
     while ((nl = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, nl);
       buf = buf.slice(nl + 1);
+      if (Buffer.byteLength(line) > MAX_REQUEST_BYTES) { tooLarge(); return; }
       if (line.trim() === '') continue;
       chain = chain.then(async () => { if (!sock.destroyed) sock.write(await handleLine(line, handlers)); });
     }
-    if (Buffer.byteLength(buf) > MAX_REQUEST_BYTES) {
-      buf = '';
-      chain = chain.then(() => { sock.end(errorResponse(null, 'too-large', `request over ${MAX_REQUEST_BYTES} bytes`)); });
-    }
+    if (Buffer.byteLength(buf) > MAX_REQUEST_BYTES) tooLarge();
   });
 }
 
@@ -546,7 +646,8 @@ export function rpcCall(socketPath: string, method: string, params: Record<strin
       if (nl < 0) return;
       clearTimeout(timer);
       sock.end();
-      const res = JSON.parse(buf.slice(0, nl)) as { result?: unknown; error?: { code: string; message: string } };
+      let res: { result?: unknown; error?: { code: string; message: string } };
+      try { res = JSON.parse(buf.slice(0, nl)); } catch { reject(new RpcCallError('bad-reply', 'reply is not JSON')); return; }
       if (res.error) reject(new RpcCallError(res.error.code, res.error.message));
       else resolve(res.result);
     });
@@ -554,13 +655,16 @@ export function rpcCall(socketPath: string, method: string, params: Record<strin
 }
 ```
 
-- [ ] **Step 7: Implement the daemon lifecycle and entry point**
+- [ ] **Step 8: Implement the daemon lifecycle and entry point**
 
 **File: `packages/daemon/src/daemon.ts`**
 
 ```ts
-// packages/daemon/src/daemon.ts — aihubd lifecycle: lock → components → RPC socket; stop in reverse order.
-// Components (DB, ingester, reconciler, disk monitor) are created by a factory that runs only after the lock is held.
+// packages/daemon/src/daemon.ts — aihubd lifecycle: lock → RPC socket → components; stop in reverse.
+// The socket is bound right after the lock, before any component starts, so `ping`/`status` answer while the DB opens
+// and a backlog is ingested (`status` shows such components as {"state":"starting"}). Components are created by a
+// factory that runs only after the lock is held; their start() must not block for long (ingest and reconcile defer
+// their first pass).
 import type { Server } from 'node:net';
 import { acquireLock } from './lock.ts';
 import type { DaemonLock } from './lock.ts';
@@ -593,13 +697,16 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const lock: DaemonLock = acquireLock(paths.lockFile, paths.pidFile, paths.run);   // throws AlreadyRunningError
   const log = createLogger(paths.logFile, now);
   const startedAt = now();
-  const started: DaemonComponent[] = [];
+  let planned: DaemonComponent[] = [];
+  const started = new Set<DaemonComponent>();
   let server: Server | null = null;
+  let state: 'starting' | 'running' | 'stopping' = 'starting';
 
   const status = (): Record<string, unknown> => {
     const components: Record<string, unknown> = {};
-    for (const c of started) components[c.name] = c.status();
-    return { version: DAEMON_VERSION, pid: process.pid, startedAt, uptimeMs: now() - startedAt, home: paths.home, components };
+    for (const c of planned) components[c.name] = started.has(c) ? c.status() : { state: 'starting' };
+    return { version: DAEMON_VERSION, pid: process.pid, state, startedAt, uptimeMs: now() - startedAt, home: paths.home,
+      logDropped: log.dropped(), components };
   };
   const handlers: Record<string, RpcHandler> = {
     ping: () => ({ pong: true, pid: process.pid, at: now() }),
@@ -609,8 +716,10 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   let stopping: Promise<void> | null = null;
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
+      state = 'stopping';
       if (server) await new Promise<void>((r) => server!.close(() => r()));
-      for (const c of [...started].reverse()) {
+      for (const c of [...planned].reverse()) {
+        if (!started.has(c)) continue;
         try { await c.stop(); } catch (e) { log.log('error', 'component stop failed', { component: c.name, error: (e as Error).message }); }
       }
       log.log('info', 'stopped', {});
@@ -620,16 +729,18 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   };
 
   try {
-    for (const c of opts.components?.({ paths, log, now }) ?? []) {
-      await c.start();
-      started.push(c);
-    }
     server = await listenRpc(paths.socket, paths.run, handlers);
+    planned = opts.components?.({ paths, log, now }) ?? [];
+    for (const c of planned) {
+      await c.start();
+      started.add(c);
+    }
   } catch (e) {
     log.log('error', 'start failed', { error: (e as Error).message });
     await stop();
     throw e;
   }
+  state = 'running';
   log.log('info', 'started', { version: DAEMON_VERSION, socket: paths.socket });
   return { paths, status, stop };
 }
@@ -639,6 +750,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
 
 ```ts
 // packages/daemon/src/main.ts — `aihubd` entry point. Exit codes: 0 stopped by signal, 3 already running, 1 start failure.
+// Under launchd (AIHUB_LAUNCHD=1, set by the plist) "already running" exits 0, so KeepAlive {SuccessfulExit:false}
+// does not restart it every 10 s.
 import { hubHome } from '../../core/src/paths.ts';
 import { startDaemon } from './daemon.ts';
 import { AlreadyRunningError } from './lock.ts';
@@ -650,26 +763,29 @@ try {
   process.on('SIGINT', shutdown);
   process.stdout.write(`aihubd ready ${d.paths.socket}\n`);
 } catch (e) {
-  if (e instanceof AlreadyRunningError) { process.stderr.write(`aihubd: ${e.message}\n`); process.exit(3); }
+  if (e instanceof AlreadyRunningError) {
+    process.stderr.write(`aihubd: ${e.message}\n`);
+    process.exit(process.env.AIHUB_LAUNCHD === '1' ? 0 : 3);
+  }
   process.stderr.write(`aihubd: start failed: ${(e as Error).message}\n`);
   process.exit(1);
 }
 ```
 
-- [ ] **Step 8: Run the tests to verify they pass**
+- [ ] **Step 9: Run the tests to verify they pass**
 
-Run: `node --test packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts`
-Expected: `ℹ pass 9`, `ℹ fail 0`.
+Run: `node --test packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts`
+Expected: `ℹ pass 13`, `ℹ fail 0`.
 
-- [ ] **Step 9: Run the whole check**
+- [ ] **Step 10: Run the whole check**
 
 Run: `npm run test:node`
-Expected: all Node tests pass (M1 baseline 313 + 9 = 322), exit 0.
+Expected: exit 0; M1 baseline + 13 Node tests.
 
-- [ ] **Step 10: Commit**
+- [ ] **Step 11: Commit**
 
 ```bash
-git add packages/daemon/src/daemon-paths.ts packages/daemon/src/log.ts packages/daemon/src/lock.ts packages/daemon/src/rpc.ts packages/daemon/src/client.ts packages/daemon/src/daemon.ts packages/daemon/src/main.ts packages/daemon/test/helpers.ts packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts
+git add packages/daemon/src/daemon-paths.ts packages/daemon/src/log.ts packages/daemon/src/lock.ts packages/daemon/src/rpc.ts packages/daemon/src/client.ts packages/daemon/src/daemon.ts packages/daemon/src/main.ts packages/daemon/test/helpers.ts packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts
 git commit -m "feat(daemon): aihubd with single-instance lock, 0600 unix-socket RPC (ping, status) and structured logs
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
@@ -688,10 +804,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Produces:
   - `MIGRATIONS: readonly Migration[]` (`{version, sql}`), `SCHEMA_VERSION = 1`.
   - `openDb(file, migrations?): DatabaseSync` (creates the dir 0700, WAL, `synchronous=FULL`, FK on, busy 5 s, migrates).
-  - `migrate(db, migrations?): {from, to}`; `userVersion(db)`; `tx(db, fn)` (`BEGIN IMMEDIATE` … `COMMIT`/`ROLLBACK`);
-    `schemaSql(db)` (creation-ordered schema text, FTS shadow tables excluded); `SchemaTooNewError`.
+  - `migrate(db, migrations?): {from, to}`; `userVersion(db)`; `tx(db, fn)` (`BEGIN IMMEDIATE` … `COMMIT`; on error a
+    `ROLLBACK` only if a transaction is still open, so SQLite's own rollback on `SQLITE_FULL` does not mask the original
+    error — found by the real-`SQLITE_FULL` test in 3.5); `schemaSql(db)`; `SchemaTooNewError`.
   - Tables (columns in the contract `m3-interfaces.md` §3): `sessions`, `events`, `records`, `records_fts` (+ triggers
-    `records_ai/ad/au`), `snapshots`, `tasks`, `items`, `leases`, `audit`, `ingest_offsets`, `quarantine`.
+    `records_ai/ad/au`), `snapshots`, `tasks`, `items`, `leases` (with `heartbeat_at`, matching M2 lease v1), `audit`,
+    `ingest_offsets`, `quarantine`.
 
 - [ ] **Step 1: Write the failing DB tests**
 
@@ -921,6 +1039,7 @@ CREATE TABLE leases (
   app TEXT NOT NULL,
   session_id TEXT NOT NULL,
   acquired_at INTEGER NOT NULL,
+  heartbeat_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 ) STRICT;
 
@@ -989,7 +1108,7 @@ export function migrate(db: DatabaseSync, migrations: readonly Migration[] = MIG
       db.exec(`PRAGMA user_version = ${m.version}`);
       db.exec('COMMIT');
     } catch (e) {
-      db.exec('ROLLBACK');
+      rollbackQuietly(db);
       throw e;
     }
   }
@@ -1004,6 +1123,13 @@ export function openDb(file: string, migrations: readonly Migration[] = MIGRATIO
   return db;
 }
 
+/** Roll back if a transaction is still open. SQLite rolls back by itself on some errors (e.g. SQLITE_FULL); an
+ *  unconditional ROLLBACK would then throw "no transaction is active" and hide the original error. */
+function rollbackQuietly(db: DatabaseSync): void {
+  if (db.isTransaction) { try { db.exec('ROLLBACK'); } catch { /* the original error is what matters */ } }
+}
+
+/** One write transaction. Never `await` inside `fn` (the connection is shared; see plan R5). */
 export function tx<T>(db: DatabaseSync, fn: () => T): T {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -1011,7 +1137,7 @@ export function tx<T>(db: DatabaseSync, fn: () => T): T {
     db.exec('COMMIT');
     return r;
   } catch (e) {
-    db.exec('ROLLBACK');
+    rollbackQuietly(db);
     throw e;
   }
 }
@@ -1121,6 +1247,7 @@ CREATE TABLE leases (
   app TEXT NOT NULL,
   session_id TEXT NOT NULL,
   acquired_at INTEGER NOT NULL,
+  heartbeat_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 ) STRICT;
 CREATE TABLE audit (
@@ -1159,7 +1286,7 @@ Expected: `ℹ pass 8`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0 (322 + 8 = 330 Node tests).
+Expected: exit 0; M1 baseline + 21.
 
 - [ ] **Step 8: Commit**
 
@@ -1176,26 +1303,27 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Files:**
 - Create: `packages/daemon/src/spool-record.ts`, `ingest.ts`, `ingest-service.ts`, `services.ts`
-- Modify: `packages/daemon/src/main.ts` (start the components)
-- Test: `packages/daemon/test/spool-fixtures.ts`, `packages/daemon/test/ingest.test.ts`, `packages/daemon/test/daemon-ingest.test.ts`
+- Modify: `packages/daemon/src/main.ts` (start the components), `packages/daemon/test/log.test.ts` (add the ingest-error test)
+- Test: `packages/daemon/test/spool-fixtures.ts`, `ingest.test.ts`, `daemon-ingest.test.ts`
 
 **Interfaces:**
 - Consumes: `decodeFrame`, `encodeFrame` (`packages/core/src/frame.ts`); `eventId` (`ids.ts`); `isApp`, `App`
   (`types.ts`); `openDb`, `tx` (Task 3.2); `DaemonComponent`, `DaemonContext`, `startDaemon` (Task 3.1).
 - Produces:
-  - `checkSpoolRecord(obj): {ok:true, record: SpoolRecordV1} | {ok:false, reason:'unknown-version'|'bad-schema', field}`.
-  - `ingestSpool(db, file, {batchLines?=1000, maxLineBytes?=1 MiB, readBytes?=4 MiB, now?}): IngestStats`
-    (`{lines, inserted, duplicates, quarantined, offset, size, reset}`); `spoolSource(file)` = `spool:<basename>`;
-    quarantine reasons `truncated | bad-crc | bad-json | not-object | unknown-version | bad-schema | too-long`.
-  - `createIngestService({db, file, log, intervalMs?=1000, canWrite?, onWriteError?})` → component `ingest` with
-    `runOnce(): IngestStats | null`.
+  - `checkSpoolRecord(obj): {ok:true, record: SpoolRecordV1, unknownKeys: string[]} | {ok:false, reason:'unknown-version'|'bad-schema', field}`;
+    `record` is the allow-listed projection (D15); `SPOOL_KEYS`.
+  - `ingestSpool(db, file, {batchLines?=1000, maxLineBytes?=1 MiB, readBytes?=4 MiB, maxLines?, now?, onCommit?}): IngestStats`
+    (`{lines, inserted, duplicates, quarantined, offset, size, reset, more, unknownKeys}`); `spoolSource(file)` =
+    `spool:<basename>`; quarantine reasons `truncated | bad-crc | bad-json | not-object | unknown-version | bad-schema | too-long`.
+  - `createIngestService({db, file, log, intervalMs?=1000, maxLinesPerPass?=2000, canWrite?, onWriteError?})` →
+    component `ingest` with `runOnce(): IngestStats | null` (never throws).
   - `hubComponents(opts?)` → component factory for `startDaemon` (this task: `db`, `ingest`).
-  - Status (`status` RPC): `components.db = {schemaVersion, file}`, `components.ingest = {inserted, duplicates,
-    quarantined, passes, skippedReadOnly, errors, offset, lagBytes, lastPassAt}`.
+  - Status: `components.db = {schemaVersion, file}`, `components.ingest = {inserted, duplicates, quarantined,
+    unknownKeys, passes, skippedReadOnly, errors, offset, lagBytes, backlog, lastPassAt}`.
 
-Spool format: M2 contract `m2-formats.md` §1, draft v1 (`HubEvent` + `decision`, `reason`, `paths`, `clone`, `flags`,
-`hook`). Required keys are type-checked; unknown extra keys are tolerated and kept in `events.payload`; `v ≠ 1` is
-quarantined (`unknown-version`) with its sample, never dropped silently.
+Spool format: M2 contract `m2-formats.md` §1 (draft v2; §1 unchanged since v1): `HubEvent` + `decision`, `reason`,
+`paths`, `clone`, `flags`, `hook`. Required keys are type-checked; unknown extra keys are counted and not stored;
+`v ≠ 1` is quarantined (`unknown-version`) with its sample, never dropped silently.
 
 - [ ] **Step 1: Write the synthetic spool fixtures**
 
@@ -1203,6 +1331,7 @@ quarantined (`unknown-version`) with its sample, never dropped silently.
 
 ```ts
 // packages/daemon/test/spool-fixtures.ts — synthetic spool lines in the M2 spool record v1 shape (fake data only).
+// Task 3.6 adds a deterministic stub adapter for the crash harness.
 import { encodeFrame } from '../../core/src/frame.ts';
 import { eventId } from '../../core/src/ids.ts';
 import type { App } from '../../core/src/types.ts';
@@ -1223,10 +1352,11 @@ export function spoolRecord(e: FakeEvent): Record<string, unknown> {
 
 export const spoolLine = (e: FakeEvent): string => encodeFrame(spoolRecord(e));
 export const idOf = (e: FakeEvent): string => spoolRecord(e).id as string;
+
 ```
 
 - [ ] **Step 2: Write the failing ingester tests** (truncated tail, duplicates ×3, out-of-order timestamps, 100 k lines,
-every quarantine reason, replaced file, too-long line)
+every quarantine reason, replaced file, too-long line, allow-listed payload, capped passes)
 
 **File: `packages/daemon/test/ingest.test.ts`**
 
@@ -1269,7 +1399,7 @@ test('checkSpoolRecord: accepts the M2 v1 record, rejects each broken required f
 
 test('missing spool file: nothing ingested, no error', () => {
   const { file, db } = setup();
-  assert.deepEqual(ingestSpool(db, file), { lines: 0, inserted: 0, duplicates: 0, quarantined: 0, offset: 0, size: 0, reset: false });
+  assert.deepEqual(ingestSpool(db, file), { lines: 0, inserted: 0, duplicates: 0, quarantined: 0, offset: 0, size: 0, reset: false, more: false, unknownKeys: 0 });
 });
 
 test('valid lines are ingested once; offset ends at the file size; a second pass reads nothing', () => {
@@ -1398,6 +1528,34 @@ test('100 k lines with corrupt lines and duplicates mixed in: exact counts, one 
   assert.equal((db.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check, 'ok');
   console.log(`# 100k lines ingested in ${ms} ms`);
 });
+
+test('unknown keys are counted and NOT stored: the payload is an allow-listed projection of the contract keys', () => {
+  const { file, db } = setup();
+  const rec = { ...spoolRecord({ seq: 1 }), command: 'LAB_CANARY_SHOULD_NOT_BE_STORED',
+    session: { app: 'claude', sessionId: 'fake-session-1', transcriptPath: null, prompt: 'LAB_CANARY_NESTED' } };
+  writeFileSync(file, encodeFrame(rec));
+  const s = ingestSpool(db, file);
+  assert.equal(s.inserted, 1);
+  assert.equal(s.unknownKeys, 1);
+  const payload = (db.prepare('SELECT payload FROM events').get() as { payload: string }).payload;
+  assert.doesNotMatch(payload, /LAB_CANARY/);
+  assert.deepEqual(JSON.parse(payload), spoolRecord({ seq: 1 }));
+});
+
+test('maxLines caps one pass at a commit boundary and reports more; the next pass continues exactly there', () => {
+  const { file, db } = setup();
+  writeFileSync(file, Array.from({ length: 25 }, (_, i) => spoolLine({ seq: i })).join(''));
+  const commits: number[] = [];
+  const a = ingestSpool(db, file, { maxLines: 10, batchLines: 4, onCommit: (o) => commits.push(o) });
+  assert.equal(a.lines, 10);
+  assert.equal(a.more, true);
+  assert.equal(commits.length, 3, 'batches of 4, 4, then 2 at the cap');
+  assert.equal(commits[commits.length - 1], a.offset);
+  const b = ingestSpool(db, file, { maxLines: 10 });
+  const c = ingestSpool(db, file, { maxLines: 10 });
+  assert.deepEqual([b.inserted, b.more, c.inserted, c.more], [10, true, 5, false]);
+  assert.equal((db.prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n, 25);
+});
 ```
 
 - [ ] **Step 3: Run them to verify they fail**
@@ -1411,8 +1569,8 @@ Expected: FAIL — `ERR_MODULE_NOT_FOUND` for `../src/ingest.ts`.
 
 ```ts
 // packages/daemon/src/spool-record.ts — validation of one decoded spool line against the M2 spool record v1
-// (NOTES/contracts/m2-formats.md §1, draft v1, 2026-11-13). Required keys are type-checked; unknown extra keys are
-// tolerated and kept in the stored payload. A line that fails is quarantined, never ingested.
+// (NOTES/contracts/m2-formats.md §1, draft v2, 2026-11-13; §1 unchanged since v1). Required keys are type-checked; unknown extra keys are
+// tolerated, counted and NOT stored (allow-listed projection). A line that fails is quarantined, never ingested.
 import { isApp } from '../../core/src/types.ts';
 import type { App } from '../../core/src/types.ts';
 
@@ -1431,7 +1589,15 @@ const isStrArr = (x: unknown) => Array.isArray(x) && x.every(isStr);
 const isInt = (x: unknown) => Number.isSafeInteger(x) && (x as number) >= 0;
 const isObj = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === 'object' && !Array.isArray(x);
 
-export type SpoolCheck = { ok: true; record: SpoolRecordV1 } | { ok: false; reason: 'unknown-version' | 'bad-schema'; field: string };
+export const SPOOL_KEYS = Object.freeze(['v', 'id', 'at', 'app', 'session', 'event', 'worktree', 'cwd', 'tool', 'shape', 'decision',
+  'reason', 'paths', 'clone', 'flags', 'hook'] as const);
+const KEYSET = new Set<string>(SPOOL_KEYS);
+
+/** `record` is an allow-listed projection: only the contract keys (and only app/sessionId/transcriptPath inside
+ *  `session`, pid/durMs inside `hook`), so an unexpected content-bearing key can never reach the database. */
+export type SpoolCheck =
+  | { ok: true; record: SpoolRecordV1; unknownKeys: string[] }
+  | { ok: false; reason: 'unknown-version' | 'bad-schema'; field: string };
 
 export function checkSpoolRecord(x: Record<string, unknown>): SpoolCheck {
   if (x.v !== 1) return { ok: false, reason: 'unknown-version', field: 'v' };
@@ -1452,7 +1618,14 @@ export function checkSpoolRecord(x: Record<string, unknown>): SpoolCheck {
   if (!isStrOrNull(x.clone)) return bad('clone');
   if (!isStrArr(x.flags)) return bad('flags');
   if (!isObj(x.hook) || !isInt(x.hook.pid) || !isInt(x.hook.durMs)) return bad('hook');
-  return { ok: true, record: x as unknown as SpoolRecordV1 };
+  const sess = s as { app: App; sessionId: string; transcriptPath: string | null };
+  const hook = x.hook as { pid: number; durMs: number };
+  const record = {
+    v: 1, id: x.id, at: x.at, app: x.app, session: { app: sess.app, sessionId: sess.sessionId, transcriptPath: sess.transcriptPath },
+    event: x.event, worktree: x.worktree, cwd: x.cwd, tool: x.tool, shape: x.shape, decision: x.decision, reason: x.reason,
+    paths: x.paths, clone: x.clone, flags: x.flags, hook: { pid: hook.pid, durMs: hook.durMs },
+  } as SpoolRecordV1;
+  return { ok: true, record, unknownKeys: Object.keys(x).filter((k) => !KEYSET.has(k)) };
 }
 ```
 
@@ -1464,6 +1637,8 @@ export function checkSpoolRecord(x: Record<string, unknown>): SpoolCheck {
 // drops duplicate event ids, and commits events + quarantine rows + the new offset in ONE transaction per batch, so a
 // crash at any point either keeps a whole batch or none of it. A trailing partial line (no "\n" yet) is left for the
 // next pass. The spool file is opened read-only and never truncated, rotated or deleted here.
+// `maxLines` caps one pass (the service then yields to the event loop and continues), so a large backlog never blocks
+// the RPC socket. Only the contract keys of each record are stored (allow-listed projection); unknown keys are counted.
 import { createHash } from 'node:crypto';
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { basename } from 'node:path';
@@ -1477,11 +1652,13 @@ export interface IngestOptions {
   batchLines?: number;      // lines per transaction (default 1000)
   maxLineBytes?: number;    // longer lines are quarantined as too-long (default 1 MiB)
   readBytes?: number;       // read size (default 4 MiB, must exceed maxLineBytes)
+  maxLines?: number;        // stop after this many lines (at a commit boundary) and report more = true (default: no cap)
   now?: () => number;
+  onCommit?: (offset: number) => void;   // called after each committed batch (crash harness)
 }
 export interface IngestStats {
   lines: number; inserted: number; duplicates: number; quarantined: number;
-  offset: number; size: number; reset: boolean;
+  offset: number; size: number; reset: boolean; more: boolean; unknownKeys: number;
 }
 export type QuarantineReason = 'truncated' | 'bad-crc' | 'bad-json' | 'not-object' | 'unknown-version' | 'bad-schema' | 'too-long';
 
@@ -1490,7 +1667,7 @@ const SAMPLE_BYTES = 4096;
 const NL = 0x0a;
 
 type Bad = { kind: 'bad'; offset: number; length: number; sha256: string; sample: string; reason: QuarantineReason };
-type Item = { kind: 'event'; offset: number; rec: SpoolRecordV1 } | Bad | { kind: 'skip' };
+type Item = { kind: 'event'; offset: number; rec: SpoolRecordV1; unknownKeys: number } | Bad | { kind: 'skip' };
 
 const bad = (bytes: Buffer, offset: number, reason: QuarantineReason): Bad => ({
   kind: 'bad', offset, length: bytes.length, reason,
@@ -1502,7 +1679,7 @@ function classify(bytes: Buffer, offset: number, maxLineBytes: number): Item {
   const d = decodeFrame<Record<string, unknown>>(bytes.toString('utf8'));
   if (!d.ok) return d.reason === 'empty' ? { kind: 'skip' } : bad(bytes, offset, d.reason);
   const c = checkSpoolRecord(d.value);
-  return c.ok ? { kind: 'event', offset, rec: c.record } : bad(bytes, offset, c.reason);
+  return c.ok ? { kind: 'event', offset, rec: c.record, unknownKeys: c.unknownKeys.length } : bad(bytes, offset, c.reason);
 }
 
 export function ingestSpool(db: DatabaseSync, file: string, opts: IngestOptions = {}): IngestStats {
@@ -1511,7 +1688,8 @@ export function ingestSpool(db: DatabaseSync, file: string, opts: IngestOptions 
   const readBytes = Math.max(opts.readBytes ?? 4 * 1024 * 1024, maxLineBytes + 1);
   const now = opts.now ?? Date.now;
   const source = spoolSource(file);
-  const stats: IngestStats = { lines: 0, inserted: 0, duplicates: 0, quarantined: 0, offset: 0, size: 0, reset: false };
+  const maxLines = opts.maxLines ?? Number.POSITIVE_INFINITY;
+  const stats: IngestStats = { lines: 0, inserted: 0, duplicates: 0, quarantined: 0, offset: 0, size: 0, reset: false, more: false, unknownKeys: 0 };
 
   let fd: number;
   try { fd = openSync(file, 'r'); } catch (e) {
@@ -1552,6 +1730,7 @@ export function ingestSpool(db: DatabaseSync, file: string, opts: IngestOptions 
             const res = insEvent.run(r.id, r.at, r.app, r.session.sessionId, r.event, r.worktree, r.tool, JSON.stringify(r), source, it.offset, t);
             if (res.changes === 0) { stats.duplicates++; continue; }
             stats.inserted++;
+            stats.unknownKeys += it.unknownKeys;
             const ended = r.event === 'SessionEnd';
             upSession.run({ app: r.app, sid: r.session.sessionId, wt: r.worktree, cwd: r.cwd === '' ? null : r.cwd, tp: r.session.transcriptPath,
               state: ended ? 'ended' : 'active', at: r.at, ended: ended ? r.at : null, now: t });
@@ -1563,12 +1742,14 @@ export function ingestSpool(db: DatabaseSync, file: string, opts: IngestOptions 
         setOffset.run(source, inode, newOffset, t);
       });
       offset = newOffset;
+      opts.onCommit?.(newOffset);
     };
 
     if (stats.reset) commit([], 0);
     const buf = Buffer.allocUnsafe(readBytes);
     let pending: Item[] = [];
     let pendingEnd = offset;
+    let capped = false;
     for (;;) {
       const n = readSync(fd, buf, 0, readBytes, pendingEnd);
       if (n === 0) break;
@@ -1579,8 +1760,10 @@ export function ingestSpool(db: DatabaseSync, file: string, opts: IngestOptions 
         const it = classify(chunk.subarray(start, nl), pendingEnd + start, maxLineBytes);
         if (it.kind !== 'skip') { stats.lines++; pending.push(it); }
         start = nl + 1;
-        if (pending.length >= batchLines) { commit(pending, pendingEnd + start); pending = []; }
+        if (pending.length >= batchLines || stats.lines >= maxLines) { commit(pending, pendingEnd + start); pending = []; }
+        if (stats.lines >= maxLines) { capped = true; break; }
       }
+      if (capped) { stats.more = pendingEnd + start < stats.size; break; }
       if (start === 0 && n === readBytes) {
         // a line longer than readBytes (> maxLineBytes): stream to its newline, quarantine it whole as too-long.
         const h = createHash('sha256').update(chunk);
@@ -1619,16 +1802,17 @@ export function ingestSpool(db: DatabaseSync, file: string, opts: IngestOptions 
 - [ ] **Step 5: Run the ingester tests to verify they pass**
 
 Run: `node --test packages/daemon/test/ingest.test.ts`
-Expected: `ℹ pass 11`, `ℹ fail 0`, and a line `# 100k lines ingested in <n> ms` (≈ 2 s on the dev Mac).
+Expected: `ℹ pass 13`, `ℹ fail 0`, and a line `# 100k lines ingested in <n> ms` (≈ 2–2.5 s on the dev Mac).
 
-- [ ] **Step 6: Write the failing daemon integration test** ("no event lost while the daemon is down")
+- [ ] **Step 6: Write the failing daemon integration tests** ("no event lost while the daemon is down"; socket
+responsive during a 100 k-line backlog) and add the ingest-error test to the logger tests (replace the file)
 
 **File: `packages/daemon/test/daemon-ingest.test.ts`**
 
 ```ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { daemonPaths } from '../src/daemon-paths.ts';
 import { rpcCall } from '../src/client.ts';
@@ -1665,20 +1849,99 @@ test('no event lost while the daemon is down: spooled before start, while runnin
 
   assert.deepEqual(eventIds(p.dbFile), [1, 2, 3, 4].map((seq) => idOf({ seq })).sort());
 });
+
+test('the socket answers during a 100 k-line backlog: first ping soon after start, every ping < 500 ms while ingesting', async () => {
+  const home = tempHome();
+  const p = daemonPaths(home);
+  mkdirSync(p.spool, { recursive: true });
+  writeFileSync(p.spoolFile, Array.from({ length: 100_000 }, (_, i) => spoolLine({ seq: i, sessionId: `fake-session-${i % 50}` })).join(''));
+  const t0 = Date.now();
+  const d = spawnDaemon(home);
+  try {
+    await waitForPing(p.socket, 5000);
+    const firstPingMs = Date.now() - t0;
+    const latencies: number[] = [];
+    let sawBacklog = false;
+    for (;;) {
+      const t = Date.now();
+      const st = await rpcCall(p.socket, 'status', {}, 2000) as { components: { ingest: { inserted?: number; backlog?: boolean; state?: string } } };
+      latencies.push(Date.now() - t);
+      const ing = st.components.ingest;
+      if (ing.state === 'starting' || ing.backlog) sawBacklog = true;
+      if (ing.inserted === 100_000) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    console.log(`# first ping ${firstPingMs} ms after spawn; ${latencies.length} status calls during ingest, max ${Math.max(...latencies)} ms`);
+    assert.ok(sawBacklog, 'status was observed while the backlog was still being ingested');
+    assert.ok(firstPingMs < 2000, `first ping took ${firstPingMs} ms`);
+    assert.ok(Math.max(...latencies) < 500, `a status call took ${Math.max(...latencies)} ms`);
+  } finally {
+    d.child.kill('SIGTERM');
+  }
+  assert.equal(await d.exited, 0);
+});
 ```
 
-- [ ] **Step 7: Run it to verify it fails**
+**File: `packages/daemon/test/log.test.ts`**
 
-Run: `node --test packages/daemon/test/daemon-ingest.test.ts`
-Expected: FAIL — `status` has no `components.db` (the daemon starts no components yet).
+```ts
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { openDb } from '../src/db.ts';
+import { createIngestService } from '../src/ingest-service.ts';
+import { createLogger } from '../src/log.ts';
+import { tempHome } from './helpers.ts';
+
+test('logger writes one JSON object per line with level, msg, pid and fields', () => {
+  const file = join(tempHome(), 'logs', 'aihubd.log');
+  const log = createLogger(file, () => 0);
+  log.log('info', 'hello', { n: 1 });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { at: '1970-01-01T00:00:00.000Z', level: 'info', msg: 'hello', pid: process.pid, n: 1 });
+  assert.equal(log.dropped(), 0);
+});
+
+test('an unwritable log never throws: the line is dropped and counted (stand-in for ENOSPC)', () => {
+  const dir = join(tempHome(), 'logs', 'aihubd.log');
+  mkdirSync(dir, { recursive: true });               // the log path is a directory → EISDIR on every append
+  const log = createLogger(dir);
+  assert.doesNotThrow(() => log.log('error', 'disk mode', { to: 'read-only' }));
+  assert.equal(log.dropped(), 1);
+});
+
+test('an ingest error while logging is broken does not escape runOnce (no crash-loop)', () => {
+  const home = tempHome();
+  const logDir = join(home, 'logs', 'aihubd.log');
+  mkdirSync(logDir, { recursive: true });
+  const log = createLogger(logDir);
+  const spoolDir = join(home, 'spool', 'events.ndjson');
+  mkdirSync(spoolDir, { recursive: true });           // reading a directory as the spool throws EISDIR
+  const db = openDb(join(home, 'db', 'aihub.sqlite'));
+  let reported = 0;
+  const ing = createIngestService({ db, file: spoolDir, log, onWriteError: () => { reported++; throw new Error('handler bug'); } });
+  assert.doesNotThrow(() => assert.equal(ing.runOnce(), null));
+  assert.equal(reported, 1);
+  assert.equal(ing.status().errors, 1);
+  assert.equal(log.dropped(), 1);
+});
+```
+
+- [ ] **Step 7: Run them to verify they fail**
+
+Run: `node --test packages/daemon/test/daemon-ingest.test.ts packages/daemon/test/log.test.ts`
+Expected: FAIL — `status` has no `components.db` (the daemon starts no components yet); `ERR_MODULE_NOT_FOUND` for
+`../src/ingest-service.ts`.
 
 - [ ] **Step 8: Implement the ingest service and the component list, and start them from `main.ts`**
 
 **File: `packages/daemon/src/ingest-service.ts`**
 
 ```ts
-// packages/daemon/src/ingest-service.ts — runs ingestSpool on start and every intervalMs; never overlaps itself; pauses
-// while the disk monitor forbids writes; reports write failures (e.g. SQLITE_FULL) so the monitor can enter read-only.
+// packages/daemon/src/ingest-service.ts — runs ingestSpool shortly after start and every intervalMs; never overlaps
+// itself; each pass is capped (maxLinesPerPass) and a backlog continues on the next event-loop turn (setImmediate), so
+// RPC calls are answered between passes. Pauses while the disk monitor forbids writes; reports write failures
+// (e.g. SQLITE_FULL) so the monitor can enter read-only. Never throws out of a timer callback.
 import type { DatabaseSync } from 'node:sqlite';
 import type { DaemonComponent } from './daemon.ts';
 import { ingestSpool } from './ingest.ts';
@@ -1686,21 +1949,23 @@ import type { IngestStats } from './ingest.ts';
 import type { Logger } from './log.ts';
 
 export interface IngestServiceOptions {
-  db: DatabaseSync; file: string; log: Logger; intervalMs?: number;
+  db: DatabaseSync; file: string; log: Logger; intervalMs?: number; maxLinesPerPass?: number;
   canWrite?: () => boolean; onWriteError?: (e: unknown) => void;
 }
 
 export function createIngestService(o: IngestServiceOptions): DaemonComponent & { runOnce(): IngestStats | null } {
-  const totals = { inserted: 0, duplicates: 0, quarantined: 0, passes: 0, skippedReadOnly: 0, errors: 0 };
+  const totals = { inserted: 0, duplicates: 0, quarantined: 0, unknownKeys: 0, passes: 0, skippedReadOnly: 0, errors: 0 };
   let last: IngestStats | null = null;
   let lastAt: number | null = null;
   let timer: NodeJS.Timeout | null = null;
+  let pending: NodeJS.Immediate | null = null;
+  let stopped = false;
   const runOnce = (): IngestStats | null => {
-    if (o.canWrite && !o.canWrite()) { totals.skippedReadOnly++; return null; }
     try {
-      const s = ingestSpool(o.db, o.file);
+      if (o.canWrite && !o.canWrite()) { totals.skippedReadOnly++; return null; }
+      const s = ingestSpool(o.db, o.file, { maxLines: o.maxLinesPerPass ?? 2000 });
       totals.passes++;
-      totals.inserted += s.inserted; totals.duplicates += s.duplicates; totals.quarantined += s.quarantined;
+      totals.inserted += s.inserted; totals.duplicates += s.duplicates; totals.quarantined += s.quarantined; totals.unknownKeys += s.unknownKeys;
       if (s.inserted + s.quarantined + s.duplicates > 0 || s.reset) {
         o.log.log('info', 'ingest', { inserted: s.inserted, duplicates: s.duplicates, quarantined: s.quarantined, offset: s.offset, reset: s.reset });
       }
@@ -1710,20 +1975,32 @@ export function createIngestService(o: IngestServiceOptions): DaemonComponent & 
     } catch (e) {
       totals.errors++;
       o.log.log('error', 'ingest failed', { error: (e as Error).message });
-      o.onWriteError?.(e);
+      try { o.onWriteError?.(e); } catch { /* never escape */ }
       return null;
     }
+  };
+  // run passes back to back while a backlog remains, yielding to the event loop between passes
+  const drain = () => {
+    pending = null;
+    if (stopped) return;
+    const s = runOnce();
+    if (s?.more && !stopped) pending = setImmediate(drain);
   };
   return {
     name: 'ingest',
     runOnce,
     start() {
-      runOnce();
-      timer = setInterval(runOnce, o.intervalMs ?? 1000);
+      pending = setImmediate(drain);
+      timer = setInterval(() => { if (!pending) drain(); }, o.intervalMs ?? 1000);
     },
-    stop() { if (timer) clearInterval(timer); timer = null; },
+    stop() {
+      stopped = true;
+      if (timer) clearInterval(timer);
+      if (pending) clearImmediate(pending);
+      timer = null; pending = null;
+    },
     status() {
-      return { ...totals, offset: last?.offset ?? 0, lagBytes: last ? last.size - last.offset : 0, lastPassAt: lastAt };
+      return { ...totals, offset: last?.offset ?? 0, lagBytes: last ? last.size - last.offset : 0, backlog: pending !== null, lastPassAt: lastAt };
     },
   };
 }
@@ -1761,6 +2038,8 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
 
 ```ts
 // packages/daemon/src/main.ts — `aihubd` entry point. Exit codes: 0 stopped by signal, 3 already running, 1 start failure.
+// Under launchd (AIHUB_LAUNCHD=1, set by the plist) "already running" exits 0, so KeepAlive {SuccessfulExit:false}
+// does not restart it every 10 s.
 import { hubHome } from '../../core/src/paths.ts';
 import { startDaemon } from './daemon.ts';
 import { AlreadyRunningError } from './lock.ts';
@@ -1773,7 +2052,10 @@ try {
   process.on('SIGINT', shutdown);
   process.stdout.write(`aihubd ready ${d.paths.socket}\n`);
 } catch (e) {
-  if (e instanceof AlreadyRunningError) { process.stderr.write(`aihubd: ${e.message}\n`); process.exit(3); }
+  if (e instanceof AlreadyRunningError) {
+    process.stderr.write(`aihubd: ${e.message}\n`);
+    process.exit(process.env.AIHUB_LAUNCHD === '1' ? 0 : 3);
+  }
   process.stderr.write(`aihubd: start failed: ${(e as Error).message}\n`);
   process.exit(1);
 }
@@ -1781,18 +2063,18 @@ try {
 
 - [ ] **Step 9: Run the daemon tests to verify they pass**
 
-Run: `node --test packages/daemon/test/daemon-ingest.test.ts packages/daemon/test/daemon.test.ts`
-Expected: `ℹ pass 5`, `ℹ fail 0`.
+Run: `node --test packages/daemon/test/daemon-ingest.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts`
+Expected: `ℹ pass 9`, `ℹ fail 0`, and a line `# first ping <n> ms after spawn; … max <m> ms` (n ≈ 150–200, m < 500).
 
 - [ ] **Step 10: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0 (330 + 12 = 342 Node tests).
+Expected: exit 0; M1 baseline + 37.
 
 - [ ] **Step 11: Commit**
 
 ```bash
-git add packages/daemon/src/spool-record.ts packages/daemon/src/ingest.ts packages/daemon/src/ingest-service.ts packages/daemon/src/services.ts packages/daemon/src/main.ts packages/daemon/test/spool-fixtures.ts packages/daemon/test/ingest.test.ts packages/daemon/test/daemon-ingest.test.ts
+git add packages/daemon/src/spool-record.ts packages/daemon/src/ingest.ts packages/daemon/src/ingest-service.ts packages/daemon/src/services.ts packages/daemon/src/main.ts packages/daemon/test/spool-fixtures.ts packages/daemon/test/ingest.test.ts packages/daemon/test/daemon-ingest.test.ts packages/daemon/test/log.test.ts
 git commit -m "feat(daemon): crash-safe spool ingester with CRC verify, quarantine, dedupe and transactional offsets
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
@@ -1803,30 +2085,33 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 3.4: Reconciler loop over the `Adapter` interface (in-memory stub adapter)
 
 **Files:**
-- Create: `packages/daemon/src/adapter.ts`, `packages/daemon/src/reconciler.ts`
+- Create: `packages/daemon/src/canonical.ts`, `packages/daemon/src/adapter.ts`, `packages/daemon/src/reconciler.ts`
 - Modify: `packages/daemon/src/services.ts` (add the reconciler)
 - Test: `packages/daemon/test/reconciler.test.ts`
 
 **Interfaces:**
 - Consumes: `openDb`, `tx` (3.2); `DaemonComponent` (3.1); `App` (core types).
 - Produces (contract `m3-interfaces.md` §2):
-  - `interface Adapter { app; storeRoot; formatFingerprint(): Promise<string>; listSessions(since): Promise<AdapterSession[]>;
-    sessionMeta(sessionId): Promise<SessionMeta>; readRecords(sessionId, fromOffset, limit): Promise<RecordBatch> }`
-    with `AdapterSession {sessionId, updatedAt}`, `SessionMeta {app, sessionId, cwd, transcriptPath, startedAt, endedAt}`,
-    `AdapterRecord {recordId, offset, at, kind, text}`, `RecordBatch {records, nextOffset}`,
-    `RecordKind = 'user'|'assistant'|'tool_use'|'tool_result'|'plan'|'meta'|'unknown'`.
-  - `assertStoreRootAllowed(root, {home?, gateOpen?})` (throws `StoreRootRefusedError`), `realStoreRoots(home)`,
-    `historyGateOpen()` (always `false` in M3; M5.7 replaces it).
-  - `StubAdapter(app, storeRoot)` with `addSession`, `addRecord`, `endSession`, `calls`.
+  - `canonicalPath(p)` (realpath of the nearest existing ancestor + the rest; throws on any error but ENOENT);
+    `isInside(p, root)` (case-folded).
+  - `interface Adapter { app; storeRoot; mode?: 'normal'|'lab-only'; formatFingerprint(); listSessions(since);
+    sessionMeta(sessionId); readRecords(sessionId, fromOffset, limit) }` with `AdapterSession {sessionId, updatedAt}`,
+    `SessionMeta {app, sessionId, cwd, transcriptPath, startedAt, endedAt}`, `AdapterRecord {recordId, offset, at, kind,
+    text}`, `RecordBatch {records, nextOffset}`, `RecordKind = 'user'|'assistant'|'tool_use'|'tool_result'|'plan'|'meta'|'unknown'`.
+  - `assertStoreRootAllowed(root, {home?, gateOpen?})` (throws `StoreRootRefusedError`), `overlapsRealStore(root, home?)`,
+    `realStoreRoots(home?)`, `isLabCwd(cwd, labRoot?)`, `DEFAULT_LAB_ROOT`, `historyGateOpen()` (always `false` in M3;
+    M5.7 replaces it).
+  - `StubAdapter(app, storeRoot, mode?)` with `addSession`, `addRecord`, `endSession`, `calls`.
   - `createReconciler({db, adapters, log, now?, intervalMs?=30000, idleAfterMs?=300000, interruptAfterMs?=1800000,
-    batchLimit?=500, maxBatchesPerSession?=20, lookbackMs?, canWrite?, onWriteError?, storeRootOpts?})` → component
-    `reconciler` with `tick(): Promise<TickResult>` (`{sessions, records, idled, interrupted, skipped}`);
-    `adapterSource(app, sessionId)` = `adapter:<app>:<sessionId>` (its `ingest_offsets` key).
-  - Status: `components.reconciler = {ticks, records, errors, lastTickAt, adapters: App[], intervalMs}`.
+    batchLimit?=500, maxBatchesPerSession?=20, lookbackMs?, canWrite?, onWriteError?, storeRootOpts?, labRoot?})` →
+    component `reconciler` with `tick(): Promise<TickResult>` (`{sessions, records, idled, interrupted, skipped, notLab}`);
+    `adapterSource(app, sessionId)` = `adapter:<app>:<sessionId>`.
+  - Status: `components.reconciler = {ticks, records, errors, notLab, lastTickAt, adapters: ["<app>:<mode>"], intervalMs}`.
 
 The real-adapter "no hooks, ingested ≤ 60 s" check is Task 4.7, not here.
 
-- [ ] **Step 1: Write the failing reconciler tests**
+- [ ] **Step 1: Write the failing reconciler tests** (next-tick ingest, offsets, metadata-only, backlog, idle /
+interrupted, no overlap, read-only skip, root guard incl. fail-closed and case-folded cases, lab-only adapter, revive)
 
 **File: `packages/daemon/test/reconciler.test.ts`**
 
@@ -1837,7 +2122,7 @@ import { mkdirSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { assertStoreRootAllowed, StoreRootRefusedError, StubAdapter } from '../src/adapter.ts';
+import { assertStoreRootAllowed, isLabCwd, overlapsRealStore, StoreRootRefusedError, StubAdapter } from '../src/adapter.ts';
 import { openDb } from '../src/db.ts';
 import { nullLogger } from '../src/log.ts';
 import { adapterSource, createReconciler } from '../src/reconciler.ts';
@@ -1859,7 +2144,7 @@ test('new stub records are ingested on the next tick and the offset advances; no
   const { db, stub, rec } = setup(now);
   stub.addSession('fake-a', { cwd: '/Users/fake/dev/lab-repo' });
   stub.addRecord('fake-a', { recordId: 'r1', at: 10 * MIN, kind: 'user', text: 'synthetic prompt' });
-  assert.deepEqual(await rec.tick(), { sessions: 1, records: 1, idled: 0, interrupted: 0, skipped: false });
+  assert.deepEqual(await rec.tick(), { sessions: 1, records: 1, idled: 0, interrupted: 0, skipped: false, notLab: 0 });
   assert.equal(offset(db, 'fake-a'), 1);
   stub.addRecord('fake-a', { recordId: 'r2', at: 10 * MIN + 1, kind: 'assistant', text: 'synthetic reply' });
   stub.addRecord('fake-a', { recordId: 'r3', at: 10 * MIN + 2, kind: 'tool_use', text: null });
@@ -1949,6 +2234,69 @@ test('store-root guard: real app store roots (and parents, and symlinks into the
   assert.throws(() => createReconciler({ db: openDb(join(tempHome(), 'a.sqlite')), adapters: [new StubAdapter('claude', join(h, '.claude', 'projects'))], log: nullLogger }),
     StoreRootRefusedError, 'the reconciler refuses such an adapter at construction');
 });
+
+test('store-root guard fails closed: a not-yet-existing path under a symlink into a real store, and an unresolvable (ELOOP) path', () => {
+  const fakeHome = tempHome();
+  mkdirSync(join(fakeHome, '.claude'));
+  const other = tempHome();
+  symlinkSync(join(fakeHome, '.claude'), join(other, 'link'));
+  assert.throws(() => assertStoreRootAllowed(join(other, 'link', 'projects', 'not-yet'), { home: fakeHome }), StoreRootRefusedError);
+  const loopDir = tempHome();
+  symlinkSync(join(loopDir, 'loop'), join(loopDir, 'loop'));    // ELOOP: realpath fails with something other than ENOENT
+  assert.match(overlapsRealStore(join(loopDir, 'loop', 'x'), fakeHome) ?? '', /unresolvable/);
+});
+
+test('store-root guard: the lexical check is case-folded (catches ~/.CLAUDE before any file-system call)', () => {
+  const fakeHome = join(tempHome(), 'never-created-home');      // does not exist: only the lexical check can refuse it
+  assert.throws(() => assertStoreRootAllowed(join(fakeHome, '.CLAUDE', 'projects'), { home: fakeHome }), StoreRootRefusedError);
+  assert.throws(() => assertStoreRootAllowed(join(fakeHome, 'Library', 'application support', 'cursor'), { home: fakeHome }), StoreRootRefusedError);
+});
+
+test('isLabCwd: inside the lab (also not yet existing), not outside, not via a symlink from outside, not missing', () => {
+  const lab = tempHome();
+  mkdirSync(join(lab, 'run-1', 'repo'), { recursive: true });
+  const outside = tempHome();
+  symlinkSync(join(lab, 'run-1'), join(outside, 'into-lab'));
+  assert.equal(isLabCwd(join(lab, 'run-1', 'repo'), lab), true);
+  assert.equal(isLabCwd(join(lab, 'run-2', 'not-yet'), lab), true);
+  assert.equal(isLabCwd(outside, lab), false);
+  assert.equal(isLabCwd(join(outside, 'into-lab', 'repo'), lab), false, 'symlink from outside into the lab');
+  assert.equal(isLabCwd(null, lab), false);
+  assert.equal(isLabCwd('relative/path', lab), false);
+});
+
+test('lab-only adapter on a (fake) real store root: constructed; only lab-cwd sessions are opened, others never read', async () => {
+  const fakeHome = tempHome();
+  const lab = tempHome();
+  mkdirSync(join(lab, 'repo'));
+  const outside = tempHome();
+  symlinkSync(lab, join(outside, 'lab-link'));
+  const root = join(fakeHome, '.claude', 'projects');
+  const db = openDb(join(tempHome(), 'db.sqlite'));
+  const normal = new StubAdapter('claude', root);
+  assert.throws(() => createReconciler({ db, adapters: [normal], log: nullLogger, storeRootOpts: { home: fakeHome } }), StoreRootRefusedError);
+  const stub = new StubAdapter('claude', root, 'lab-only');
+  for (const [id, cwd] of [['lab', join(lab, 'repo')], ['outside', outside], ['via-link', join(outside, 'lab-link', 'repo')], ['no-cwd', null]] as const) {
+    stub.addSession(id, { cwd });
+    stub.addRecord(id, { recordId: 'r1', at: 1, kind: 'user', text: null });
+  }
+  const rec = createReconciler({ db, adapters: [stub], log: nullLogger, storeRootOpts: { home: fakeHome }, labRoot: lab });
+  const r = await rec.tick();
+  assert.equal(r.records, 1);
+  assert.equal(r.notLab, 3);
+  assert.deepEqual(stub.calls.filter((c) => c.startsWith('read:')), ['read:lab:0'], 'non-lab sessions are never read');
+  assert.deepEqual((db.prepare('SELECT session_id FROM sessions').all() as { session_id: string }[]).map((x) => x.session_id), ['lab']);
+});
+
+test('a session ended via the spool and revived by newer adapter activity is active with ended_at cleared', async () => {
+  const now = { t: MIN };
+  const { db, stub, rec } = setup(now);
+  db.prepare("INSERT INTO sessions (app, session_id, state, first_seen_at, last_activity_at, ended_at, updated_at) VALUES ('claude', 'fake-r', 'ended', 0, 100, 100, 0)").run();
+  stub.addSession('fake-r');
+  stub.addRecord('fake-r', { recordId: 'r1', at: 200, kind: 'user', text: null });
+  await rec.tick();
+  assert.deepEqual({ ...session(db, 'fake-r') }, { state: 'active', cwd: null, last_activity_at: 200, ended_at: null });
+});
 ```
 
 - [ ] **Step 2: Run them to verify they fail**
@@ -1956,19 +2304,54 @@ test('store-root guard: real app store roots (and parents, and symlinks into the
 Run: `node --test packages/daemon/test/reconciler.test.ts`
 Expected: FAIL — `ERR_MODULE_NOT_FOUND` for `../src/adapter.ts`.
 
-- [ ] **Step 3: Implement the adapter contract, store-root guard and stub**
+- [ ] **Step 3: Implement canonical paths, the adapter contract, the guard and the stub**
+
+**File: `packages/daemon/src/canonical.ts`**
+
+```ts
+// packages/daemon/src/canonical.ts — canonical path of a possibly-missing path: realpath of the nearest existing
+// ancestor plus the remaining components. Fails closed: any error other than "does not exist" throws.
+import { realpathSync } from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
+
+export function canonicalPath(p: string): string {
+  let cur = resolve(p);
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      return join(realpathSync.native(cur), ...rest.reverse());
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+      const parent = dirname(cur);
+      if (parent === cur) throw e;
+      rest.push(cur.slice(parent.length + (parent.endsWith(sep) ? 0 : 1)));
+      cur = parent;
+    }
+  }
+}
+
+/** Case-folded containment (APFS is case-insensitive by default, so fold both sides). */
+export const isInside = (p: string, root: string): boolean => {
+  const a = p.toLowerCase();
+  const b = root.toLowerCase();
+  return a === b || a.startsWith(b.endsWith(sep) ? b : b + sep);
+};
+```
 
 **File: `packages/daemon/src/adapter.ts`**
 
 ```ts
-// packages/daemon/src/adapter.ts — the read-only Adapter contract (master plan 4.1; contract m3-interfaces.md §2) and
-// the store-root guard. M3 ships only an in-memory stub; M4 provides the Claude/Codex/Cursor adapters.
-// While the 5.7 history gate is closed, a real app store root is refused before anything inside it is opened. M4 adds the
-// lab-session exception (spec §7.5) inside its adapters; M3 never reads a real store at all.
-import { realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+// packages/daemon/src/adapter.ts — the read-only Adapter contract (master plan 4.1; contract m3-interfaces.md §2), the
+// store-root guard and the lab-session check. M3 ships only an in-memory stub; M4 provides the real adapters.
+// While the 5.7 history gate is closed:
+//   - an adapter in mode 'normal' whose root overlaps a real app store is refused at reconciler construction;
+//   - an adapter in mode 'lab-only' may sit on a real store root, but the reconciler opens a session's records only if
+//     its recorded cwd is a lab cwd (spec §7.5) — checked from sessionMeta before readRecords; M4 adapters re-check it
+//     inside readRecords (two layers, both must allow).
+import { homedir, userInfo } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
 import type { App } from '../../core/src/types.ts';
+import { canonicalPath, isInside } from './canonical.ts';
 
 export interface AdapterSession { sessionId: string; updatedAt: number }
 export interface SessionMeta {
@@ -1978,10 +2361,13 @@ export interface SessionMeta {
 export type RecordKind = 'user' | 'assistant' | 'tool_use' | 'tool_result' | 'plan' | 'meta' | 'unknown';
 export interface AdapterRecord { recordId: string; offset: number; at: number; kind: RecordKind; text: string | null }
 export interface RecordBatch { records: AdapterRecord[]; nextOffset: number }
+export type AdapterMode = 'normal' | 'lab-only';
 
 export interface Adapter {
   readonly app: App;
   readonly storeRoot: string;
+  /** 'lab-only': may read a real store root while the gate is closed, lab-cwd sessions only. Default 'normal'. */
+  readonly mode?: AdapterMode;
   /** Stable string describing the store format version the adapter understands (drift detection, M4.5). */
   formatFingerprint(): Promise<string>;
   /** Sessions with activity at or after `since` (epoch ms). */
@@ -1993,41 +2379,55 @@ export interface Adapter {
 
 export class StoreRootRefusedError extends Error {}
 
-/** Real app stores (spec §3). Computed from the home path only; nothing here is opened or stat'ed. */
-export function realStoreRoots(home: string = homedir()): string[] {
-  return [join(home, '.claude'), join(home, '.codex'), join(home, '.cursor'),
-    join(home, 'Library', 'Application Support', 'Cursor')];
+/** Real app stores (spec §3), for both $HOME and the account's home directory. Nothing here touches the disk. */
+export function realStoreRoots(home?: string): string[] {
+  const homes = home !== undefined ? [home] : [...new Set([homedir(), userInfo().homedir])];
+  return homes.flatMap((h) => [join(h, '.claude'), join(h, '.codex'), join(h, '.cursor'), join(h, 'Library', 'Application Support', 'Cursor')]);
 }
 
-const inside = (p: string, root: string) => p === root || p.startsWith(root + sep);
+export const DEFAULT_LAB_ROOT = join(homedir(), 'Developer', 'aihub-lab');
 
 /** M3: the 5.7 gate does not exist yet, so it is always closed. M5.7 replaces this with the gate-file check. */
 export const historyGateOpen = (): boolean => false;
 
-export function assertStoreRootAllowed(storeRoot: string, opts: { home?: string; gateOpen?: () => boolean } = {}): void {
+export interface GuardOptions { home?: string; gateOpen?: () => boolean }
+
+/** True when `root` is inside, equal to, or a parent of a real store. Lexical (case-folded) check first, so a real
+ *  store path is recognised before any file-system call; then the canonical path (nearest existing ancestor). Fails
+ *  closed: if the canonical path cannot be computed for any reason other than "missing", the root counts as real. */
+export function overlapsRealStore(root: string, home?: string): string | null {
+  const roots = realStoreRoots(home);
+  const lexical = resolve(root);
+  const overlap = (p: string) => roots.find((r) => isInside(p, r) || isInside(r, p)) ?? null;
+  const lex = overlap(lexical);
+  if (lex) return lex;
+  let canon: string;
+  try { canon = canonicalPath(lexical); } catch { return `unresolvable path ${lexical}`; }
+  return overlap(canon);
+}
+
+export function assertStoreRootAllowed(storeRoot: string, opts: GuardOptions = {}): void {
   if ((opts.gateOpen ?? historyGateOpen)()) return;
-  const roots = realStoreRoots(opts.home);
-  const refuse = (hit: string) => {
-    throw new StoreRootRefusedError(`store root ${storeRoot} overlaps a real app store (${hit}); refused while the history gate (5.7) is closed`);
-  };
-  const lexical = resolve(storeRoot);
-  // Lexical check first, so a real store path is refused before any file-system call touches it.
-  const lexHit = roots.find((r) => inside(lexical, r) || inside(r, lexical));
-  if (lexHit) refuse(lexHit);
-  // Then the candidate's realpath (a temp dir in tests): a symlink into a real store is refused too.
-  let real: string;
-  try { real = realpathSync.native(lexical); } catch { return; }
-  const realHit = roots.find((r) => inside(real, r) || inside(r, real));
-  if (realHit) refuse(realHit);
+  const hit = overlapsRealStore(storeRoot, opts.home);
+  if (hit) throw new StoreRootRefusedError(`store root ${storeRoot} overlaps a real app store (${hit}); refused while the history gate (5.7) is closed`);
+}
+
+/** Spec §7.5 lab session: the recorded cwd is lexically inside the lab root AND its canonical path is inside the lab
+ *  root's canonical path (a symlink from outside into the lab, a missing cwd, or an unresolvable one → not a lab cwd). */
+export function isLabCwd(cwd: string | null, labRoot: string = DEFAULT_LAB_ROOT): boolean {
+  if (cwd === null || cwd === '' || !isAbsolute(cwd)) return false;
+  if (!isInside(resolve(cwd), resolve(labRoot))) return false;
+  try { return isInside(canonicalPath(cwd), canonicalPath(labRoot)); } catch { return false; }
 }
 
 /** In-memory adapter for tests (synthetic data only). */
 export class StubAdapter implements Adapter {
   readonly app: App;
   readonly storeRoot: string;
+  readonly mode: AdapterMode;
   sessions = new Map<string, { meta: SessionMeta; records: AdapterRecord[]; updatedAt: number }>();
   calls: string[] = [];
-  constructor(app: App, storeRoot: string) { this.app = app; this.storeRoot = storeRoot; }
+  constructor(app: App, storeRoot: string, mode: AdapterMode = 'normal') { this.app = app; this.storeRoot = storeRoot; this.mode = mode; }
 
   addSession(sessionId: string, meta: Partial<SessionMeta> = {}, updatedAt = 0): void {
     this.sessions.set(sessionId, {
@@ -2074,8 +2474,11 @@ export class StubAdapter implements Adapter {
 // adapter for sessions with new activity, read records after the stored offset, and store them with the offset in one
 // transaction per batch; then mark quiet sessions idle / interrupted. Records are stored METADATA ONLY (text = NULL):
 // content storage waits for M5 policy, taint and redaction (spec §7.2), so nothing here can store unredacted content.
+// Gate closed: a 'normal' adapter on a real store root is refused at construction; a 'lab-only' adapter is accepted,
+// and each of its sessions is opened only if sessionMeta().cwd is a lab cwd (skipped unopened otherwise).
+// The first tick runs unawaited from start(), so the daemon's socket is never held up by a long first sweep.
 import type { DatabaseSync } from 'node:sqlite';
-import { assertStoreRootAllowed } from './adapter.ts';
+import { assertStoreRootAllowed, DEFAULT_LAB_ROOT, historyGateOpen, isLabCwd } from './adapter.ts';
 import type { Adapter } from './adapter.ts';
 import type { DaemonComponent } from './daemon.ts';
 import { tx } from './db.ts';
@@ -2093,8 +2496,9 @@ export interface ReconcilerOptions {
   canWrite?: () => boolean;
   onWriteError?: (e: unknown) => void;
   storeRootOpts?: { home?: string; gateOpen?: () => boolean };
+  labRoot?: string;           // default ~/Developer/aihub-lab
 }
-export interface TickResult { sessions: number; records: number; idled: number; interrupted: number; skipped: boolean }
+export interface TickResult { sessions: number; records: number; idled: number; interrupted: number; skipped: boolean; notLab: number }
 
 export const adapterSource = (app: string, sessionId: string) => `adapter:${app}:${sessionId}`;
 
@@ -2106,12 +2510,14 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
   const limit = o.batchLimit ?? 500;
   const maxBatches = o.maxBatchesPerSession ?? 20;
   const lookback = o.lookbackMs ?? 2 * intervalMs;
-  for (const a of o.adapters) assertStoreRootAllowed(a.storeRoot, o.storeRootOpts);   // refuse before any read
+  const gateOpen = o.storeRootOpts?.gateOpen ?? historyGateOpen;
+  const labRoot = o.labRoot ?? DEFAULT_LAB_ROOT;
+  for (const a of o.adapters) if ((a.mode ?? 'normal') === 'normal') assertStoreRootAllowed(a.storeRoot, o.storeRootOpts);   // refuse before any read
 
   const lastListAt = new Map<Adapter, number>();
   let running: Promise<TickResult> | null = null;
   let timer: NodeJS.Timeout | null = null;
-  const totals = { ticks: 0, records: 0, errors: 0, lastTickAt: null as number | null };
+  const totals = { ticks: 0, records: 0, errors: 0, notLab: 0, lastTickAt: null as number | null };
 
   const getOffset = o.db.prepare('SELECT offset FROM ingest_offsets WHERE source = ?');
   const setOffset = o.db.prepare(`INSERT INTO ingest_offsets (source, inode, offset, updated_at) VALUES (?, NULL, ?, ?)
@@ -2125,7 +2531,8 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
       transcript_path = coalesce(excluded.transcript_path, sessions.transcript_path),
       state = CASE WHEN excluded.ended_at IS NOT NULL THEN 'ended'
                    WHEN excluded.last_activity_at > sessions.last_activity_at THEN 'active' ELSE sessions.state END,
-      ended_at = coalesce(excluded.ended_at, sessions.ended_at),
+      ended_at = CASE WHEN excluded.ended_at IS NOT NULL THEN excluded.ended_at
+                      WHEN excluded.last_activity_at > sessions.last_activity_at THEN NULL ELSE sessions.ended_at END,
       first_seen_at = min(sessions.first_seen_at, excluded.first_seen_at),
       last_activity_at = max(sessions.last_activity_at, excluded.last_activity_at),
       updated_at = excluded.updated_at`);
@@ -2139,6 +2546,7 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
     const sessions = await a.listSessions(lastListAt.has(a) ? since : 0);
     for (const s of sessions) {
       const meta = await a.sessionMeta(s.sessionId);
+      if (a.mode === 'lab-only' && !gateOpen() && !isLabCwd(meta.cwd, labRoot)) { r.notLab++; continue; }   // never opened
       const source = adapterSource(a.app, s.sessionId);
       let offset = (getOffset.get(source) as { offset: number } | undefined)?.offset ?? 0;
       r.sessions++;
@@ -2162,7 +2570,7 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
   }
 
   async function runTick(): Promise<TickResult> {
-    const r: TickResult = { sessions: 0, records: 0, idled: 0, interrupted: 0, skipped: false };
+    const r: TickResult = { sessions: 0, records: 0, idled: 0, interrupted: 0, skipped: false, notLab: 0 };
     if (o.canWrite && !o.canWrite()) return { ...r, skipped: true };
     for (const a of o.adapters) {
       try { await sweep(a, r); } catch (e) {
@@ -2180,26 +2588,29 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
     } catch (e) { totals.errors++; o.onWriteError?.(e); }
     totals.ticks++;
     totals.records += r.records;
+    totals.notLab += r.notLab;
     totals.lastTickAt = t;
     if (r.records + r.idled + r.interrupted > 0) o.log.log('info', 'reconcile', { sessions: r.sessions, records: r.records, idled: r.idled, interrupted: r.interrupted });
     return r;
   }
 
   const tick = (): Promise<TickResult> => {
-    if (running) return running.then(() => ({ sessions: 0, records: 0, idled: 0, interrupted: 0, skipped: true }));
-    running = runTick().finally(() => { running = null; });
+    if (running) return running.then(() => ({ sessions: 0, records: 0, idled: 0, interrupted: 0, skipped: true, notLab: 0 }));
+    running = runTick()
+      .catch((e) => { totals.errors++; o.log.log('error', 'reconcile tick failed', { error: (e as Error).message }); return { sessions: 0, records: 0, idled: 0, interrupted: 0, skipped: true, notLab: 0 }; })
+      .finally(() => { running = null; });
     return running;
   };
 
   return {
     name: 'reconciler',
     tick,
-    async start() {
-      await tick();
+    start() {
+      void tick();
       timer = setInterval(() => { void tick(); }, intervalMs);
     },
     async stop() { if (timer) clearInterval(timer); timer = null; if (running) await running; },
-    status() { return { ...totals, adapters: o.adapters.map((a) => a.app), intervalMs }; },
+    status() { return { ...totals, adapters: o.adapters.map((a) => `${a.app}:${a.mode ?? 'normal'}`), intervalMs }; },
   };
 }
 ```
@@ -2210,7 +2621,7 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
 
 ```ts
 // packages/daemon/src/services.ts — the daemon's components, in start order: db → ingest → reconciler
-// (stopped in reverse). M3 registers no real adapters: M4 passes them in (Task 4.7).
+// (stopped in reverse). M3 registers no real adapters: M4 passes them in (Task 4.7). Task 3.5 adds the disk monitor.
 import { userVersion, openDb } from './db.ts';
 import type { Adapter } from './adapter.ts';
 import type { DaemonComponent, DaemonContext } from './daemon.ts';
@@ -2242,46 +2653,48 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
 - [ ] **Step 6: Run the tests to verify they pass**
 
 Run: `node --test packages/daemon/test/reconciler.test.ts packages/daemon/test/daemon-ingest.test.ts`
-Expected: `ℹ pass 8`, `ℹ fail 0`.
+Expected: `ℹ pass 14`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0 (342 + 7 = 349 Node tests).
+Expected: exit 0; M1 baseline + 49.
 
 - [ ] **Step 8: Commit**
 
 ```bash
-git add packages/daemon/src/adapter.ts packages/daemon/src/reconciler.ts packages/daemon/src/services.ts packages/daemon/test/reconciler.test.ts
-git commit -m "feat(daemon): reconciler loop over the Adapter interface with stub adapter and store-root guard
+git add packages/daemon/src/canonical.ts packages/daemon/src/adapter.ts packages/daemon/src/reconciler.ts packages/daemon/src/services.ts packages/daemon/test/reconciler.test.ts
+git commit -m "feat(daemon): reconciler over the Adapter interface with stub adapter, store-root guard and lab-only mode
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
 ---
 
-### Task 3.5: Disk monitor and degraded modes (80 % thin / 95 % pinned-only / ENOSPC read-only)
+### Task 3.5: Disk monitor and degraded modes (thin / pinned-only / read-only)
 
 **Files:**
 - Create: `packages/daemon/src/disk.ts`
-- Modify: `packages/daemon/src/services.ts` (disk monitor gates ingest and reconcile), `packages/daemon/test/daemon-ingest.test.ts` (status includes disk and reconciler)
+- Modify: `packages/daemon/src/services.ts` (disk monitor gates ingest and reconcile), `packages/daemon/src/main.ts`
+  (`AIHUB_DISK_THRESHOLDS` test override), `packages/daemon/test/daemon-ingest.test.ts` (status includes disk and reconciler)
 - Test: `packages/daemon/test/disk.test.ts`
 
 **Interfaces:**
 - Consumes: `createIngestService` (3.3), `createReconciler` (3.4), `DaemonComponent` (3.1).
 - Produces:
   - `type DiskMode = 'normal' | 'thin' | 'pinned-only' | 'read-only'`; `FreeSpace {totalBytes, freeBytes}`;
-    `type FreeSpaceSource = () => FreeSpace`; `statfsSource(path)`; `DEFAULT_THRESHOLDS {thinPct: 80, pinnedPct: 95,
-    minFreeBytes: 256 MiB, hysteresisPct: 2}`; `usedPct(f)`; `isDiskFullError(e)` (ENOSPC, SQLite errcode 13,
-    "database or disk is full").
-  - `nextMode(prev, freeSpace, enospc, thresholds?): DiskMode` (pure).
-  - `createDiskMonitor({source, log, thresholds?, intervalMs?=10000, now?})` → component `disk` with `mode()`,
-    `canWrite()`, `sample()`, `reportWriteError(e)`.
-  - `hubComponents({adapters?, freeSpace?, ingestIntervalMs?, reconcileIntervalMs?, diskIntervalMs?})` — final order
-    db → disk → ingest → reconciler.
-  - Status: `components.disk = {mode, since, enospc, usedPct, freeBytes, totalBytes}`.
+    `type FreeSpaceSource = () => FreeSpace`; `statfsSource(path)`; `DiskThresholds {quotaThinPct 80, quotaPinnedPct 95,
+    quotaHysteresisPct 2, thinFreeBytes 10 GiB, pinnedFreeBytes 2 GiB, minFreeBytes 256 MiB, freeHysteresis 1.1}`
+    (`DEFAULT_THRESHOLDS`); `isDiskFullError(e)`; `parseThresholds(json)`.
+  - `nextMode(prev, freeSpace, enospc, quotaPct = 0, thresholds?): DiskMode` (pure; worse of quota and volume pressure).
+  - `createDiskMonitor({source, log, thresholds?, intervalMs?=10000, now?, quotaUsage?})` → component `disk` with
+    `mode()`, `canWrite()`, `sample()`, `reportWriteError(e)`.
+  - `hubComponents({adapters?, freeSpace?, thresholds?, quotaUsage?, ingestIntervalMs?, reconcileIntervalMs?, diskIntervalMs?})`
+    — final order db → disk → ingest → reconciler. M6 passes `quotaUsage`.
+  - Status: `components.disk = {mode, since, enospc, quotaPct, freeBytes, totalBytes}`.
 
-- [ ] **Step 1: Write the failing disk tests** (thresholds from an injected free-space source; hysteresis; ENOSPC; read-only pauses ingest without loss)
+- [ ] **Step 1: Write the failing disk tests** (absolute-byte volume thresholds, quota thresholds, hysteresis, ENOSPC,
+threshold override parsing, read-only pauses ingest without loss, a **real** `SQLITE_FULL` via `PRAGMA max_page_count`)
 
 **File: `packages/daemon/test/disk.test.ts`**
 
@@ -2291,30 +2704,52 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { openDb } from '../src/db.ts';
-import { createDiskMonitor, DEFAULT_THRESHOLDS, isDiskFullError, nextMode, statfsSource } from '../src/disk.ts';
+import { createDiskMonitor, DEFAULT_THRESHOLDS, isDiskFullError, nextMode, parseThresholds, statfsSource } from '../src/disk.ts';
 import type { DiskMode, FreeSpace } from '../src/disk.ts';
 import { createIngestService } from '../src/ingest-service.ts';
 import { nullLogger } from '../src/log.ts';
+import type { Logger } from '../src/log.ts';
 import { tempHome } from './helpers.ts';
 import { spoolLine } from './spool-fixtures.ts';
 
-const GB = 1024 ** 3;
-const at = (pct: number, total = 100 * GB): FreeSpace => ({ totalBytes: total, freeBytes: Math.round(total * (1 - pct / 100)) });
+const MiB = 1024 ** 2;
+const GiB = 1024 ** 3;
+const free = (bytes: number, total = 1000 * GiB): FreeSpace => ({ totalBytes: total, freeBytes: bytes });
 
-test('nextMode: thresholds 80 / 95 and min-free read-only on the way up', () => {
-  const cases: [number, DiskMode][] = [[0, 'normal'], [79.9, 'normal'], [80, 'thin'], [94.9, 'thin'], [95, 'pinned-only'], [99, 'pinned-only'], [99.9, 'read-only']];
-  for (const [pct, want] of cases) assert.equal(nextMode('normal', at(pct), false), want, `${pct}%`);
+test('nextMode: volume pressure uses absolute free bytes — a 90 %-full 1 TB disk with 100 GiB free is normal', () => {
+  const cases: [number, DiskMode][] = [[100 * GiB, 'normal'], [10 * GiB, 'normal'], [10 * GiB - 1, 'thin'], [2 * GiB, 'thin'],
+    [2 * GiB - 1, 'pinned-only'], [256 * MiB, 'pinned-only'], [256 * MiB - 1, 'read-only'], [0, 'read-only']];
+  for (const [bytes, want] of cases) assert.equal(nextMode('normal', free(bytes), false), want, `${bytes} bytes free`);
 });
 
-test('nextMode: hysteresis of 2 points on the way down; read-only exits at 2 × minFree', () => {
-  assert.equal(nextMode('thin', at(78.5), false), 'thin');
-  assert.equal(nextMode('thin', at(77.9), false), 'normal');
-  assert.equal(nextMode('pinned-only', at(93.5), false), 'pinned-only');
-  assert.equal(nextMode('pinned-only', at(92.9), false), 'thin');
-  const min = DEFAULT_THRESHOLDS.minFreeBytes;
-  assert.equal(nextMode('read-only', { totalBytes: 100 * GB, freeBytes: 1.5 * min }, false), 'read-only');
-  assert.equal(nextMode('read-only', { totalBytes: 100 * GB, freeBytes: 50 * GB }, false), 'normal');
-  assert.equal(nextMode('normal', at(10), true), 'read-only', 'an outstanding ENOSPC forces read-only');
+test('nextMode: quota pressure (from M6) at 80 % / 95 %; the mode is the worse of quota and volume', () => {
+  const plenty = free(500 * GiB);
+  assert.equal(nextMode('normal', plenty, false, 79.9), 'normal');
+  assert.equal(nextMode('normal', plenty, false, 80), 'thin');
+  assert.equal(nextMode('normal', plenty, false, 95), 'pinned-only');
+  assert.equal(nextMode('normal', free(5 * GiB), false, 96), 'pinned-only', 'quota worse than volume');
+  assert.equal(nextMode('normal', free(1 * GiB), false, 10), 'pinned-only', 'volume worse than quota');
+});
+
+test('nextMode: hysteresis — quota 2 points, volume 10 %, read-only exits at 2 × minFree; ENOSPC forces read-only', () => {
+  assert.equal(nextMode('thin', free(10.5 * GiB), false), 'thin');
+  assert.equal(nextMode('thin', free(11.1 * GiB), false), 'normal');
+  assert.equal(nextMode('pinned-only', free(2.1 * GiB), false), 'pinned-only');
+  assert.equal(nextMode('pinned-only', free(2.3 * GiB), false), 'thin');
+  assert.equal(nextMode('thin', free(500 * GiB), false, 78.5), 'thin');
+  assert.equal(nextMode('thin', free(500 * GiB), false, 77.9), 'normal');
+  assert.equal(nextMode('read-only', free(400 * MiB), false), 'read-only');
+  assert.equal(nextMode('read-only', free(600 * MiB), false), 'pinned-only');
+  assert.equal(nextMode('normal', free(500 * GiB), true), 'read-only');
+});
+
+test('parseThresholds: overrides known keys, rejects unknown keys and non-positive values', () => {
+  const t = parseThresholds('{"thinFreeBytes": 100, "pinnedFreeBytes": 50, "minFreeBytes": 10}');
+  assert.equal(t.thinFreeBytes, 100);
+  assert.equal(t.quotaThinPct, DEFAULT_THRESHOLDS.quotaThinPct);
+  assert.throws(() => parseThresholds('{"bogus": 1}'), /unknown key/);
+  assert.throws(() => parseThresholds('{"minFreeBytes": 0}'), /positive/);
+  assert.throws(() => parseThresholds('[1]'), /object/);
 });
 
 test('isDiskFullError: ENOSPC, SQLITE_FULL errcode and message; other errors are not', () => {
@@ -2325,30 +2760,31 @@ test('isDiskFullError: ENOSPC, SQLITE_FULL errcode and message; other errors are
   assert.equal(isDiskFullError(null), false);
 });
 
-test('monitor: modes enter and exit with an injected free-space source; changes are logged', () => {
-  let f = at(50);
+test('monitor: modes enter and exit with an injected free-space source and quota; changes are logged', () => {
+  let f = free(100 * GiB);
+  let quota = 0;
   const logs: string[] = [];
-  const m = createDiskMonitor({ source: () => f, log: { log: (_l, msg, fields) => logs.push(`${msg}:${fields?.to}`) } });
+  const log: Logger = { log: (_l, msg, fields) => logs.push(`${msg}:${fields?.to}`), dropped: () => 0 };
+  const m = createDiskMonitor({ source: () => f, quotaUsage: () => quota, log });
   assert.equal(m.sample(), 'normal');
-  f = at(85); assert.equal(m.sample(), 'thin');
-  f = at(96); assert.equal(m.sample(), 'pinned-only');
-  f = at(99.9); assert.equal(m.sample(), 'read-only');
+  quota = 85; assert.equal(m.sample(), 'thin');
+  quota = 0; f = free(1 * GiB); assert.equal(m.sample(), 'pinned-only');
+  f = free(100 * MiB); assert.equal(m.sample(), 'read-only');
   assert.equal(m.canWrite(), false);
-  f = at(60); assert.equal(m.sample(), 'normal');
+  f = free(100 * GiB); assert.equal(m.sample(), 'normal');
   assert.equal(m.canWrite(), true);
   assert.deepEqual(logs, ['disk mode:thin', 'disk mode:pinned-only', 'disk mode:read-only', 'disk mode:normal']);
 });
 
 test('monitor: a disk-full write error forces read-only until 2 × minFree is free again', () => {
   const min = DEFAULT_THRESHOLDS.minFreeBytes;
-  let f: FreeSpace = { totalBytes: GB, freeBytes: 1.5 * min };   // 62.5 % used
-  const m = createDiskMonitor({ source: () => f, log: nullLogger });
-  m.sample();
-  assert.equal(m.mode(), 'normal');
+  let f = free(1.5 * min, GiB);
+  const m = createDiskMonitor({ source: () => f, thresholds: { ...DEFAULT_THRESHOLDS, thinFreeBytes: 1, pinnedFreeBytes: 1 }, log: nullLogger });
+  assert.equal(m.sample(), 'normal');
   m.reportWriteError(Object.assign(new Error('database or disk is full'), { errcode: 13 }));
   assert.equal(m.mode(), 'read-only');
   assert.equal(m.sample(), 'read-only', 'still under 2 × minFree');
-  f = { totalBytes: GB, freeBytes: 3 * min };
+  f = free(3 * min, GiB);
   assert.equal(m.sample(), 'normal');
   m.reportWriteError(new Error('unrelated'));
   assert.equal(m.mode(), 'normal');
@@ -2356,7 +2792,7 @@ test('monitor: a disk-full write error forces read-only until 2 × minFree is fr
 
 test('monitor: a failing free-space source keeps the previous mode', () => {
   let fail = false;
-  const m = createDiskMonitor({ source: () => { if (fail) throw new Error('statfs failed'); return at(85); }, log: nullLogger });
+  const m = createDiskMonitor({ source: () => { if (fail) throw new Error('statfs failed'); return free(5 * GiB); }, log: nullLogger });
   assert.equal(m.sample(), 'thin');
   fail = true;
   assert.equal(m.sample(), 'thin');
@@ -2367,16 +2803,37 @@ test('read-only pauses ingest without losing events; leaving read-only ingests t
   mkdirSync(join(home, 'spool'));
   const file = join(home, 'spool', 'events.ndjson');
   const db = openDb(join(home, 'db', 'aihub.sqlite'));
-  let f = at(99.95);
+  let f = free(10 * MiB);
   const disk = createDiskMonitor({ source: () => f, log: nullLogger });
   disk.sample();
   const ing = createIngestService({ db, file, log: nullLogger, canWrite: disk.canWrite, onWriteError: disk.reportWriteError });
   appendFileSync(file, spoolLine({ seq: 1 }) + spoolLine({ seq: 2 }));
   assert.equal(ing.runOnce(), null);
   assert.equal((db.prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n, 0);
-  f = at(50);
+  f = free(100 * GiB);
   disk.sample();
   assert.equal(ing.runOnce()!.inserted, 2);
+});
+
+test('a REAL SQLITE_FULL (max_page_count) during ingest → read-only, nothing half-written; more room → backlog ingested', () => {
+  const home = tempHome();
+  mkdirSync(join(home, 'spool'));
+  const file = join(home, 'spool', 'events.ndjson');
+  const db = openDb(join(home, 'db', 'aihub.sqlite'));
+  const pages = (db.prepare('PRAGMA page_count').get() as { page_count: number }).page_count;
+  db.exec(`PRAGMA max_page_count = ${pages + 2}`);          // the database file cannot grow past this
+  const disk = createDiskMonitor({ source: () => free(100 * GiB), log: nullLogger });
+  disk.sample();
+  const ing = createIngestService({ db, file, log: nullLogger, canWrite: disk.canWrite, onWriteError: disk.reportWriteError });
+  appendFileSync(file, Array.from({ length: 2000 }, (_, i) => spoolLine({ seq: i })).join(''));
+  assert.equal(ing.runOnce(), null);
+  assert.equal(disk.mode(), 'read-only');
+  assert.equal((db.prepare('SELECT count(*) AS n FROM events').get() as { n: number }).n, 0, 'the failed batch rolled back');
+  assert.equal(ing.status().errors, 1);
+  db.exec('PRAGMA max_page_count = 1073741823');
+  disk.sample();                                             // 100 GiB free ≥ 2 × minFree: the ENOSPC flag clears
+  assert.equal(disk.mode(), 'normal');
+  assert.equal(ing.runOnce()!.inserted, 2000);
 });
 
 test('statfsSource returns plausible numbers for the temp volume (read-only call)', () => {
@@ -2395,14 +2852,16 @@ Expected: FAIL — `ERR_MODULE_NOT_FOUND` for `../src/disk.ts`.
 **File: `packages/daemon/src/disk.ts`**
 
 ```ts
-// packages/daemon/src/disk.ts — disk monitor and degraded modes (master plan 3.5, spec §5 quotas, §8 disk full).
-//   normal       used < 80 %
-//   thin         used ≥ 80 %       (M6: thin retention early)
-//   pinned-only  used ≥ 95 %       (M6: only pinned snapshots)
-//   read-only    free < minFreeBytes, or a write failed with ENOSPC / SQLITE_FULL: no DB writes (ingest and reconcile
-//                pause; the spool keeps the events, so nothing is lost); RPC reads keep working.
-// Leaving a mode needs 2 percentage points of headroom (hysteresis), and read-only needs 2 × minFreeBytes free, so the
-// mode does not flap. Nothing here ever deletes data to free space (spec §11).
+// packages/daemon/src/disk.ts — disk monitor and degraded modes (master plan 3.5; spec §5 quotas, §8 disk full).
+// The mode is the worse of two pressures:
+//   quota pressure  (spec §5: thin at 80 %, pinned-only at 95 % of the snapshot quota) — supplied by M6; 0 in M3.
+//   volume pressure (absolute free bytes on the hub home's volume, so a normal, fairly full dev disk is not degraded):
+//                   thin when free < thinFreeBytes (10 GiB), pinned-only when free < pinnedFreeBytes (2 GiB).
+//   read-only       free < minFreeBytes (256 MiB), or a DB write failed with ENOSPC / SQLITE_FULL: no DB writes
+//                   (ingest and reconcile pause; the spool keeps the events, so nothing is lost); RPC keeps working.
+// Leaving a mode needs headroom (quota: 2 points; volume: 10 % above the byte threshold; read-only: 2 × minFreeBytes),
+// so the mode does not flap. Nothing here ever deletes data to free space (spec §11). The byte defaults are proposals
+// for Nilay (plan Q4).
 import { statfsSync } from 'node:fs';
 import type { DaemonComponent } from './daemon.ts';
 import type { Logger } from './log.ts';
@@ -2410,15 +2869,21 @@ import type { Logger } from './log.ts';
 export type DiskMode = 'normal' | 'thin' | 'pinned-only' | 'read-only';
 export interface FreeSpace { totalBytes: number; freeBytes: number }
 export type FreeSpaceSource = () => FreeSpace;
-export interface DiskThresholds { thinPct: number; pinnedPct: number; minFreeBytes: number; hysteresisPct: number }
-export const DEFAULT_THRESHOLDS: Readonly<DiskThresholds> = Object.freeze({ thinPct: 80, pinnedPct: 95, minFreeBytes: 256 * 1024 * 1024, hysteresisPct: 2 });
+export interface DiskThresholds {
+  quotaThinPct: number; quotaPinnedPct: number; quotaHysteresisPct: number;
+  thinFreeBytes: number; pinnedFreeBytes: number; minFreeBytes: number; freeHysteresis: number;
+}
+const MiB = 1024 * 1024;
+const GiB = 1024 * MiB;
+export const DEFAULT_THRESHOLDS: Readonly<DiskThresholds> = Object.freeze({
+  quotaThinPct: 80, quotaPinnedPct: 95, quotaHysteresisPct: 2,
+  thinFreeBytes: 10 * GiB, pinnedFreeBytes: 2 * GiB, minFreeBytes: 256 * MiB, freeHysteresis: 1.1,
+});
 
 export const statfsSource = (path: string): FreeSpaceSource => () => {
   const s = statfsSync(path);
   return { totalBytes: s.blocks * s.bsize, freeBytes: s.bavail * s.bsize };
 };
-
-export const usedPct = (f: FreeSpace): number => (f.totalBytes <= 0 ? 100 : ((f.totalBytes - f.freeBytes) / f.totalBytes) * 100);
 
 export function isDiskFullError(e: unknown): boolean {
   const x = e as { code?: string; errcode?: number; message?: string } | null;
@@ -2426,19 +2891,39 @@ export function isDiskFullError(e: unknown): boolean {
   return x.code === 'ENOSPC' || x.errcode === 13 || /database or disk is full/i.test(x.message ?? '');
 }
 
-/** Pure mode transition. `enospc` = a disk-full write error is still outstanding. */
-export function nextMode(prev: DiskMode, f: FreeSpace, enospc: boolean, th: DiskThresholds = DEFAULT_THRESHOLDS): DiskMode {
-  const used = usedPct(f);
-  const h = th.hysteresisPct;
-  const rank = { normal: 0, thin: 1, 'pinned-only': 2, 'read-only': 3 } as const;
+/** Test-run override (`AIHUB_DISK_THRESHOLDS`, JSON with a subset of DiskThresholds keys, all positive numbers). Used
+ *  only for the approval-gated disk-image run; anything malformed is an error (the daemon refuses to start). */
+export function parseThresholds(json: string): DiskThresholds {
+  const v = JSON.parse(json) as Record<string, unknown>;
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('AIHUB_DISK_THRESHOLDS must be a JSON object');
+  const out: DiskThresholds = { ...DEFAULT_THRESHOLDS };
+  for (const [k, x] of Object.entries(v)) {
+    if (!(k in DEFAULT_THRESHOLDS)) throw new Error(`AIHUB_DISK_THRESHOLDS: unknown key ${k}`);
+    if (typeof x !== 'number' || !(x > 0)) throw new Error(`AIHUB_DISK_THRESHOLDS: ${k} must be a positive number`);
+    (out as unknown as Record<string, number>)[k] = x;
+  }
+  return out;
+}
+
+const RANK = { normal: 0, thin: 1, 'pinned-only': 2, 'read-only': 3 } as const;
+const MODES: DiskMode[] = ['normal', 'thin', 'pinned-only', 'read-only'];
+
+/** Pure mode transition. `enospc` = a disk-full write error is still outstanding; `quotaPct` from M6 (0 in M3). */
+export function nextMode(prev: DiskMode, f: FreeSpace, enospc: boolean, quotaPct = 0, th: DiskThresholds = DEFAULT_THRESHOLDS): DiskMode {
   if (enospc || f.freeBytes < th.minFreeBytes || (prev === 'read-only' && f.freeBytes < 2 * th.minFreeBytes)) return 'read-only';
-  if (used >= th.pinnedPct || (rank[prev] >= 2 && used >= th.pinnedPct - h)) return 'pinned-only';
-  if (used >= th.thinPct || (rank[prev] >= 1 && used >= th.thinPct - h)) return 'thin';
-  return 'normal';
+  const p = RANK[prev];
+  const free = f.freeBytes;
+  const vol = free < th.pinnedFreeBytes || (p >= 2 && free < th.pinnedFreeBytes * th.freeHysteresis) ? 2
+    : free < th.thinFreeBytes || (p >= 1 && free < th.thinFreeBytes * th.freeHysteresis) ? 1 : 0;
+  const h = th.quotaHysteresisPct;
+  const quota = quotaPct >= th.quotaPinnedPct || (p >= 2 && quotaPct >= th.quotaPinnedPct - h) ? 2
+    : quotaPct >= th.quotaThinPct || (p >= 1 && quotaPct >= th.quotaThinPct - h) ? 1 : 0;
+  return MODES[Math.max(vol, quota)];
 }
 
 export interface DiskMonitorOptions {
   source: FreeSpaceSource; log: Logger; thresholds?: DiskThresholds; intervalMs?: number; now?: () => number;
+  quotaUsage?: () => number;    // percent of the snapshot quota in use (M6); default 0
 }
 export type DiskMonitor = DaemonComponent & {
   mode(): DiskMode; canWrite(): boolean; sample(): DiskMode; reportWriteError(e: unknown): void;
@@ -2450,21 +2935,25 @@ export function createDiskMonitor(o: DiskMonitorOptions): DiskMonitor {
   let mode: DiskMode = 'normal';
   let enospc = false;
   let last: FreeSpace | null = null;
+  let quotaPct = 0;
   let since = now();
   let timer: NodeJS.Timeout | null = null;
   const set = (m: DiskMode, why: string) => {
     if (m === mode) return;
-    o.log.log(m === 'normal' ? 'info' : 'warn', 'disk mode', { from: mode, to: m, why, usedPct: last ? Math.round(usedPct(last) * 10) / 10 : null, freeBytes: last?.freeBytes ?? null });
+    o.log.log(m === 'normal' ? 'info' : 'warn', 'disk mode', { from: mode, to: m, why, freeBytes: last?.freeBytes ?? null, quotaPct });
     mode = m;
     since = now();
   };
   const sample = (): DiskMode => {
-    try { last = o.source(); } catch (e) {
+    try {
+      last = o.source();
+      quotaPct = o.quotaUsage?.() ?? 0;
+    } catch (e) {
       o.log.log('error', 'disk sample failed', { error: (e as Error).message });
       return mode;
     }
     if (enospc && last.freeBytes >= 2 * th.minFreeBytes) enospc = false;
-    set(nextMode(mode, last, enospc, th), 'sample');
+    set(nextMode(mode, last, enospc, quotaPct, th), 'sample');
     return mode;
   };
   return {
@@ -2480,13 +2969,13 @@ export function createDiskMonitor(o: DiskMonitorOptions): DiskMonitor {
     start() { sample(); timer = setInterval(sample, o.intervalMs ?? 10_000); },
     stop() { if (timer) clearInterval(timer); timer = null; },
     status() {
-      return { mode, since, enospc, usedPct: last ? Math.round(usedPct(last) * 10) / 10 : null, freeBytes: last?.freeBytes ?? null, totalBytes: last?.totalBytes ?? null };
+      return { mode, since, enospc, quotaPct, freeBytes: last?.freeBytes ?? null, totalBytes: last?.totalBytes ?? null };
     },
   };
 }
 ```
 
-- [ ] **Step 4: Wire it in front of ingest and reconcile** (replace `services.ts`)
+- [ ] **Step 4: Wire it in front of ingest and reconcile** (replace `services.ts` and `main.ts`)
 
 **File: `packages/daemon/src/services.ts`**
 
@@ -2497,13 +2986,15 @@ import { userVersion, openDb } from './db.ts';
 import type { Adapter } from './adapter.ts';
 import type { DaemonComponent, DaemonContext } from './daemon.ts';
 import { createDiskMonitor, statfsSource } from './disk.ts';
-import type { FreeSpaceSource } from './disk.ts';
+import type { DiskThresholds, FreeSpaceSource } from './disk.ts';
 import { createIngestService } from './ingest-service.ts';
 import { createReconciler } from './reconciler.ts';
 
 export interface HubServiceOptions {
   adapters?: Adapter[];
   freeSpace?: FreeSpaceSource;
+  thresholds?: DiskThresholds;
+  quotaUsage?: () => number;
   ingestIntervalMs?: number;
   reconcileIntervalMs?: number;
   diskIntervalMs?: number;
@@ -2518,13 +3009,43 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
       stop() { db.close(); },
       status() { return { schemaVersion: userVersion(db), file: ctx.paths.dbFile }; },
     };
-    const disk = createDiskMonitor({ source: o.freeSpace ?? statfsSource(ctx.paths.home), log: ctx.log, intervalMs: o.diskIntervalMs, now: ctx.now });
+    const disk = createDiskMonitor({ source: o.freeSpace ?? statfsSource(ctx.paths.home), log: ctx.log, thresholds: o.thresholds,
+      quotaUsage: o.quotaUsage, intervalMs: o.diskIntervalMs, now: ctx.now });
     const ingest = createIngestService({ db, file: ctx.paths.spoolFile, log: ctx.log, intervalMs: o.ingestIntervalMs,
       canWrite: disk.canWrite, onWriteError: disk.reportWriteError });
     const reconciler = createReconciler({ db, adapters: o.adapters ?? [], log: ctx.log, now: ctx.now, intervalMs: o.reconcileIntervalMs,
       canWrite: disk.canWrite, onWriteError: disk.reportWriteError });
     return [dbComponent, disk, ingest, reconciler];
   };
+}
+```
+
+**File: `packages/daemon/src/main.ts`**
+
+```ts
+// packages/daemon/src/main.ts — `aihubd` entry point. Exit codes: 0 stopped by signal, 3 already running, 1 start failure.
+// Under launchd (AIHUB_LAUNCHD=1, set by the plist) "already running" exits 0, so KeepAlive {SuccessfulExit:false}
+// does not restart it every 10 s. AIHUB_DISK_THRESHOLDS (JSON) is a test-run override for the gated disk-image run.
+import { hubHome } from '../../core/src/paths.ts';
+import { startDaemon } from './daemon.ts';
+import { parseThresholds } from './disk.ts';
+import { AlreadyRunningError } from './lock.ts';
+import { hubComponents } from './services.ts';
+
+try {
+  const thresholds = process.env.AIHUB_DISK_THRESHOLDS ? parseThresholds(process.env.AIHUB_DISK_THRESHOLDS) : undefined;
+  const d = await startDaemon({ home: hubHome(), components: hubComponents({ thresholds }) });
+  const shutdown = () => { void d.stop().then(() => process.exit(0)); };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+  process.stdout.write(`aihubd ready ${d.paths.socket}\n`);
+} catch (e) {
+  if (e instanceof AlreadyRunningError) {
+    process.stderr.write(`aihubd: ${e.message}\n`);
+    process.exit(process.env.AIHUB_LAUNCHD === '1' ? 0 : 3);
+  }
+  process.stderr.write(`aihubd: start failed: ${(e as Error).message}\n`);
+  process.exit(1);
 }
 ```
 
@@ -2535,7 +3056,7 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
 ```ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { daemonPaths } from '../src/daemon-paths.ts';
 import { rpcCall } from '../src/client.ts';
@@ -2574,33 +3095,76 @@ test('no event lost while the daemon is down: spooled before start, while runnin
 
   assert.deepEqual(eventIds(p.dbFile), [1, 2, 3, 4].map((seq) => idOf({ seq })).sort());
 });
+
+test('the socket answers during a 100 k-line backlog: first ping soon after start, every ping < 500 ms while ingesting', async () => {
+  const home = tempHome();
+  const p = daemonPaths(home);
+  mkdirSync(p.spool, { recursive: true });
+  writeFileSync(p.spoolFile, Array.from({ length: 100_000 }, (_, i) => spoolLine({ seq: i, sessionId: `fake-session-${i % 50}` })).join(''));
+  const t0 = Date.now();
+  const d = spawnDaemon(home);
+  try {
+    await waitForPing(p.socket, 5000);
+    const firstPingMs = Date.now() - t0;
+    const latencies: number[] = [];
+    let sawBacklog = false;
+    for (;;) {
+      const t = Date.now();
+      const st = await rpcCall(p.socket, 'status', {}, 2000) as { components: { ingest: { inserted?: number; backlog?: boolean; state?: string } } };
+      latencies.push(Date.now() - t);
+      const ing = st.components.ingest;
+      if (ing.state === 'starting' || ing.backlog) sawBacklog = true;
+      if (ing.inserted === 100_000) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    console.log(`# first ping ${firstPingMs} ms after spawn; ${latencies.length} status calls during ingest, max ${Math.max(...latencies)} ms`);
+    assert.ok(sawBacklog, 'status was observed while the backlog was still being ingested');
+    assert.ok(firstPingMs < 2000, `first ping took ${firstPingMs} ms`);
+    assert.ok(Math.max(...latencies) < 500, `a status call took ${Math.max(...latencies)} ms`);
+  } finally {
+    d.child.kill('SIGTERM');
+  }
+  assert.equal(await d.exited, 0);
+});
 ```
 
 - [ ] **Step 6: Run the tests to verify they pass**
 
 Run: `node --test packages/daemon/test/disk.test.ts packages/daemon/test/daemon-ingest.test.ts`
-Expected: `ℹ pass 9`, `ℹ fail 0`.
+Expected: `ℹ pass 13`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0 (349 + 8 = 357 Node tests).
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 60.
 
 ```bash
-git add packages/daemon/src/disk.ts packages/daemon/src/services.ts packages/daemon/test/disk.test.ts packages/daemon/test/daemon-ingest.test.ts
-git commit -m "feat(daemon): disk monitor with thin, pinned-only and read-only degraded modes
+git add packages/daemon/src/disk.ts packages/daemon/src/services.ts packages/daemon/src/main.ts packages/daemon/test/disk.test.ts packages/daemon/test/daemon-ingest.test.ts
+git commit -m "feat(daemon): disk monitor with quota and free-space degraded modes
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
-- [ ] **Step 8: APPROVAL GATE — real full-disk run (do not run without Nilay's go)**
+- [ ] **Step 8: APPROVAL GATE — real disk-image run (do not run without Nilay's go)**
 
-Not part of the automated suite. With Nilay's explicit approval only: create a 64 MB APFS disk image with
-`hdiutil create -size 64m -fs APFS -volname aihub-full ~/Developer/aihub-lab/disk/aihub-full.dmg`, attach it, start
-`aihubd` with `AIHUB_HOME=/Volumes/aihub-full/hub`, append synthetic spool lines while filling the volume with a
-filler file to 95 % and then 100 %, and record from `status`: mode transitions, that ingest stops at read-only, that
-the daemon does not crash, and that every spooled event is ingested after the filler is moved off the volume. Until
-approved, the M3 report says: **"3.5 real full-disk run: not run, needs Nilay's approval (injected free-space source
-and injected SQLITE_FULL tested instead)."**
+Not part of the automated suite. With Nilay's explicit approval only:
+1. `mkdir -p ~/Developer/aihub-lab/disk && hdiutil create -size 512m -fs APFS -volname aihub-full ~/Developer/aihub-lab/disk/aihub-full.dmg && hdiutil attach ~/Developer/aihub-lab/disk/aihub-full.dmg`
+2. Start the daemon on it with thresholds scaled to the volume:
+   `AIHUB_HOME=/Volumes/aihub-full/hub AIHUB_DISK_THRESHOLDS='{"thinFreeBytes":209715200,"pinnedFreeBytes":104857600,"minFreeBytes":33554432}' node packages/daemon/src/main.ts`
+   (thin < 200 MiB free, pinned-only < 100 MiB, read-only < 32 MiB, read-only exit at ≥ 64 MiB).
+3. Append synthetic spool lines continuously (a small script using `spoolLine` from `test/spool-fixtures.ts`), and grow
+   a filler file on the volume in 50 MiB steps (`mkfile -n 50m /Volumes/aihub-full/fill-<n>`), polling `status` after
+   each step.
+4. Expected transitions in `status.components.disk.mode` and in `logs/aihubd.log` (`msg: "disk mode"`):
+   `normal` → `thin` (free < 200 MiB) → `pinned-only` (< 100 MiB) → `read-only` (< 32 MiB, or the first `SQLITE_FULL`
+   if the DB hits the wall first); while read-only `components.ingest.skippedReadOnly` grows and `inserted` stops; the
+   process stays up (`ping` answers; `logDropped` may grow).
+5. Move the filler files off the volume (to `~/Developer/aihub-lab/disk/`, not deleted); expect `read-only` → `normal`
+   once free ≥ 64 MiB (via `pinned-only`/`thin` as free space returns past each threshold × 1.1), and every spooled
+   event ingested exactly once (compare event ids with the spool file).
+6. Detach the image; keep the `.dmg` (deleting it needs Nilay's approval).
+
+Until approved, the M3 report says: **"3.5 real disk-image run: not run, needs Nilay's approval (tested instead: injected
+free-space source, threshold override parsing, and a real SQLITE_FULL via PRAGMA max_page_count)."**
 
 ---
 
@@ -2608,44 +3172,95 @@ and injected SQLITE_FULL tested instead)."**
 
 **Files:**
 - Create: `packages/daemon/test/crash-worker.ts`
+- Modify: `packages/daemon/test/spool-fixtures.ts` (add `seedCrashStub`)
 - Test: `packages/daemon/test/crash.test.ts`
 
 **Interfaces:**
-- Consumes: `openDb`, `tx` (3.2); `ingestSpool`, `spoolSource` (3.3); `checkSpoolRecord` (3.3); `decodeFrame` (core);
-  `spoolLine` (test fixtures).
-- Produces: `crash.test.ts` — trials per workload from `AIHUB_CRASH_TRIALS` (default 5 in the normal suite; 200 for
-  acceptance). Workloads: `ingest` and `ledger`. The master plan also names "snapshot": M3 has no snapshot writer, so
-  M6 adds a `snapshot` workload to `crash-worker.ts` and re-runs ×200 (open item O4).
+- Consumes: `openDb`, `tx` (3.2); `ingestSpool`, `spoolSource`, `checkSpoolRecord` (3.3); `createReconciler`,
+  `adapterSource`, `StubAdapter` (3.4); `MAIN` (test helpers); `decodeFrame` (core); `spoolLine` (test fixtures).
+- Produces: `seedCrashStub(storeRoot, sessions=50, records=2000): StubAdapter`; `crash.test.ts` — trials per workload
+  from `AIHUB_CRASH_TRIALS` (default 5 in the normal suite; 200 for acceptance). Workloads: `ingest`, `daemon` (a real
+  `aihubd` process on a pre-filled spool), `reconcile`, `ledger`. The master plan also names "snapshot": M3 has no
+  snapshot writer, so M6 adds a `snapshot` workload to `crash-worker.ts` and re-runs ×200 (open item O4).
 
 What each trial proves (not just "no duplicate rows", which the primary key makes trivially true):
 1. `PRAGMA integrity_check` = `ok` and `PRAGMA foreign_key_check` empty after the kill.
-2. **Ingest:** the set of stored event ids equals exactly the valid ids in the spool bytes before the committed offset,
-   and the quarantine count equals the bad lines in that prefix — so no batch was half-committed and the offset never
-   ran ahead of or behind the data.
-3. **Ingest:** resuming finishes with every valid id exactly once (19 600 distinct of 20 000 lines: 200 corrupt, 200
-   duplicates).
-4. **Ledger:** every task row has all 5 item rows (one transaction per task); no orphan items.
-5. The harness reports how many kills landed mid-write and fails if fewer than half did (so a too-early or too-late
-   kill cannot make the test pass vacuously).
+2. **Ingest and daemon:** the set of stored event ids equals exactly the valid ids in the spool bytes before the
+   committed offset, and the quarantine count equals the bad lines in that prefix; for the ingest worker, the stored
+   offset is ≥ the last offset the worker printed after a commit (a reported commit is never lost).
+3. **Ingest and daemon:** resuming finishes with every valid id exactly once (19 600 distinct of 20 000 lines).
+4. **Reconcile:** per session, the stored record ids are exactly `r1..r<stored offset>`; resuming gives all 100 000.
+5. **Ledger:** every task row has all 5 item rows (one transaction per task); no orphan items.
+6. The harness reports how many kills landed mid-write and fails if fewer than half did.
 
-- [ ] **Step 1: Write the worker**
+Limit (stated in the file and the report): kill -9 leaves the OS page cache intact, so this cannot distinguish
+`synchronous=FULL` from `NORMAL`; it proves atomicity and offset consistency, not power-loss durability.
+
+- [ ] **Step 1: Add the deterministic stub adapter to the fixtures** (replace the file)
+
+**File: `packages/daemon/test/spool-fixtures.ts`**
+
+```ts
+// packages/daemon/test/spool-fixtures.ts — synthetic spool lines in the M2 spool record v1 shape, and a deterministic
+// stub adapter for the crash harness (fake data only).
+import { encodeFrame } from '../../core/src/frame.ts';
+import { eventId } from '../../core/src/ids.ts';
+import type { App } from '../../core/src/types.ts';
+import { StubAdapter } from '../src/adapter.ts';
+
+export interface FakeEvent { app?: App; sessionId?: string; event?: string; seq: number; at?: number; cwd?: string }
+
+export function spoolRecord(e: FakeEvent): Record<string, unknown> {
+  const app = e.app ?? 'claude';
+  const sessionId = e.sessionId ?? 'fake-session-1';
+  const event = e.event ?? 'PreToolUse';
+  return {
+    v: 1, id: eventId(app, sessionId, event, { recordId: `ulid:fake-${e.seq}` }), at: e.at ?? 1_700_000_000_000 + e.seq,
+    app, session: { app, sessionId, transcriptPath: null }, event, worktree: null, cwd: e.cwd ?? '/Users/fake/dev/lab-repo',
+    tool: event === 'PreToolUse' ? 'Edit' : null, shape: ['tool_name:string'], decision: 'allow', reason: null, paths: [],
+    clone: null, flags: [], hook: { pid: 4242, durMs: 3 },
+  };
+}
+
+export const spoolLine = (e: FakeEvent): string => encodeFrame(spoolRecord(e));
+export const idOf = (e: FakeEvent): string => spoolRecord(e).id as string;
+
+/** Deterministic stub adapter for the reconcile crash workload: `sessions` × `records` synthetic records. */
+export function seedCrashStub(storeRoot: string, sessions = 50, records = 2000): StubAdapter {
+  const stub = new StubAdapter('claude', storeRoot);
+  for (let s = 0; s < sessions; s++) {
+    stub.addSession(`fake-crash-${s}`, { cwd: '/Users/fake/dev/lab-repo' });
+    for (let r = 1; r <= records; r++) stub.addRecord(`fake-crash-${s}`, { recordId: `r${r}`, at: 1_700_000_000_000 + r, kind: 'user', text: null });
+  }
+  return stub;
+}
+```
+
+- [ ] **Step 2: Write the worker**
 
 **File: `packages/daemon/test/crash-worker.ts`**
 
 ```ts
 // packages/daemon/test/crash-worker.ts — child process for the kill -9 harness. Prints "ready" once the DB is open,
-// then writes as fast as it can until killed (or done). Workloads: ingest (spool → DB in small batches) and ledger
-// (one task + five items per transaction). M6 adds a snapshot-catalog workload.
+// then writes as fast as it can until killed (or done). Workloads:
+//   ingest    spool → DB in batches of 50; prints "c <offset>" after every committed batch
+//   ledger    one task + five items per transaction
+//   reconcile reconciler tick over a deterministic stub adapter (50 sessions × 2000 records, batches of 50)
+// (The fourth workload, a real aihubd process, is spawned by the harness directly.) M6 adds a snapshot-catalog workload.
 import { join } from 'node:path';
 import { openDb, tx } from '../src/db.ts';
 import { ingestSpool } from '../src/ingest.ts';
+import { nullLogger } from '../src/log.ts';
+import { createReconciler } from '../src/reconciler.ts';
+import { seedCrashStub } from './spool-fixtures.ts';
 
 const [home, workload] = process.argv.slice(2);
 const db = openDb(join(home, 'db', 'aihub.sqlite'));
+const stub = workload === 'reconcile' ? seedCrashStub(join(home, 'fake-store')) : null;   // seeded before "ready"
 process.stdout.write('ready\n');
 
 if (workload === 'ingest') {
-  ingestSpool(db, join(home, 'spool', 'events.ndjson'), { batchLines: 50 });
+  ingestSpool(db, join(home, 'spool', 'events.ndjson'), { batchLines: 50, onCommit: (o) => process.stdout.write(`c ${o}\n`) });
 } else if (workload === 'ledger') {
   const task = db.prepare("INSERT INTO tasks (id, repo, worktree, branch, ticket, state, created_at, updated_at) VALUES (?, '/fake/repo', 'fake-wt', 'lab', NULL, 'active', 0, 0)");
   const item = db.prepare("INSERT INTO items (id, task_id, kind, state, provenance, source_app, source_session, source_record, verified, text, created_at, updated_at) VALUES (?, ?, 'edit', 'uncertain', 'inferred', 'claude', 'fake-s', NULL, 0, NULL, 0, 0)");
@@ -2655,6 +3270,9 @@ if (workload === 'ingest') {
       for (let k = 0; k < 5; k++) item.run(`t${i}-i${k}`, `t${i}`);
     });
   }
+} else if (workload === 'reconcile') {
+  const rec = createReconciler({ db, adapters: [stub!], log: nullLogger, batchLimit: 50, maxBatchesPerSession: 1000 });
+  await rec.tick();
 } else {
   process.stderr.write(`unknown workload ${workload}\n`);
   process.exit(2);
@@ -2662,17 +3280,21 @@ if (workload === 'ingest') {
 process.stdout.write('done\n');
 ```
 
-- [ ] **Step 2: Write the harness**
+- [ ] **Step 3: Write the harness**
 
 **File: `packages/daemon/test/crash.test.ts`**
 
 ```ts
 // packages/daemon/test/crash.test.ts — master plan 3.6: kill -9 during writes, then check the database.
+// Four workloads: ingest, ledger, reconcile (worker processes) and a real aihubd process ingesting a spool.
 // Default 5 trials per workload in the normal suite; the acceptance run is
 //   AIHUB_CRASH_TRIALS=200 node --test packages/daemon/test/crash.test.ts
+// Limit: kill -9 leaves the OS page cache intact, so it cannot tell synchronous=FULL from NORMAL (power loss is not
+// simulated); it proves transaction atomicity and offset consistency, not durability against power loss.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -2680,9 +3302,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { decodeFrame } from '../../core/src/frame.ts';
 import { openDb } from '../src/db.ts';
 import { ingestSpool, spoolSource } from '../src/ingest.ts';
+import { nullLogger } from '../src/log.ts';
+import { adapterSource, createReconciler } from '../src/reconciler.ts';
 import { checkSpoolRecord } from '../src/spool-record.ts';
-import { tempHome } from './helpers.ts';
-import { spoolLine } from './spool-fixtures.ts';
+import { MAIN, tempHome } from './helpers.ts';
+import { seedCrashStub, spoolLine } from './spool-fixtures.ts';
 
 const TRIALS = Number(process.env.AIHUB_CRASH_TRIALS ?? 5);
 const WORKER = fileURLToPath(new URL('./crash-worker.ts', import.meta.url));
@@ -2711,21 +3335,19 @@ function expectedPrefix(end: number): { ids: Set<string>; bad: number } {
   return { ids, bad };
 }
 
-function runAndKill(home: string, workload: string, killAfterMs: number): Promise<{ finished: boolean }> {
+interface Run { finished: boolean; out: string }
+
+/** Spawn, wait for `readyMarker` on stdout (or spawn time if null), kill -9 after `killAfterMs`. */
+function runAndKill(args: string[], env: Record<string, string>, readyMarker: string | null, killAfterMs: number): Promise<Run> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [WORKER, home, workload], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const child: ChildProcess = spawn(process.execPath, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'inherit'] });
     let out = '';
-    child.stdout.on('data', (b) => {
-      out += b;
-      if (out.startsWith('ready\n') && !(child as { timer?: NodeJS.Timeout }).timer) {
-        (child as { timer?: NodeJS.Timeout }).timer = setTimeout(() => child.kill('SIGKILL'), killAfterMs);
-      }
-    });
+    let timer: NodeJS.Timeout | null = null;
+    const arm = () => { timer ??= setTimeout(() => child.kill('SIGKILL'), killAfterMs); };
+    if (readyMarker === null) arm();
+    child.stdout!.on('data', (b) => { out += b; if (readyMarker !== null && out.includes(readyMarker)) arm(); });
     child.on('error', reject);
-    child.on('exit', () => {
-      clearTimeout((child as { timer?: NodeJS.Timeout }).timer);
-      resolve({ finished: out.includes('done\n') });
-    });
+    child.on('exit', () => { if (timer) clearTimeout(timer); resolve({ finished: out.includes('done\n'), out }); });
   });
 }
 
@@ -2734,35 +3356,90 @@ const check = (db: DatabaseSync) => {
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 };
 
-test(`kill -9 during spool ingest ×${TRIALS}: DB consistent, events == exactly the committed prefix, resume completes with no duplicates`, async () => {
+function prepSpoolHome(): { home: string; spoolFile: string } {
+  const home = tempHome();
+  mkdirSync(join(home, 'spool'));
+  const spoolFile = join(home, 'spool', 'events.ndjson');
+  writeFileSync(spoolFile, SPOOL);
+  return { home, spoolFile };
+}
+
+/** Shared ingest oracle: events == committed prefix; quarantine == bad lines in it; resume completes exactly once. */
+function verifySpoolDb(home: string, spoolFile: string, trial: number, lastReported: number): number {
   const all = expectedPrefix(SPOOL.length);
+  const db = openDb(join(home, 'db', 'aihub.sqlite'));
+  check(db);
+  const off = (db.prepare('SELECT offset FROM ingest_offsets WHERE source = ?').get(spoolSource(spoolFile)) as { offset: number } | undefined)?.offset ?? 0;
+  assert.ok(off >= lastReported, `trial ${trial}: stored offset ${off} is behind the last commit the worker reported (${lastReported})`);
+  const want = expectedPrefix(off);
+  const got = new Set((db.prepare('SELECT id FROM events').all() as { id: string }[]).map((r) => r.id));
+  assert.deepEqual(got, want.ids, `trial ${trial}: events must equal the committed prefix (offset ${off})`);
+  assert.equal((db.prepare('SELECT count(*) AS n FROM quarantine').get() as { n: number }).n, want.bad, `trial ${trial}: quarantine count`);
+  ingestSpool(db, spoolFile);
+  const final = (db.prepare('SELECT id FROM events').all() as { id: string }[]).map((r) => r.id);
+  assert.equal(final.length, all.ids.size, `trial ${trial}: no lost and no duplicate events after resume`);
+  assert.deepEqual(new Set(final), all.ids);
+  check(db);
+  db.close();
+  return off;
+}
+
+const lastCommit = (out: string): number => {
+  const m = [...out.matchAll(/^c (\d+)$/gm)];
+  return m.length ? Number(m[m.length - 1][1]) : 0;
+};
+
+test(`kill -9 during spool ingest ×${TRIALS}: DB consistent, events == exactly the committed prefix, last reported commit kept, resume exact`, async () => {
+  let midWork = 0;
+  const t0 = Date.now();
+  for (let trial = 0; trial < TRIALS; trial++) {
+    const { home, spoolFile } = prepSpoolHome();
+    const run = await runAndKill([WORKER, home, 'ingest'], {}, 'ready\n', Math.floor(Math.random() * 300));
+    const off = verifySpoolDb(home, spoolFile, trial, lastCommit(run.out));
+    if (!run.finished && off > 0 && off < SPOOL.length) midWork++;
+  }
+  console.log(`# ingest: ${TRIALS} trials, ${midWork} killed mid-ingest, ${Date.now() - t0} ms`);
+  if (TRIALS >= 5) assert.ok(midWork >= Math.ceil(TRIALS / 2), `only ${midWork}/${TRIALS} kills landed mid-ingest; the harness is not exercising crashes`);
+});
+
+test(`kill -9 of a real aihubd process ingesting a spool ×${TRIALS}: same oracle as ingest`, async () => {
+  let midWork = 0;
+  const t0 = Date.now();
+  for (let trial = 0; trial < TRIALS; trial++) {
+    const { home, spoolFile } = prepSpoolHome();
+    const run = await runAndKill([MAIN], { AIHUB_HOME: home }, 'aihubd ready', Math.floor(Math.random() * 200));
+    const off = verifySpoolDb(home, spoolFile, trial, 0);
+    if (!run.finished && off > 0 && off < SPOOL.length) midWork++;
+  }
+  console.log(`# daemon: ${TRIALS} trials, ${midWork} killed mid-ingest, ${Date.now() - t0} ms`);
+  if (TRIALS >= 5) assert.ok(midWork >= Math.ceil(TRIALS / 2), `only ${midWork}/${TRIALS} kills landed mid-ingest`);
+});
+
+test(`kill -9 during reconciler writes ×${TRIALS}: per session, records == exactly the stub records up to the stored offset; resume exact`, async () => {
   let midWork = 0;
   const t0 = Date.now();
   for (let trial = 0; trial < TRIALS; trial++) {
     const home = tempHome();
-    mkdirSync(join(home, 'spool'));
-    const spoolFile = join(home, 'spool', 'events.ndjson');
-    writeFileSync(spoolFile, SPOOL);
-    const { finished } = await runAndKill(home, 'ingest', Math.floor(Math.random() * 300));
-
+    const run = await runAndKill([WORKER, home, 'reconcile'], {}, 'ready\n', Math.floor(Math.random() * 300));
     const db = openDb(join(home, 'db', 'aihub.sqlite'));
     check(db);
-    const off = (db.prepare('SELECT offset FROM ingest_offsets WHERE source = ?').get(spoolSource(spoolFile)) as { offset: number } | undefined)?.offset ?? 0;
-    if (!finished && off > 0 && off < SPOOL.length) midWork++;
-    const want = expectedPrefix(off);
-    const got = new Set((db.prepare('SELECT id FROM events').all() as { id: string }[]).map((r) => r.id));
-    assert.deepEqual(got, want.ids, `trial ${trial}: events must equal the committed prefix (offset ${off})`);
-    assert.equal((db.prepare('SELECT count(*) AS n FROM quarantine').get() as { n: number }).n, want.bad, `trial ${trial}: quarantine count`);
-
-    ingestSpool(db, spoolFile);
-    const final = (db.prepare('SELECT id FROM events').all() as { id: string }[]).map((r) => r.id);
-    assert.equal(final.length, all.ids.size, `trial ${trial}: no lost and no duplicate events after resume`);
-    assert.deepEqual(new Set(final), all.ids);
+    let total = 0;
+    for (let s = 0; s < 50; s++) {
+      const sid = `fake-crash-${s}`;
+      const off = (db.prepare('SELECT offset FROM ingest_offsets WHERE source = ?').get(adapterSource('claude', sid)) as { offset: number } | undefined)?.offset ?? 0;
+      const ids = new Set((db.prepare('SELECT record_id FROM records WHERE session_id = ?').all(sid) as { record_id: string }[]).map((r) => r.record_id));
+      assert.deepEqual(ids, new Set(Array.from({ length: off }, (_, i) => `r${i + 1}`)), `trial ${trial} ${sid}: records must equal offsets 1..${off}`);
+      total += off;
+    }
+    if (!run.finished && total > 0 && total < 100_000) midWork++;
+    const rec = createReconciler({ db, adapters: [seedCrashStub(join(home, 'fake-store'))], log: nullLogger, batchLimit: 500, maxBatchesPerSession: 1000 });
+    await rec.tick();
+    assert.equal((db.prepare('SELECT count(*) AS n FROM records').get() as { n: number }).n, 100_000, `trial ${trial}: resume completes exactly`);
     check(db);
     db.close();
   }
-  console.log(`# ingest: ${TRIALS} trials, ${midWork} killed mid-ingest, ${Date.now() - t0} ms`);
-  if (TRIALS >= 5) assert.ok(midWork >= Math.ceil(TRIALS / 2), `only ${midWork}/${TRIALS} kills landed mid-ingest; the harness is not exercising crashes`);
+  console.log(`# reconcile: ${TRIALS} trials, ${midWork} killed mid-write, ${Date.now() - t0} ms`);
+  if (TRIALS >= 5) assert.ok(midWork >= Math.ceil(TRIALS / 2), `only ${midWork}/${TRIALS} kills landed mid-write`);
 });
 
 test(`kill -9 during ledger writes ×${TRIALS}: DB consistent, every task has all 5 items or none exist`, async () => {
@@ -2770,7 +3447,7 @@ test(`kill -9 during ledger writes ×${TRIALS}: DB consistent, every task has al
   const t0 = Date.now();
   for (let trial = 0; trial < TRIALS; trial++) {
     const home = tempHome();
-    const { finished } = await runAndKill(home, 'ledger', 20 + Math.floor(Math.random() * 200));
+    const { finished } = await runAndKill([WORKER, home, 'ledger'], {}, 'ready\n', 20 + Math.floor(Math.random() * 200));
     const db = new DatabaseSync(join(home, 'db', 'aihub.sqlite'));
     check(db);
     const tasks = (db.prepare('SELECT count(*) AS n FROM tasks').get() as { n: number }).n;
@@ -2792,28 +3469,30 @@ test('the harness spool really contains corrupt lines and duplicates', () => {
 });
 ```
 
-- [ ] **Step 3: Run the quick version** (it passes immediately because 3.2/3.3 already commit atomically. To see it
+- [ ] **Step 4: Run the quick version** (it passes immediately because 3.2–3.4 already commit atomically. To see it
 catch a bug — verified in scratch — temporarily move `setOffset.run(...)` in `ingest.ts` out of the `tx(...)` callback
-into a separate `tx(db, () => { setOffset.run(source, inode, newOffset, now()); })` after it, run, watch the ingest
-test fail, then revert with Edit and re-run)
+into a separate `tx(db, () => { setOffset.run(source, inode, newOffset, now()); })` after it, run with
+`AIHUB_CRASH_TRIALS=20`, watch the ingest test fail, then revert with Edit and re-run. At the default 5 trials the
+catch is probabilistic: in scratch one 5-trial run missed it, the 20-trial run failed on its first trial)
 
 Run: `node --test packages/daemon/test/crash.test.ts`
-Expected: `ℹ pass 3`, `ℹ fail 0`, lines `# ingest: 5 trials, 5 killed mid-ingest, …` and `# ledger: 5 trials, …`.
+Expected: `ℹ pass 5`, `ℹ fail 0`, lines `# ingest: 5 trials, …`, `# daemon: …`, `# reconcile: …`, `# ledger: …`.
 
-- [ ] **Step 4: Run the acceptance version in the background** (runtime estimate: ≈ 0.4 s per ingest trial and
-≈ 0.7–0.9 s per ledger trial on the dev Mac → ≈ 4–5 min for 200 + 200)
+- [ ] **Step 5: Run the acceptance version in the background** (runtime estimate from the scratch run: see "Verified
+in scratch"; ≈ 0.47 s per ingest trial, ≈ 0.42 s per aihubd trial, ≈ 0.44 s per reconcile trial, ≈ 0.65 s per ledger
+trial → ≈ 6.5–7 min for 4 × 200, measured 6 min 37 s)
 
 Run: `AIHUB_CRASH_TRIALS=200 node --test packages/daemon/test/crash.test.ts > /tmp/aihub-crash-200.log 2>&1` (in the
 background; then read the log)
-Expected: `ℹ pass 3`, `ℹ fail 0`, `# ingest: 200 trials, ≥ 100 killed mid-ingest, …`, `# ledger: 200 trials, ≥ 100 killed mid-write, …`.
+Expected: `ℹ pass 5`, `ℹ fail 0`, and for each workload `200 trials, ≥ 100 killed mid-…`.
 
-- [ ] **Step 5: Run the whole check, then commit**
+- [ ] **Step 6: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0 (357 + 3 = 360 Node tests; adds ≈ 6 s for the 5-trial version).
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 65 (adds ≈ 11 s for the 5-trial version).
 
 ```bash
-git add packages/daemon/test/crash-worker.ts packages/daemon/test/crash.test.ts
-git commit -m "test(daemon): kill -9 crash harness for ingest and ledger writes
+git add packages/daemon/test/spool-fixtures.ts packages/daemon/test/crash-worker.ts packages/daemon/test/crash.test.ts
+git commit -m "test(daemon): kill -9 crash harness for ingest, aihubd, reconciler and ledger writes
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
@@ -2827,20 +3506,23 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Test: `packages/daemon/test/launchd.test.ts`, `packages/cli/test/daemon-cli.test.ts`
 
 **Interfaces:**
-- Consumes: `ulid()` (core ids), `hubHome()` (core paths).
+- Consumes: `ulid()` (core ids), `hubHome()` (core paths), `canonicalPath` (3.4).
 - Produces:
   - `LAUNCHD_LABEL = 'local.aihub.aihubd'`; `renderPlist({nodePath, mainPath, hubHome, label?}): string`.
   - `installAgent(o: AgentOptions): AgentResult`, `uninstallAgent(o)`; `AgentOptions {userHome, hubHome,
     launchAgentsDir?, approve, uid, exec, nodePath, mainPath}`; `AgentResult {done, plistPath, actions, message}`;
     `type Exec = (cmd, args) => {status, stderr}`.
-  - Gate: without `approve` → dry run (nothing written or run). `launchctl bootstrap gui/<uid> <plist>` /
-    `launchctl bootout gui/<uid>/local.aihub.aihubd` run only when the target dir is `<userHome>/Library/LaunchAgents`
-    **and** `approve`. Uninstall moves the plist to `<hub>/backups/launchd/local.aihub.aihubd.<ulid>.plist`.
+  - Gate: without `approve` → dry run (nothing written or run). "Real domain" = the target dir's canonical, case-folded
+    path equals `<userHome>/Library/LaunchAgents` (fails closed). Only for the real domain with `approve`:
+    `launchctl print gui/<uid>/local.aihub.aihubd` (identical plist already present → done if loaded),
+    `launchctl bootstrap gui/<uid> <plist>`, `launchctl bootout gui/<uid>/local.aihub.aihubd`; a real-domain install
+    whose `mainPath` is inside `.claude/worktrees/` is refused. Install creates `<hub>/logs` (0700). Uninstall moves the
+    plist to `<hub>/backups/launchd/local.aihub.aihubd.<ulid>.plist`.
   - CLI: `node packages/cli/src/main.ts daemon install|uninstall [--approve] [--launch-agents-dir DIR]`; exit 0 done,
     2 dry run, 1 refused/failed, 64 usage.
 
 - [ ] **Step 1: Write the failing launchd tests** (temp LaunchAgents dir; fake user home for the "real domain" path with
-a recording `exec`; `plutil -lint`)
+a recording `exec`; case variant; worktree refusal; `plutil -lint`)
 
 **File: `packages/daemon/test/launchd.test.ts`**
 
@@ -2869,6 +3551,7 @@ test('renderPlist: label, program, AIHUB_HOME, logs; XML-escaped; plutil -lint a
   assert.match(xml, /<key>Label<\/key><string>local\.aihub\.aihubd<\/string>/);
   assert.match(xml, /<string>\/a &amp; b\/&lt;main&gt;\.ts<\/string>/);
   assert.match(xml, /<key>AIHUB_HOME<\/key><string>\/h<\/string>/);
+  assert.match(xml, /<key>AIHUB_LAUNCHD<\/key><string>1<\/string>/);
   assert.match(xml, /<string>\/h\/logs\/launchd\.err\.log<\/string>/);
   const f = join(tempHome(), 'x.plist');
   writeFileSync(f, xml);
@@ -2939,6 +3622,31 @@ test('uninstall moves the plist into the hub backups (never deletes); nothing in
   assert.equal(readFileSync(join(o.hubHome, 'backups', 'launchd', backups[0]), 'utf8'), content);
   assert.deepEqual(calls, []);
 });
+
+test('real domain: identical re-install checks launchctl print first and does not bootstrap twice', () => {
+  const { o, calls } = opts({ approve: true });
+  assert.equal(installAgent(o).message, 'installed and loaded');
+  assert.equal(installAgent(o).message, 'already installed and loaded');
+  assert.deepEqual(calls.map((c) => c[1]), ['bootstrap', 'print']);
+  assert.ok(existsSync(join(o.hubHome, 'logs')), 'install creates the logs dir the plist points at');
+});
+
+test('real domain: a case variant or symlink of ~/Library/LaunchAgents counts as the real domain', () => {
+  const { o, calls } = opts({ approve: true });
+  mkdirSync(join(o.userHome, 'Library', 'LaunchAgents'), { recursive: true });
+  const r = installAgent({ ...o, launchAgentsDir: join(o.userHome, 'library', 'launchagents') });
+  assert.equal(r.done, true);
+  assert.equal(calls[0][1], 'bootstrap', 'launchctl is part of the (gated) real-domain install');
+});
+
+test('real domain: install from a .claude/worktrees checkout is refused after approval; the dry run still shows the plan', () => {
+  const { o, calls } = opts({ mainPath: '/Users/fake/aihub/.claude/worktrees/x/packages/daemon/src/main.ts' });
+  assert.match(installAgent(o).message, /dry run/);
+  const r = installAgent({ ...o, approve: true });
+  assert.equal(r.done, false);
+  assert.match(r.message, /worktrees/);
+  assert.deepEqual(calls, []);
+});
 ```
 
 - [ ] **Step 2: Write the failing CLI tests** (fake `HOME`, temp `AIHUB_HOME`; `--approve` only together with
@@ -3004,10 +3712,13 @@ Expected: FAIL — `ERR_MODULE_NOT_FOUND` for `../src/launchd.ts`; the CLI tests
 // logic behind `aihub daemon install|uninstall`. Without `approve` nothing is written and nothing is run: the caller gets
 // the plan (dry run). launchctl is run ONLY when the target directory is the user's real ~/Library/LaunchAgents AND
 // `approve` is set; tests pass a fake user home and a recording `exec`, so they never reach launchd.
-// Uninstall never deletes: the plist is moved into <hub home>/backups/launchd/.
+// Uninstall never deletes: the plist is moved into <hub home>/backups/launchd/. "Real domain" is decided on canonical,
+// case-folded paths (a symlink or case variant of ~/Library/LaunchAgents counts as real). A real-domain install from a
+// `.claude/worktrees/` checkout is refused (the worktree may be cleaned up; plan Q3).
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, sep } from 'node:path';
 import { ulid } from '../../core/src/ids.ts';
+import { canonicalPath } from './canonical.ts';
 
 export const LAUNCHD_LABEL = 'local.aihub.aihubd';
 
@@ -3030,6 +3741,7 @@ export function renderPlist(p: PlistInput): string {
   <key>EnvironmentVariables</key>
   <dict>
     <key>AIHUB_HOME</key><string>${esc(p.hubHome)}</string>
+    <key>AIHUB_LAUNCHD</key><string>1</string>
   </dict>
   <key>WorkingDirectory</key><string>${esc(p.hubHome)}</string>
   <key>RunAtLoad</key><true/>
@@ -3064,7 +3776,9 @@ export interface AgentResult { done: boolean; plistPath: string; actions: string
 const target = (o: AgentOptions) => {
   const real = join(o.userHome, 'Library', 'LaunchAgents');
   const dir = o.launchAgentsDir ?? real;
-  return { dir, plistPath: join(dir, `${LAUNCHD_LABEL}.plist`), realDomain: resolve(dir) === resolve(real) };
+  let realDomain: boolean;
+  try { realDomain = canonicalPath(dir).toLowerCase() === canonicalPath(real).toLowerCase(); } catch { realDomain = true; }   // fail closed
+  return { dir, plistPath: join(dir, `${LAUNCHD_LABEL}.plist`), realDomain };
 };
 
 export function installAgent(o: AgentOptions): AgentResult {
@@ -3073,9 +3787,16 @@ export function installAgent(o: AgentOptions): AgentResult {
   const actions = [`write ${plistPath}`];
   if (realDomain) actions.push(`launchctl bootstrap gui/${o.uid} ${plistPath}`);
   if (!o.approve) return { done: false, plistPath, actions, message: 'dry run: nothing written; re-run with --approve after review' };
+  if (realDomain && o.mainPath.includes(`${sep}.claude${sep}worktrees${sep}`)) {
+    return { done: false, plistPath, actions, message: `refused: ${o.mainPath} is inside a .claude/worktrees checkout; install from a stable path` };
+  }
+  mkdirSync(join(o.hubHome, 'logs'), { recursive: true, mode: 0o700 });   // the plist's StandardOut/ErrPath directory
   if (existsSync(plistPath)) {
     if (readFileSync(plistPath, 'utf8') !== plist) {
       return { done: false, plistPath, actions, message: `refused: ${plistPath} exists with different content; run uninstall first` };
+    }
+    if (realDomain && o.exec('launchctl', ['print', `gui/${o.uid}/${LAUNCHD_LABEL}`]).status === 0) {
+      return { done: true, plistPath, actions, message: 'already installed and loaded' };
     }
   } else {
     mkdirSync(dir, { recursive: true });
@@ -3150,12 +3871,12 @@ process.exit(main());
 - [ ] **Step 6: Run the tests to verify they pass**
 
 Run: `node --test packages/daemon/test/launchd.test.ts packages/cli/test/daemon-cli.test.ts`
-Expected: `ℹ pass 9`, `ℹ fail 0`.
+Expected: `ℹ pass 12`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm test` (Node + Swift)
-Expected: exit 0 (360 + 9 = 369 Node tests; Swift test passes; typecheck reported as skipped).
+Expected: exit 0; M1 baseline + 77 Node tests; Swift test passes; typecheck reported as skipped (or green, if M2 A3 landed).
 
 - [ ] **Step 8: Commit**
 
@@ -3171,82 +3892,92 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 Do **not** run `node packages/cli/src/main.ts daemon install --approve` without `--launch-agents-dir`, and do not run
 any `launchctl` command against `gui/<uid>`. Show Nilay the dry-run output
 (`node packages/cli/src/main.ts daemon install`, exit 2, which writes nothing) and wait for his explicit go. The real
-install also needs a decision on where the daemon runs from (open question Q3): the plist points at the repo checkout's
-`packages/daemon/src/main.ts` and the current `node`, which breaks if either moves.
+install also needs his decision on where the daemon runs from (Q3); the code already refuses a real-domain install from a
+`.claude/worktrees/` checkout.
 
 ---
 
 ## M3 acceptance (master plan)
 
-- [ ] `npm test` green (expected 369 Node tests + Swift; numbers above assume M1's 313 and no M2 merge yet — after M2
-  merges, add M2's count).
-- [ ] **200/200 crash trials consistent** for ingest and for ledger: `AIHUB_CRASH_TRIALS=200 node --test packages/daemon/test/crash.test.ts`
-  (≈ 4–5 min, background). The snapshot workload is M6's (O4).
-- [ ] **No event lost while the daemon is down**: `daemon-ingest.test.ts` (spooled before first start, while running,
-  between restarts, with a duplicate) green.
-- [ ] **Degraded modes enter/exit correctly**: `disk.test.ts` green (injected source). Real full-disk run: "not run,
-  needs Nilay's approval" unless he approved Task 3.5 Step 8.
+- [ ] `npm test` green (M1 baseline + 77 Node tests + Swift).
+- [ ] **200/200 crash trials consistent** for each of ingest, daemon, reconcile and ledger:
+  `AIHUB_CRASH_TRIALS=200 node --test packages/daemon/test/crash.test.ts` (background). The snapshot workload is M6's (O4).
+- [ ] **No event lost while the daemon is down**: `daemon-ingest.test.ts` green; socket answers during a 100 k backlog.
+- [ ] **Degraded modes enter/exit correctly**: `disk.test.ts` green (injected source, real SQLITE_FULL). Real disk-image
+  run: "not run, needs Nilay's approval" unless he approved Task 3.5 Step 8.
 - [ ] Start twice → second exits 3; socket 0600 in a 0700 dir; migrate from empty and from the v1 fixture; WAL on.
-- [ ] Reconciler: stub records ingested on the next tick, offsets advance, idle/interrupted marking; real store roots refused.
+- [ ] Reconciler: stub records on the next tick, offsets advance, idle/interrupted marking; real roots refused for
+  `normal` adapters; `lab-only` adapters read lab-cwd sessions only.
 - [ ] launchd: plist lints; install/uninstall only into a temp LaunchAgents dir; real install not done (STOP).
 - [ ] Write `docs/m3-report.md` (what was built, test counts, crash numbers and runtime, not-run items, open items) and
-  commit it: `git add docs/m3-report.md && git commit -m "docs: M3 report" ` (message ends with the Co-Authored-By line).
+  commit it: `git add docs/m3-report.md && git commit -m "docs: M3 report"` (message ends with the Co-Authored-By line).
 
 ## Unresolved technical risks
 
 | # | Risk | Mitigation / status |
 |---|---|---|
-| R1 | Spool growth: M3 never truncates or rotates `events.ndjson` (no-deletion rule, and the hook appends by path). Over months it grows unbounded | Needs a rotation protocol agreed with M2 (daemon renames the file, hook re-creates by path, daemon drains the renamed file after a grace period, archive or delete only with approval). Open item O2 |
-| R2 | A hook that dies mid-`write(2)` without the trailing `\n` leaves a partial line that is joined to the next hook's line → both quarantined (one real event lost). M2 writes a lone `\n` after a short write, but a SIGKILL inside `write(2)` cannot | Regular-file `O_APPEND` writes of < 64 KiB are not split in practice on APFS; the loss is counted in `quarantine`, never silent. Measured nowhere yet |
-| R3 | `synchronous=FULL` costs fsyncs: ledger trials show ≈ 0.7–0.9 s per trial and the 100 k-line ingest ≈ 2 s; fine for M3 volumes but the M15 soak may show I/O load | Switch to `NORMAL` (safe for process crashes) if the soak shows a problem; documented in D5 |
-| R4 | The log file `logs/aihubd.log` has no rotation (no deletion allowed) | Open item O3: size-capped rename to `aihubd.<ulid>.log`, archive policy needs Nilay |
-| R5 | One DB connection is shared by ingest (timer) and reconciler (async ticks). Safe because every transaction is synchronous inside `tx()` and Node is single-threaded; a future `await` inside a `tx()` callback would break it | Code comment + review rule: no `await` inside `tx()`. Later milestones that need parallel readers open a second, read-only connection (WAL allows it; tested in 3.2) |
-| R6 | `statfsSync` reports the volume, not AIHub's own usage; the snapshot quotas of spec §5 (5 GB/repo, 20 GB total) are M6's and are not modelled here | M6 adds quota accounting and feeds the same `DiskMode` |
+| R1 | Spool growth: M3 never truncates or rotates `events.ndjson` (no-deletion rule, and the hook appends by path) | Needs a rotation protocol agreed with M2 (daemon renames the file, hook re-creates by path, daemon drains the renamed file after a grace period; archive or delete only with approval). Capped ingest passes (D17) keep a huge spool from blocking the socket meanwhile. O2 / Q6 |
+| R2 | A hook killed between a short `write(2)` and its lone `\n` (M2 §1) leaves a partial line that the next hook's line is appended to → that whole line is quarantined, one real event lost (review Minor 8) | Counted in `quarantine`, never silent. Possible later improvement: try to recover a trailing valid frame after the last `{"v":1,` inside a quarantined line. Known M2/M3 limit |
+| R3 | `synchronous=FULL` costs fsyncs (≈ 2–2.5 s per 100 k lines; ledger trials ≈ 0.7 s); kill -9 cannot show its power-loss benefit | Switch to `NORMAL` (safe for process crashes) if the M15 soak shows I/O load. Q5 |
+| R4 | `logs/aihubd.log` and `logs/launchd.err.log` have no rotation (no deletion allowed) | O3 / Q6: size-capped rename to `aihubd.<ulid>.log`, archive policy needs Nilay |
+| R5 | One DB connection is shared by ingest (timer) and reconciler (async ticks). Safe because every transaction is synchronous inside `tx()`; a future `await` inside a `tx()` callback would break it | Comment on `tx()` + review rule: no `await` inside `tx()`. Later milestones that need parallel readers open a second, read-only connection (WAL allows it; tested in 3.2) |
+| R6 | Snapshot quotas (spec §5) are M6's; M3 reports quota pressure 0 | M6 passes `quotaUsage` to `hubComponents` |
 | R7 | Socket path limit (104 bytes). The default home gives ≈ 64 bytes; a long `AIHUB_HOME` fails fast with a clear error | Tested; acceptable |
-| R8 | The launchd plist runs `node` + the repo's `main.ts` from the checkout; moving either breaks the agent | Q3 for Nilay (installed copy vs checkout) before the real install |
+| R8 | The launchd plist runs `node` + the repo's `main.ts` from the checkout; moving either (or a node upgrade) breaks the agent | Q3; worktree installs are refused for the real domain |
+| R9 | A persistent start failure (schema too new, socket path too long) exits 1 → launchd retries every 10 s and `launchd.err.log` grows | Rare and visible; a backoff or `KeepAlive {Crashed:true}` trade-off is Q7 |
+| R10 | A crash between `listen()` on the temp socket name and `rename()` leaves one inert `run/aihubd.<pid>.<ms>.sock` (never removed, no-deletion rule) (review Minor 13) | Accepted and documented; at most one per crash at that instant |
 
 ## Self-review
 
-**Spec / master-plan coverage:** 3.1 → Task 3.1 (start twice → exit 3; 0600 socket; structured logs; PID file + lock).
-3.2 → Task 3.2 (all ten listed tables + FTS5, migrate from empty and from the v1 fixture, WAL). 3.3 → Task 3.3 (truncated
-tail, duplicates ×3, out-of-order timestamps, 100 k lines, plus every quarantine class and replaced-file handling).
-3.4 → Task 3.4 (stub adapter: next tick ingests, offsets advance, idle/interrupted; real-store refusal). 3.5 → Task 3.5
-(injected source; real disk image gated). 3.6 → Task 3.6 (ingest + ledger ×200; snapshot deferred to M6 — stated, not
-hidden). 3.7 → Task 3.7 (plist lint, temp LaunchAgents, approval gate). Acceptance "no event lost while daemon down" →
-`daemon-ingest.test.ts`. Spec §8 rows "partial spool line", "duplicate event", "daemon crash mid-write", "disk full"
-(daemon side) are covered; "missed event" is covered only with the stub (real adapters: 4.7).
+**Spec / master-plan coverage:** 3.1 → Task 3.1 (start twice → exit 3; 0600 socket; structured logs that cannot crash
+the daemon; PID file + lock; socket up before components). 3.2 → Task 3.2 (all ten listed tables + FTS5 + quarantine,
+migrate from empty and from the v1 fixture, WAL). 3.3 → Task 3.3 (truncated tail, duplicates ×3, out-of-order
+timestamps, 100 k lines, plus every quarantine class, replaced file, allow-listed payload, capped passes). 3.4 → Task
+3.4 (stub adapter: next tick ingests, offsets advance, idle/interrupted; real-store refusal; lab-only path). 3.5 → Task
+3.5 (injected source + real SQLITE_FULL; disk image gated, with a procedure that can show the transitions). 3.6 → Task
+3.6 (ingest, aihubd, reconcile, ledger ×200; snapshot deferred to M6 — stated). 3.7 → Task 3.7 (plist lint, temp
+LaunchAgents, approval gate). Acceptance "no event lost while daemon down" → `daemon-ingest.test.ts`. Spec §8 rows
+"partial spool line", "duplicate event", "daemon crash mid-write", "disk full" (daemon side) are covered; "missed event"
+only with the stub (real adapters: 4.7).
 
 **Contradictions checked:**
-- Master plan 4.1 writes `sessionMeta()`; this plan uses `sessionMeta(sessionId)` and adds `limit` to `readRecords` (D14).
-  Flagged for the interfaces session and Nilay.
-- The master plan's 3.2 table list has no quarantine table; the plan adds `quarantine` (D6), consistent with spec §8.
+- Master plan 4.1 writes `sessionMeta()`; this plan uses `sessionMeta(sessionId)` and adds `limit` (D14) — adopted by
+  the interfaces draft.
+- The lab-session exception (spec §7.5, master plan 4.1) vs the M3 root refusal: resolved by `Adapter.mode = 'lab-only'`
+  plus the reconciler's own `isLabCwd` check (D10), the "construction mode" the interfaces draft proposed (its Q25).
+- Spec §5 ties 80 %/95 % to snapshot quotas; the plan now applies them to quota pressure (from M6) and uses absolute
+  free bytes for the volume (D11).
 - Spec §8 says disk full → "snapshots pause (pinned first), indexing pauses, DB read-only". M3 has no snapshots and
-  indexing happens inside DB writes, so M3 implements "DB read-only" (ingest + reconcile stop); `thin`/`pinned-only`
-  are reported for M6 to act on.
-- M2 contract §1 says `cursor` never appears in M2 spool lines; the ingester still accepts `app: "cursor"` (valid
-  `App`) so a later Cursor hook needs no daemon change. Not a contradiction, a tolerance.
-- `daemon-paths.ts` defines `spoolFile = spool/events.ndjson`, matching M2 contract §1; M2's `paths.ts` change (A1) may
-  add the same path to core — O1 reconciles them after both merge.
+  indexing happens inside DB writes, so M3 implements "DB read-only"; `thin`/`pinned-only` are for M6 to act on.
+- M2 contract §1 says `cursor` never appears in M2 spool lines; the ingester still accepts `app: "cursor"` so a later
+  Cursor hook needs no daemon change. A tolerance, not a contradiction.
+- `daemon-paths.ts` `spoolFile` duplicates M2's `HubPaths.spoolFile` (same value) and `SpoolRecordV1` duplicates M2's
+  extended `HubEvent` — O1 reconciles both after M2 merges.
 
-**Task dependencies:** 3.1 → 3.2 → 3.3 → 3.4 → 3.5 → 3.6 (needs 3.2/3.3) → 3.7 (needs only 3.1's paths and core
-`ulid`; could run in parallel with 3.4–3.6 in a separate worktree, since it touches no shared file). `services.ts` is
-replaced whole in 3.3, 3.4 and 3.5 and `daemon-ingest.test.ts` in 3.3 and 3.5 — run those tasks in order. Every task's
-tests were run in isolation at that task's state (see "Verified in scratch").
+**Task dependencies:** 3.1 → 3.2 → 3.3 → 3.4 → 3.5 → 3.6 → 3.7 (3.7 needs `canonical.ts` from 3.4). `services.ts` is
+replaced whole in 3.3, 3.4 and 3.5; `main.ts` in 3.1, 3.3 and 3.5; `daemon-ingest.test.ts` in 3.3 and 3.5;
+`log.test.ts` in 3.1 and 3.3; `spool-fixtures.ts` in 3.3 and 3.6 — run the tasks in order. Every task's tests were run
+in isolation at that task's state (see "Verified in scratch").
 
 **Tests that could mislead (and what was done):**
-- "No duplicate events" after kill -9 is guaranteed by the primary key alone; the harness instead compares the stored
-  set with the committed spool prefix and checks the resumed total (Task 3.6, points 2–3).
-- A crash harness whose kill lands before the first write or after the last proves nothing; it now reports and enforces
-  "≥ half killed mid-write" (20/20 in the scratch run).
-- The disk tests never fill a disk; they prove the state machine and the ingest gate only. The report must say so.
-- The launchd "real domain" test uses a fake user home and a recording `exec`; it proves the gate logic and the exact
+- "No duplicate events" after kill -9 is guaranteed by the primary key alone; the harness compares stored sets with the
+  committed prefix / offsets and checks the resumed totals.
+- A crash harness whose kill lands before the first write or after the last proves nothing; it enforces "≥ half killed
+  mid-write" per workload (the reconcile workload was enlarged to 50 × 2000 records after a first version finished too
+  fast to be killed mid-write).
+- Kill -9 cannot test `synchronous=FULL` (page cache survives) — stated in the harness and the report.
+- The disk tests never fill a disk; they prove the state machine, the ingest gate and the real `SQLITE_FULL` path. The
+  report must say so.
+- The launchd "real domain" tests use a fake user home and a recording `exec`; they prove the gate logic and exact
   `launchctl` arguments, not that launchd accepts the plist (only `plutil -lint` checks syntax).
-- The store-root test asserts refusal for real paths without touching them (lexical check first); it cannot prove an
-  M4 adapter honours the guard — M4.1's contract suite must call it.
-- Five racing starts proved one winner on this Mac in each scratch run; it is a sample, not a proof — the lock's
-  correctness rests on SQLite's fcntl locking (D1).
+- The store-root tests refuse real paths without touching them (lexical, case-folded check first); they cannot prove an
+  M4 adapter honours `lab-only` inside `readRecords` — M4.1's contract suite must test that layer.
+- Five racing starts proved one winner in each scratch run; a sample, not a proof — correctness rests on SQLite's fcntl
+  locking (D1).
+- The socket-latency test asserts < 500 ms per status call during a backlog; on a heavily loaded machine it could be
+  slower. Passes are capped at 2000 lines (≈ 40–140 ms each in scratch) to leave a wide margin.
 
-**Placeholder scan:** no TBD/TODO; every code step has complete code; the only "replace the file" steps show the whole
+**Placeholder scan:** no TBD/TODO; every code step has complete code; every "replace the file" step shows the whole
 new file.
 
 ## Verified in scratch vs not
@@ -3257,32 +3988,73 @@ from this document task by task and run there.
 | Item | Verified? |
 |---|---|
 | `node:sqlite` present in Node 26.7.0 (no flag, no warning), SQLite 3.53.4, FTS5 | yes |
-| Each task's tests at that task's state, code extracted from this document (3.1: 9, 3.2: 8, 3.3: 12, 3.4: 8 incl. daemon-ingest, 3.5: 9, 3.6: 3, 3.7: 9 — all pass, 0 fail) | yes |
-| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 50 files, **369 tests, 369 pass** | yes |
-| Crash harness at 20 trials per workload: ingest 20/20 killed mid-ingest, ledger 20/20 mid-write, all consistent | yes |
-| Crash harness at **200 trials per workload**: ingest 200/200 consistent (197 killed mid-ingest, 85 s), ledger 200/200 consistent (200 mid-write, 131 s); total 3 min 36 s | yes (scratch, background) |
-| Harness catches a real bug: with the offset committed in a separate transaction, the 5-trial ingest test fails | yes |
+| Each task's tests at that task's state, code extracted from this document (3.1: 13, 3.2: 8, 3.3: 13 + 9, 3.4: 14, 3.5: 13, 3.6: 5, 3.7: 12 — all pass, 0 fail) | yes |
+| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 51 files, **390 tests, 390 pass** (M1 313 + 77) | yes |
+| Socket latency during a 100 k-line backlog: first ping 132–181 ms after spawn, max status latency 121–341 ms (341 ms only with 5000-line passes; 2000-line passes ≤ 140 ms) | yes |
+| Real `SQLITE_FULL` via `PRAGMA max_page_count` → read-only, failed batch rolled back, backlog ingested after room returns (this test found that `tx()` masked the original error when SQLite had already rolled back — fixed) | yes |
+| Crash harness at **200 trials per workload** (final code): ingest 200/200 consistent (199 killed mid-ingest, 95 s); aihubd 200/200 (189 mid-ingest, 84 s); reconcile 200/200 (200 mid-write, 88 s); ledger 200/200 (200 mid-write, 131 s); total 6 min 37 s | yes (scratch, background) |
+| Harness catches a real bug (offset committed in a separate transaction): 20-trial run fails on its first trial; a 5-trial run once missed it (probabilistic at the default count) | yes |
 | `plutil -lint` on the rendered plist | yes |
 | Swift tests | not re-run (M3 changes no Swift code) |
 | Typecheck | not run (no TypeScript compiler installed) |
-| Real full-disk run on a disk image | **not run — needs Nilay's approval** |
+| Real disk-image run | **not run — needs Nilay's approval** |
 | Real `~/Library/LaunchAgents` install / any `launchctl` | **not run — STOP, Nilay only** |
 | Behaviour with M2's real Swift hook writing the spool | not run (M2 not implemented); tested against the M2 contract shape with synthetic lines |
 
 ## Open items
 
-- **O1** After M2 merges: take `spoolFile` from `packages/core/src/paths.ts` and drop the duplicate in `daemon-paths.ts`;
-  add a test vector check that the daemon reads exactly M2's `testdata/vectors/hubevent.json` line.
+- **O1** After M2 merges: take `spoolFile` from `packages/core/src/paths.ts`, use core's extended `HubEvent` instead of
+  `SpoolRecordV1`, and add a test that the daemon ingests exactly M2's `testdata/vectors/hubevent.json` line.
 - **O2** Spool rotation protocol with M2 (R1).
 - **O3** Log rotation and retention (R4).
-- **O4** M6 adds a `snapshot` workload to the crash harness and re-runs ×200.
-- **O5** M2 contract is draft v1: re-check `spool-record.ts` against its final version before implementing.
+- **O4** M6 adds a `snapshot` workload to the crash harness and re-runs ×200; M6 passes `quotaUsage`.
+- **O5** M2 contract is draft v2: re-check `spool-record.ts` against its final version before implementing.
+- **O6** Interfaces Q24 (`readItems` on the `Adapter` interface) is not adopted in M3: the reconciler stores
+  metadata only, so it has no use for items; M5 can call `readItems` on M4 adapters directly. Additive later if needed.
+- **O7** Interfaces Q26: `records.at` stays `NOT NULL`; M4's documented fallback time (`toAdapterRecord`) is acceptable
+  as long as M8/M9 never present it as a recorded time (their `NormalisedRecord.at` keeps `null`).
 
 ## Questions for Nilay
 
 - **Q1** OK to use an exclusive SQLite lock as the single-instance lock (D1) instead of a pid-file protocol?
+  *Recommendation: yes.*
 - **Q2** OK to add the `quarantine` table (D6) and to keep a ≤ 4 KiB sample of each bad spool line there?
-- **Q3** For the real launchd install: run the daemon from the repo checkout (as planned) or from an installed copy
-  (e.g. `~/Library/Application Support/AIHub/app/`)? The second survives repo moves but needs an install step.
-- **Q4** Degraded thresholds are volume-wide (D11). Should `read-only`'s 256 MiB floor be larger on your disk?
-- **Q5** `synchronous=FULL` (D5) vs `NORMAL`: keep FULL unless the soak shows load?
+  *Recommendation: yes (the spool holds no secrets; D15 limits what valid lines store).*
+- **Q3** For the real launchd install: run the daemon from the repo checkout or from an installed copy (e.g.
+  `~/Library/Application Support/AIHub/app/`)? *Recommendation: an installed copy plus a pinned node path, decided
+  before the Task 3.7 Step 9 STOP; worktree checkouts are already refused.*
+- **Q4** Degraded thresholds (D11): volume thin < 10 GiB free, pinned-only < 2 GiB, read-only < 256 MiB; quota 80 / 95 %.
+  *Recommendation: accept these defaults; raise read-only to 1 GiB if the Mac's disk is often near full.*
+- **Q5** `synchronous=FULL` (D5) vs `NORMAL`. *Recommendation: keep FULL unless the M15 soak shows I/O load.*
+- **Q6** Spool and log growth: M3 never rotates or deletes (R1, R4). A rotation/archive policy needs your rules and an M2
+  protocol. *Recommendation: decide before M15; until then growth is reported in `status` (`lagBytes`) only.*
+- **Q7** launchd retry on persistent start failure (R9): keep `KeepAlive {SuccessfulExit:false}` (retries every 10 s)
+  or use `{Crashed:true}` (no retry after a clean error exit, but also none after an uncaught exception)?
+  *Recommendation: keep the current setting; start failures are rare and visible in `launchd.err.log`.*
+
+## Fix round 1 (review `reviews/m3-plan-review.md`)
+
+| Finding | Status | Where |
+|---|---|---|
+| I1 lab-session exception blocked by the root guard | fixed | D10; `adapter.ts` (`mode`, `isLabCwd`), `reconciler.ts`; tests in `reconciler.test.ts`; contract §2 |
+| I2 thresholds on the wrong quantity | fixed (defaults → Q4) | D11; `disk.ts` (`nextMode` with quota + absolute free bytes); `disk.test.ts`; contract §4 |
+| I3 guard fails open on `realpath` error | fixed | `canonical.ts`, `adapter.ts` `overlapsRealStore`; ENOENT-under-symlink and ELOOP tests |
+| I4 logger throws → crash-loop | fixed | D16; `log.ts`, `ingest-service.ts`, `reconciler.ts`; `log.test.ts`; `logDropped` in status |
+| I5 disk-image run cannot show its purpose | fixed | Task 3.5 Step 8 (512 MiB image + `AIHUB_DISK_THRESHOLDS`, expected transitions); real `SQLITE_FULL` test (it found the masked-error bug in `tx()`) |
+| I6 crash harness misses reconciler and daemon | fixed | `crash-worker.ts` `reconcile` workload; `crash.test.ts` `daemon` workload (real `aihubd`) |
+| I7 startup blocks the socket | fixed | D2, D17; `daemon.ts` (socket first), `ingest-service.ts` (capped, yielding passes), reconciler first tick unawaited; latency test in `daemon-ingest.test.ts` |
+| Minor 1 case-sensitive lexical check | fixed | `canonical.ts` `isInside` (case-folded); test |
+| Minor 2 `homedir()` follows `$HOME` | fixed | `realStoreRoots` guards `homedir()` and `userInfo().homedir` |
+| Minor 3 unknown spool keys stored verbatim | fixed | D15; `spool-record.ts` projection; `unknownKeys` count; test |
+| Minor 4 launchd restart loop on exit 3 | fixed (exit 1 case → R9/Q7) | `main.ts` `AIHUB_LAUNCHD=1` → exit 0; plist env |
+| Minor 5 `active` with `ended_at` set | fixed | reconciler `upSession` clears `ended_at` on revive; test |
+| Minor 6 `leases` lacks `heartbeat_at` | fixed | `schema.ts` + golden |
+| Minor 7 FULL vs NORMAL untested; last commit unchecked | fixed (documented + check) | `crash.test.ts` limit note; worker prints `c <offset>`, harness asserts stored ≥ last |
+| Minor 8 partial line + next line lost | documented | R2 |
+| Minor 9 re-install re-bootstraps | fixed | `installAgent` runs `launchctl print` first for an identical plist; test |
+| Minor 10 lexical `realDomain` | fixed | canonical, case-folded comparison (fails closed); test |
+| Minor 11 logs dir missing; worktree path | fixed | install creates `<hub>/logs`; real-domain install from `.claude/worktrees/` refused; test |
+| Minor 12 stream parsed after too-large; client JSON throw | fixed | `rpc.ts` (stop parsing, destroy; also a > 1 MiB line inside one chunk — found while testing), `client.ts` `bad-reply`; tests |
+| Minor 13 leftover temp socket | documented | R10, comment in `rpc.ts` |
+| Minor 14 duplicated `SpoolRecordV1` / `spoolFile` | documented | O1 |
+| Minor 15 stale totals; no tsc step | fixed | "M1 baseline + N" everywhere; Global Constraints typecheck rule |
