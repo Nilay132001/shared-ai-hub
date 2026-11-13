@@ -1181,7 +1181,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 - [ ] **Step 1: Write the failing DB tests** (incl. the append-only `events` rules: seq order = insert order, the
 duplicate-id dedupe path, UPDATE / DELETE / INSERT OR REPLACE rejected, seq survives VACUUM and a reopen; and the
-migration-append rule)
+migration-append rule; the tests are version-agnostic — "current" is the last migration's version — while v1
+stays pinned by the golden file and its exact table/column set with only migration 1 applied)
 
 **File: `packages/daemon/test/db.test.ts`**
 
@@ -1198,17 +1199,47 @@ import { tempHome } from './helpers.ts';
 const GOLDEN = readFileSync(new URL('./fixtures/schema-v1.sql', import.meta.url), 'utf8');
 const dbFile = () => join(tempHome(), 'db', 'aihub.sqlite');
 
-test('migrate up from empty: v1, WAL, foreign keys on, schema equals the v1 golden', () => {
+// Version-agnostic (D24): later milestones append migrations without editing these tests. "Current" = the last
+// migration's version; v1 itself stays pinned by the golden file and the exact table/column set below.
+const V1_ONLY = MIGRATIONS.slice(0, 1);
+
+test('current schema version is ≥ 1 and equals the last migration; a fresh DB migrates to it with WAL and foreign keys on', () => {
+  assert.equal(MIGRATIONS[0].version, 1);
+  assert.ok(SCHEMA_VERSION >= 1);
+  assert.equal(SCHEMA_VERSION, MIGRATIONS[MIGRATIONS.length - 1].version);
   const db = openDb(dbFile());
-  assert.equal(SCHEMA_VERSION, 1);
-  assert.equal(userVersion(db), 1);
+  assert.equal(userVersion(db), SCHEMA_VERSION);
   assert.equal((db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode, 'wal');
   assert.equal((db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number }).foreign_keys, 1);
-  assert.equal(schemaSql(db), GOLDEN);
   db.close();
 });
 
-test('every master-plan table exists', () => {
+test('v1 is frozen: with only migration 1 applied, the schema equals the v1 golden and the exact v1 table/column set', () => {
+  const db = openDb(dbFile(), V1_ONLY);
+  assert.equal(userVersion(db), 1);
+  assert.equal(schemaSql(db), GOLDEN);
+  const V1_TABLES: Record<string, string[]> = {
+    sessions: ['app', 'session_id', 'worktree', 'cwd', 'transcript_path', 'state', 'access', 'first_seen_at', 'last_activity_at', 'ended_at', 'updated_at'],
+    events: ['seq', 'id', 'at', 'app', 'session_id', 'event', 'worktree', 'tool', 'payload', 'source', 'source_offset', 'ingested_at'],
+    records: ['id', 'app', 'session_id', 'record_id', 'source_offset', 'at', 'kind', 'text', 'tainted', 'ingested_at'],
+    records_fts: ['text'],
+    snapshots: ['id', 'worktree', 'ref', 'commit_sha', 'at', 'trigger', 'pinned', 'status'],
+    tasks: ['id', 'repo', 'worktree', 'branch', 'ticket', 'state', 'created_at', 'updated_at'],
+    items: ['id', 'task_id', 'kind', 'state', 'provenance', 'source_app', 'source_session', 'source_record', 'verified', 'text', 'created_at', 'updated_at'],
+    leases: ['worktree', 'app', 'session_id', 'acquired_at', 'heartbeat_at', 'expires_at'],
+    audit: ['id', 'at', 'calling_app', 'provider', 'items', 'reason'],
+    ingest_offsets: ['source', 'inode', 'offset', 'updated_at'],
+    quarantine: ['id', 'source', 'inode', 'offset', 'length', 'reason', 'sha256', 'sample', 'at'],
+  };
+  const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'records_fts_%' ORDER BY name").all() as { name: string }[]).map((r) => r.name);
+  assert.deepEqual(tables, Object.keys(V1_TABLES).sort());
+  for (const [t, cols] of Object.entries(V1_TABLES)) {
+    assert.deepEqual((db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name), cols, `v1 columns of ${t}`);
+  }
+  db.close();
+});
+
+test('every master-plan table exists at the current version', () => {
   const db = openDb(dbFile());
   const names = (db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table')").all() as { name: string }[]).map((r) => r.name);
   for (const t of ['sessions', 'records', 'events', 'snapshots', 'tasks', 'items', 'leases', 'audit', 'ingest_offsets', 'records_fts', 'quarantine']) {
@@ -1217,7 +1248,7 @@ test('every master-plan table exists', () => {
   db.close();
 });
 
-test('migrate up from a v1 fixture: no-op, data kept; a later migration applies on top', () => {
+test('migrate up from a v1 fixture to the current version, data kept; a further migration applies on top', () => {
   const file = dbFile();
   const fixture = openDb(file, []);                 // empty DB, then the golden v1 SQL as a frozen fixture
   fixture.exec(GOLDEN);
@@ -1225,28 +1256,29 @@ test('migrate up from a v1 fixture: no-op, data kept; a later migration applies 
   fixture.prepare("INSERT INTO ingest_offsets (source, inode, offset, updated_at) VALUES ('spool:events.ndjson', 1, 42, 0)").run();
   fixture.close();
 
-  const db = openDb(file);
-  assert.deepEqual(migrate(db), { from: 1, to: 1 });
+  const db = openDb(file);                          // runs every migration after v1
+  assert.equal(userVersion(db), SCHEMA_VERSION);
+  assert.deepEqual(migrate(db), { from: SCHEMA_VERSION, to: SCHEMA_VERSION }, 'a second run is a no-op');
   assert.equal((db.prepare('SELECT offset FROM ingest_offsets').get() as { offset: number }).offset, 42);
-  const v2 = [...MIGRATIONS, { version: 2, sql: 'ALTER TABLE sessions ADD COLUMN label TEXT;' }];
-  assert.deepEqual(migrate(db, v2), { from: 1, to: 2 });
+  const next = [...MIGRATIONS, { version: SCHEMA_VERSION + 1, sql: 'ALTER TABLE sessions ADD COLUMN label_test_only TEXT;' }];
+  assert.deepEqual(migrate(db, next), { from: SCHEMA_VERSION, to: SCHEMA_VERSION + 1 });
   assert.equal((db.prepare('SELECT offset FROM ingest_offsets').get() as { offset: number }).offset, 42);
   db.close();
 });
 
 test('a failing migration rolls back completely and leaves the version unchanged', () => {
   const db = openDb(dbFile());
-  const bad = [...MIGRATIONS, { version: 2, sql: 'CREATE TABLE extra (x INTEGER); CREATE TABLE sessions (x INTEGER);' }];
+  const bad = [...MIGRATIONS, { version: SCHEMA_VERSION + 1, sql: 'CREATE TABLE extra_test_only (x INTEGER); CREATE TABLE sessions (x INTEGER);' }];
   assert.throws(() => migrate(db, bad), /already exists/);
-  assert.equal(userVersion(db), 1);
-  assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name = 'extra'").get(), undefined);
+  assert.equal(userVersion(db), SCHEMA_VERSION);
+  assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name = 'extra_test_only'").get(), undefined);
   db.close();
 });
 
 test('a database newer than this daemon is refused', () => {
   const file = dbFile();
   const raw = openDb(file);
-  raw.exec('PRAGMA user_version = 99');
+  raw.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
   raw.close();
   assert.throws(() => openDb(file), SchemaTooNewError);
 });
@@ -1715,12 +1747,12 @@ CREATE TABLE quarantine (
 - [ ] **Step 6: Run the tests to verify they pass**
 
 Run: `node --test packages/daemon/test/db.test.ts`
-Expected: `ℹ pass 11`, `ℹ fail 0`.
+Expected: `ℹ pass 12`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 35.
+Expected: exit 0; M1 baseline + 36.
 
 - [ ] **Step 8: Commit**
 
@@ -2252,6 +2284,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { daemonPaths } from '../src/daemon-paths.ts';
+import { SCHEMA_VERSION } from '../src/schema.ts';
 import { rpcCall } from '../src/client.ts';
 import { spawnDaemon, tempHome, waitFor, waitForPing } from './helpers.ts';
 import { idOf, spoolLine } from './spool-fixtures.ts';
@@ -2270,7 +2303,7 @@ test('no event lost while the daemon is down: spooled before start, while runnin
   const a = spawnDaemon(home);
   await waitForPing(p.socket);
   const st = await rpcCall(p.socket, 'status') as { components: Record<string, Record<string, unknown>> };
-  assert.equal(st.components.db.schemaVersion, 1);
+  assert.equal(st.components.db.schemaVersion, SCHEMA_VERSION);
   assert.equal(st.components.ingest.inserted, 2);
 
   appendFileSync(p.spoolFile, spoolLine({ seq: 3 }));                                  // while running (1 s poll)
@@ -2543,7 +2576,7 @@ Expected: `ℹ pass 15`, `ℹ fail 0`, and a line `# first ping <n> ms after spa
 - [ ] **Step 10: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 51.
+Expected: exit 0; M1 baseline + 52.
 
 - [ ] **Step 11: Commit**
 
@@ -3132,7 +3165,7 @@ Expected: `ℹ pass 14`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 63.
+Expected: exit 0; M1 baseline + 64.
 
 - [ ] **Step 8: Commit**
 
@@ -3605,6 +3638,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { daemonPaths } from '../src/daemon-paths.ts';
+import { SCHEMA_VERSION } from '../src/schema.ts';
 import { rpcCall } from '../src/client.ts';
 import { spawnDaemon, tempHome, waitFor, waitForPing } from './helpers.ts';
 import { idOf, spoolLine } from './spool-fixtures.ts';
@@ -3623,7 +3657,7 @@ test('no event lost while the daemon is down: spooled before start, while runnin
   const a = spawnDaemon(home);
   await waitForPing(p.socket);
   const st = await rpcCall(p.socket, 'status') as { components: Record<string, Record<string, unknown>> };
-  assert.equal(st.components.db.schemaVersion, 1);
+  assert.equal(st.components.db.schemaVersion, SCHEMA_VERSION);
   assert.equal(st.components.ingest.inserted, 2);
   assert.ok(['normal', 'thin', 'pinned-only', 'read-only'].includes(st.components.disk.mode as string));
   assert.deepEqual(st.components.reconciler.adapters, []);
@@ -3681,7 +3715,7 @@ Expected: `ℹ pass 14`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0; M1 baseline + 75.
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 76.
 
 ```bash
 git add packages/daemon/src/disk.ts packages/daemon/src/services.ts packages/daemon/src/main.ts packages/daemon/test/disk.test.ts packages/daemon/test/daemon-ingest.test.ts
@@ -4040,7 +4074,7 @@ Expected: `ℹ pass 5`, `ℹ fail 0`, and for each workload `200 trials, ≥ 100
 
 - [ ] **Step 6: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0; M1 baseline + 80 (adds ≈ 11 s for the 5-trial version).
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 81 (adds ≈ 11 s for the 5-trial version).
 
 ```bash
 git add packages/daemon/test/spool-fixtures.ts packages/daemon/test/crash-worker.ts packages/daemon/test/crash.test.ts
@@ -4513,7 +4547,7 @@ Expected: `ℹ pass 13`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm test` (Node + Swift)
-Expected: exit 0; M1 baseline + 93 Node tests; Swift test passes; typecheck reported as skipped (or green, if M2 A3 landed).
+Expected: exit 0; M1 baseline + 94 Node tests; Swift test passes; typecheck reported as skipped (or green, if M2 A3 landed).
 
 - [ ] **Step 8: Commit**
 
@@ -4536,7 +4570,7 @@ architecture (D21) already implemented here.
 
 ## M3 acceptance (master plan)
 
-- [ ] `npm test` green (M1 baseline + 93 Node tests + Swift).
+- [ ] `npm test` green (M1 baseline + 94 Node tests + Swift).
 - [ ] **Append-only `events`:** `db.test.ts` proves UPDATE, DELETE and INSERT OR REPLACE are rejected and the dedupe
   path holds; `crash.test.ts` proves `seq` order equals spool order across every kill and resume.
 - [ ] **Bounded restarts:** `daemon.test.ts` restart-guard test (5 real kill -9 crashes → guard trips with exactly one
@@ -4632,8 +4666,9 @@ from this document task by task and run there.
 | Item | Verified? |
 |---|---|
 | `node:sqlite` present in Node 26.7.0 (no flag, no warning), SQLite 3.53.4, FTS5 | yes |
-| Each task's tests at that task's state, code extracted from this document (3.1: 24, 3.2: 11, 3.3: 13 + 15, 3.4: 14, 3.5: 14, 3.6: 5, 3.7: 13 — all pass, 0 fail) | yes (v4 amendment) |
-| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 52 files, **406 tests, 406 pass** (M1 313 + 93) | yes (v4 amendment) |
+| Each task's tests at that task's state, code extracted from this document (3.1: 24, 3.2: 12, 3.3: 13 + 15, 3.4: 14, 3.5: 14, 3.6: 5, 3.7: 13 — all pass, 0 fail) | yes (v4.1) |
+| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 52 files, **407 tests, 407 pass** (M1 313 + 94) | yes (v4.1) |
+| Version-agnostic DB tests: with a simulated migration 2 (plus its golden `schema-v2.sql`) appended, `db`, `daemon-ingest`, `ingest` and `crash` tests pass unchanged (32/32) | yes (v4.1) |
 | Append-only `events`: the `INSERT OR REPLACE` rejection really depends on `recursive_triggers` (with the pragma removed, the test fails) | yes |
 | Restart guard end to end: 3 clean stops, 5 real kill -9 crashes, then starts under `AIHUB_LAUNCHD=1` exit 0 with one log line; manual start exits 4; `--reset-restart-guard` recovers | yes |
 | Installed copy: install into a temp hub home copies the sources, the plist points into `<hub>/app/<hash>`, and `aihubd` started from the copy answers ping | yes |
@@ -4733,3 +4768,17 @@ aihubd 18/20, reconcile 20/20, ledger 20/20) that now also checks `seq` order.
 | (a) Component RPC registration | D22; `daemon.ts` `DaemonComponent.rpc`, `registerComponentRpc`; tests in `daemon.test.ts` (served after start, `unavailable` before, `unknown-method`, name validation, bad name = unclean start) |
 | (b) Migration-append rule | D24; `schema.ts` header; `db.test.ts` "versions 1, 2, 3, … each with a golden" |
 | (c) Append-only `events` | D23; `schema.ts` (`seq INTEGER PRIMARY KEY AUTOINCREMENT`, `id TEXT NOT NULL UNIQUE`, two abort triggers), `db.ts` (`recursive_triggers`), golden regenerated; `db.test.ts` (dedupe path, UPDATE/DELETE/INSERT OR REPLACE rejected, seq survives VACUUM/reopen), `ingest.test.ts` (seq follows spool order, first copy wins), `crash.test.ts` (seq order = spool order after every crash and resume) |
+
+## v4.1 (2026-11-13) — version-agnostic schema tests (test-only)
+
+Requested by the M5 planner (a later appended migration broke M3 tests that hard-coded v1), approved by the
+coordinator. No schema, code or contract change (contract stays `m3-interfaces.md` draft v4).
+
+| Test | Now asserts |
+|---|---|
+| `db.test.ts` "current schema version" | `SCHEMA_VERSION ≥ 1` and equal to the last migration's version; a fresh DB migrates to it (WAL, FK on) |
+| `db.test.ts` "v1 is frozen" (new) | with only migration 1 applied: schema == v1 golden **and** the exact v1 table set and column lists |
+| `db.test.ts` v1-fixture migrate-up | the v1 fixture migrates to `SCHEMA_VERSION` with data kept; a re-run is a no-op; a test-only `SCHEMA_VERSION + 1` applies on top |
+| `db.test.ts` failing migration / newer DB | use `SCHEMA_VERSION + 1`; version stays `SCHEMA_VERSION` |
+| `daemon-ingest.test.ts` status | `components.db.schemaVersion === SCHEMA_VERSION` |
+| `db.test.ts` migration-append rule (unchanged) | versions 1, 2, 3, … without gaps, each with a golden `schema-v<N>.sql` |
