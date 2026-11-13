@@ -56,7 +56,7 @@ scratch vs not").
 | Contract | Version | What M6 uses |
 |---|---|---|
 | `m2-formats.md` | draft v6 | §1 spool record (`event`, `tool`, `decision`, `worktree`, `cwd`, `paths` with `secret:` refs, `clone`, `flags` incl. `risky:<class>`); §3 `secretPatterns` floor list, `riskyAction`; §8 clone manifest (secret entries size-only) |
-| `m3-interfaces.md` | draft v3 | §1 RPC (`handleLine`, `RpcError`, later methods may add error codes); §3 schema v1 `snapshots`, `events` (rowid), `ingest_offsets`; §4 disk modes + `quotaUsage()`; `openDb`/`migrate` |
+| `m3-interfaces.md` | draft v4 | §1 RPC (`handleLine`, `RpcError`, function-level codes) and **component methods** (`DaemonComponent.rpc`, names `<component>.<verb>`, `unavailable` before start); §3 schema v1 `snapshots`, **append-only `events` with `seq` cursor**, `ingest_offsets`, migration-append rule; §4 disk modes + `quotaUsage()`; `openDb`/`migrate` |
 | `fixtures-lib.md` | draft v1 | §1 `createPrng`, §5 `makeTempRoot`, `writeInside`; §0 exemption: `packages/fixtures/src/git-trees.ts` may import `node:child_process` |
 | interfaces draft | 58d42d1 §3 | replaced by `m6-snapshots.md` (differences listed there) |
 
@@ -77,7 +77,7 @@ scratch vs not").
 | D11 | Mode bits other than 644/755 (e.g. 664 under umask 002) are reported `mode-not-exec` | the spec says only the exec bit is kept; the report says so per file |
 | D12 | Thinning drops refs + rows and runs `git gc --prune=now` under the per-store mutex | captures and gc never overlap in one daemon (single instance, M3 lock) |
 | D13 | Secret-pattern matching is case-insensitive and always includes M2's floor list | excludes more, never less |
-| D14 | `snapshot_sync` fails closed in the hook (proposal for M2: deny `risky-snapshot-failed`) | spec §8: the guard fails closed for the risky list |
+| D14 | `snapshots.sync` fails closed in the hook (proposal for M2: deny `risky-snapshot-failed`) | spec §8: the guard fails closed for the risky list |
 
 ## File Structure
 
@@ -100,7 +100,7 @@ packages/daemon/src/snapshots/
   engine.ts         # SnapshotEngine: capture (deadline, modes, quota, dedupe), pins, thin, verify, fsck, preview/restore
   triggers.ts       # tool classes, triggersFromSpool, worktreeRootOf, parseSpoolPayload
   scheduler.ts      # per-worktree coalescing, FS debounce, periodic captures
-  service.ts        # `snapshots` daemon component: events poller, timers, RPC methods
+  service.ts        # `snapshots` daemon component: events poller (seq cursor), timers, RPC methods snapshots.<verb>
 packages/daemon/test/snapshots/
   helpers.ts tree-hash.ts
   config-secret capture catalog coverage-rows random-trees triggers scheduler service retention degraded integrity
@@ -115,16 +115,17 @@ Modified (Task 6.11, M3-owned files, after M3 merges): packages/daemon/src/daemo
 ## Task 6.0: Preconditions (no code)
 
 - [ ] **Step 1:** M3 is merged to `main` (`packages/daemon/src/{schema,db,rpc,daemon,services,disk}.ts` exist and
-  `sh scripts/check.sh` is green). M6 imports `openDb`/`MIGRATIONS` (`schema.ts`, `db.ts`) and `RpcError`/`handleLine`
-  (`rpc.ts`) exactly as the M3 plan (216eeba) defines them.
+  `sh scripts/check.sh` is green), including the v4 amendment (bd6a7b6): component RPC methods, append-only `events`
+  with `seq`. M6 imports `openDb`/`MIGRATIONS` (`schema.ts`, `db.ts`) and `RpcError`/`handleLine` (`rpc.ts`) exactly as
+  the M3 plan at bd6a7b6 defines them.
 - [ ] **Step 2:** M4 Task 4.0 (shared fixture library) is merged: `packages/fixtures/src/{prng,tree}.ts` with the
   `fixtures-lib.md` v1 API. M6 uses `createPrng`, `makeTempRoot`, `writeInside` only. (The scratch verification used
   a stand-in with exactly that API subset; see "Verified in scratch vs not".)
 - [ ] **Step 3:** M2 is merged (the spool exists; M3 ingests it into `events`). M6 unit tests do not need M2 code: they
   insert `events` rows directly in the M2 §1 shape.
 - [ ] **Step 4:** Contracts frozen for M6 (interfaces draft §10): `m2-formats.md` §1/§8, M3 `snapshots` table,
-  `m6-snapshots.md` v2, `RepoId` (contract §1). M3 confirms the `DaemonComponent.rpc` request (Task 6.11) or
-  counter-proposes.
+  `m6-snapshots.md` v3, `RepoId` (contract §1). (M3 v4 adopted M6's requests: component RPC methods and a stable
+  `events.seq` cursor.)
 - [ ] **Step 5:** Nilay's approval of M6 implementation is recorded in the coordinator status file.
 
 ---
@@ -5262,7 +5263,7 @@ test('scheduler: periodic tick captures only worktrees active in the last 30 min
 **File: `packages/daemon/test/snapshots/service.test.ts`**
 
 ```ts
-// packages/daemon/test/snapshots/service.test.ts — the `snapshots` component on the M3 schema: follows `events` by rowid
+// packages/daemon/test/snapshots/service.test.ts — the `snapshots` component on the M3 schema: follows `events` by seq
 // (offset in ingest_offsets), maps spool events to captures, serves the M6 RPC methods through M3's handleLine.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -5309,6 +5310,13 @@ test('service: spool events → captures; offset advances; skipped events counte
   assert.equal(engine.list({ worktree: wt }).length, 1, 'post-edit capture of an unchanged tree adds no row');
 });
 
+test('service RPC: method names follow m3-interfaces v4 `<component>.<verb>`', () => {
+  const { engine } = makeEngine();
+  const svc = createSnapshotService({ engine, db: engine.catalog.db });
+  for (const name of Object.keys(svc.rpc)) assert.match(name, /^snapshots\.[a-z][a-zA-Z0-9-]*$/, name);
+  assert.equal(svc.name, 'snapshots');
+});
+
 test('service RPC: capture, list, report, pin, unpin, preview, apply, sync — errors as error.code', async () => {
   const { engine } = makeEngine();
   const svc = createSnapshotService({ engine, db: engine.catalog.db });
@@ -5317,20 +5325,20 @@ test('service RPC: capture, list, report, pin, unpin, preview, apply, sync — e
   let n = 0;
   const call = async (method: string, params: Record<string, unknown>) =>
     JSON.parse(await handleLine(JSON.stringify({ v: 1, id: ++n, method, params }), svc.rpc)) as { result?: any; error?: { code: string } };
-  const cap = await call('snapshot_capture', { worktreePath: root });
+  const cap = await call('snapshots.capture', { worktreePath: root });
   const id = cap.result.row.id as string;
-  assert.equal((await call('snapshot_list', {})).result.length, 1);
-  assert.equal((await call('snapshot_report', { id })).result.v, 1);
-  assert.deepEqual((await call('snapshot_pin', { id, reason: 'user' })).result.pins.map((p: { reason: string }) => p.reason), ['user']);
-  assert.deepEqual((await call('snapshot_unpin', { id, reason: 'user' })).result.pins, []);
-  assert.equal((await call('snapshot_pin', { id: 'nope', reason: 'user' })).error?.code, 'not-found');
-  assert.equal((await call('snapshot_pin', { id, reason: 'bogus' })).error?.code, 'bad-request');
+  assert.equal((await call('snapshots.list', {})).result.length, 1);
+  assert.equal((await call('snapshots.report', { id })).result.v, 1);
+  assert.deepEqual((await call('snapshots.pin', { id, reason: 'user' })).result.pins.map((p: { reason: string }) => p.reason), ['user']);
+  assert.deepEqual((await call('snapshots.unpin', { id, reason: 'user' })).result.pins, []);
+  assert.equal((await call('snapshots.pin', { id: 'nope', reason: 'user' })).error?.code, 'not-found');
+  assert.equal((await call('snapshots.pin', { id, reason: 'bogus' })).error?.code, 'bad-request');
   writeFileSync(join(root, 'a.txt'), 'changed\n');
-  const pv = await call('restore_preview', { snapshot: id, target: { kind: 'files', paths: ['a.txt'] } });
+  const pv = await call('snapshots.restorePreview', { snapshot: id, target: { kind: 'files', paths: ['a.txt'] } });
   assert.equal(pv.result.files[0].action, 'restore');
-  assert.equal((await call('restore_apply', { token: 'f'.repeat(64) })).error?.code, 'preview-stale');
-  assert.deepEqual((await call('restore_apply', { token: pv.result.token })).result.restored, ['a.txt']);
-  const sync = await call('snapshot_sync', { worktreePath: root, worktreeId: worktreeId(root), session: { app: 'claude', sessionId: 's' }, class: 'git-reset-hard' });
+  assert.equal((await call('snapshots.restoreApply', { token: 'f'.repeat(64) })).error?.code, 'preview-stale');
+  assert.deepEqual((await call('snapshots.restoreApply', { token: pv.result.token })).result.restored, ['a.txt']);
+  const sync = await call('snapshots.sync', { worktreePath: root, worktreeId: worktreeId(root), session: { app: 'claude', sessionId: 's' }, class: 'git-reset-hard' });
   assert.match(sync.result.snapshot, /^[0-9A-Z]{26}$/);
   const row = engine.catalog.get(sync.result.snapshot)!;
   assert.ok(row.pins.some((p) => p.reason === 'pre-risky-command'));
@@ -5543,8 +5551,8 @@ export type Scheduler = ReturnType<typeof createScheduler>;
 
 ```ts
 // packages/daemon/src/snapshots/service.ts — the `snapshots` daemon component: follows M3's `events` table (spool
-// events already ingested) by rowid, feeds the scheduler, runs periodic captures, hourly thinning, nightly integrity,
-// optional nightly bundle backup, and serves the M6 RPC methods (contract §8).
+// events already ingested) by `seq`, feeds the scheduler, runs periodic captures, hourly thinning, nightly integrity,
+// optional nightly bundle backup, and serves the M6 RPC methods `snapshots.<verb>` (contract §8, m3-interfaces v4 §1).
 import type { DatabaseSync } from 'node:sqlite';
 import { PIN_REASONS, parseTriggerInput } from '../../../core/src/contracts/snapshot.ts';
 import type { PinReason, Result } from '../../../core/src/contracts/snapshot.ts';
@@ -5605,7 +5613,8 @@ export function createSnapshotService(o: SnapshotServiceOptions): SnapshotServic
     ON CONFLICT (source) DO UPDATE SET offset = excluded.offset, updated_at = excluded.updated_at`).run(EVENTS_OFFSET_SOURCE, n, now());
 
   function pollOnce(limit = 500): { events: number; triggers: number; skipped: number } {
-    const rows = o.db.prepare('SELECT rowid AS r, payload FROM events WHERE rowid > ? ORDER BY rowid LIMIT ?').all(readOffset(), limit) as { r: number; payload: string }[];
+    // m3-interfaces v4 §3: `events` is append-only and `seq` (AUTOINCREMENT) is the consumer cursor
+    const rows = o.db.prepare('SELECT seq AS r, payload FROM events WHERE seq > ? ORDER BY seq LIMIT ?').all(readOffset(), limit) as { r: number; payload: string }[];
     let triggers = 0; let skipped = 0;
     for (const row of rows) {
       const e = parseSpoolPayload(row.payload);
@@ -5650,16 +5659,16 @@ export function createSnapshotService(o: SnapshotServiceOptions): SnapshotServic
   };
 
   const rpc: Record<string, RpcHandler> = {
-    snapshot_capture: async (p) => unwrap(await captureFor(str(p.worktreePath, 'worktreePath'), 'user',
+    'snapshots.capture': async (p) => unwrap(await captureFor(str(p.worktreePath, 'worktreePath'), 'user',
       p.pin === undefined ? null : { reason: pinReason((p.pin as Record<string, unknown>)?.reason), task: optTask((p.pin as Record<string, unknown>)?.task) }, null)),
-    snapshot_list: (p) => engine.list({ worktree: p.worktree as string | undefined, repoId: p.repoId as string | undefined,
+    'snapshots.list': (p) => engine.list({ worktree: p.worktree as string | undefined, repoId: p.repoId as string | undefined,
       since: p.since as number | undefined, limit: p.limit as number | undefined }),
-    snapshot_report: async (p) => { const r = await engine.report(str(p.id, 'id')); if (!r) throw new RpcError('not-found' as never, 'no such snapshot'); return r; },
-    snapshot_pin: (p) => unwrap(engine.pin(str(p.id, 'id'), { reason: pinReason(p.reason), task: optTask(p.task) })),
-    snapshot_unpin: (p) => unwrap(engine.unpin(str(p.id, 'id'), pinReason(p.reason), optTask(p.task))),
-    restore_preview: async (p) => unwrap(await engine.preview({ snapshot: str(p.snapshot, 'snapshot'), target: p.target as RestoreTarget })),
-    restore_apply: async (p) => unwrap(await engine.restore({ previewToken: str(p.token, 'token') })),
-    snapshot_sync: async (p) => {
+    'snapshots.report': async (p) => { const r = await engine.report(str(p.id, 'id')); if (!r) throw new RpcError('not-found' as never, 'no such snapshot'); return r; },
+    'snapshots.pin': (p) => unwrap(engine.pin(str(p.id, 'id'), { reason: pinReason(p.reason), task: optTask(p.task) })),
+    'snapshots.unpin': (p) => unwrap(engine.unpin(str(p.id, 'id'), pinReason(p.reason), optTask(p.task))),
+    'snapshots.restorePreview': async (p) => unwrap(await engine.preview({ snapshot: str(p.snapshot, 'snapshot'), target: p.target as RestoreTarget })),
+    'snapshots.restoreApply': async (p) => unwrap(await engine.restore({ previewToken: str(p.token, 'token') })),
+    'snapshots.sync': async (p) => {
       // risky "snapshot then allow" (contract §9): deadline-bound, pinned pre-risky-command
       const r = await captureFor(str(p.worktreePath, 'worktreePath'), 'risky-sync', { reason: 'pre-risky-command', task: null }, SYNC_DEADLINE_MS);
       const v = unwrap(r);
@@ -5683,7 +5692,7 @@ export function createSnapshotService(o: SnapshotServiceOptions): SnapshotServic
 ```
 
 - [ ] **Step 4: Run** `node --test packages/daemon/test/snapshots/{triggers,scheduler,service}.test.ts` →
-  `ℹ pass 11`.
+  `ℹ pass 12`.
 - [ ] **Step 5: Commit:** `feat(daemon): M6 triggers from the spool, per-worktree scheduler, snapshots component and RPC`.
 
 Trigger matrix (contract §7): SessionStart → `session-start`; SessionEnd → `session-end`; Stop → `turn-end`;
@@ -6258,7 +6267,7 @@ test('bench (AIHUB_BENCH=1): risky-sync rows — small repo, 10 k files, 20 × 5
   temp-cleanup approval (M2 decision 9 pattern). Report p50/p95/p99/max per row; a row whose p99 exceeds 1500 ms is
   listed by name with its fallback (deny `risky-snapshot-failed`).
 - [ ] **Step 3: Contract bumps (requests, not implemented here):** M2 `riskyAction` gains `snapshot-then-allow`, new
-  reason `risky-snapshot-failed`, new flag `snapshot:<ulid>`; the Swift hook calls `snapshot_sync` with a 1500 ms total
+  reason `risky-snapshot-failed`, new flag `snapshot:<ulid>`; the Swift hook calls `snapshots.sync` with a 1500 ms total
   budget and fails closed (contract §9). That Swift change belongs to an M2 follow-up plan and is implemented only
   after Nilay approves switching the default.
 - [ ] **Step 4: Commit:** `test(daemon): M6 risky-sync deadline and benchmark`.
@@ -6271,20 +6280,20 @@ Measured in scratch (n is small; the M2 2.11 harness repeats with 1000 runs): sm
 ## Task 6.11: Daemon wiring (modifies M3 files — NOT verified in scratch)
 
 These edits touch M3-owned files and can only be tested once M3 is merged. The code below follows the M3 plan
-(216eeba) and is **unverified**.
+(bd6a7b6, v4) and is **unverified**.
 
-- [ ] **Step 1: Migration.** In `packages/daemon/src/schema.ts` append the M6 migration with the next free version
-  (2 if M6 is the first to append; coordinate with M5/M8, which also append):
+- [ ] **Step 1: Migration** (m3-interfaces v4 migration-append rule). In `packages/daemon/src/schema.ts` append the M6
+  migration with the **next free version number at implementation time** (shown as 2; M4/M5 may append first; the
+  agreed order with M7/M8 is M6 → M7 → M8) and list the number in the contracts:
   ```ts
   import { M6_MIGRATION_SQL } from './snapshots/catalog.ts';
   export const MIGRATIONS: readonly Migration[] = Object.freeze([{ version: 1, sql: V1 }, { version: 2, sql: M6_MIGRATION_SQL }]);
   ```
-  Add `test/fixtures/schema-v2.sql` (what `schemaSql` returns for a fresh v2 DB) and extend `db.test.ts` "migrate up
-  from v1 fixture" to v2.
-- [ ] **Step 2: Component RPC** (request to M3, contract §8). In `daemon.ts` `DaemonComponent` gains
-  `rpc?: Record<string, RpcHandler>`; after each `c.start()` merge: `for (const [k, h] of Object.entries(c.rpc ?? {}))
-  if (!Object.hasOwn(handlers, k)) handlers[k] = h;`. Test: a component with `rpc: {echo}` answers after start; before
-  start the method is `unknown-method`.
+  Add `test/fixtures/schema-v<N>.sql` (what `schemaSql` returns for a fresh DB at that version) and a `db.test.ts`
+  case that migrates up from the v1 fixture.
+- [ ] **Step 2: Component RPC.** Nothing to change in `daemon.ts`: M3 v4 registers `DaemonComponent.rpc` methods
+  itself. The `snapshots` component's `rpc` map already uses `snapshots.<verb>` names (tested in `service.test.ts`).
+  Add a daemon-level test: `snapshots.list` answers after start and returns `unavailable` before the component started.
 - [ ] **Step 3: `hubComponents`.** In `services.ts`, after the disk monitor:
   ```ts
   const cfg = loadSnapshotConfig(join(ctx.paths.config, 'snapshots.json'));
@@ -6356,7 +6365,7 @@ test('structural: only packages/fixtures/src/git-trees.ts imports node:child_pro
 ```
 
 - [ ] **Step 1:** write the file; `node --test packages/daemon/test/snapshots/structural.test.ts` → `ℹ pass 3`.
-- [ ] **Step 2:** `sh scripts/check.sh` → green (fresh `main` + plan extraction, node part: 56 files, 379 tests, 378 pass, 1 skipped).
+- [ ] **Step 2:** `sh scripts/check.sh` → green (fresh `main` + plan extraction, node part: 56 files, 380 tests, 379 pass, 1 skipped).
 - [ ] **Step 3:** long runs in the background: 500 random trees (Task 6.4 step 4) and the benchmark (Task 6.10 step 2);
   record both in the M6 report.
 - [ ] **Step 4:** coverage report sanity on the hub's own repo is **not** done (real repo): lab repos only.
@@ -6425,7 +6434,7 @@ via `catalog.latest` + capture `unchanged`), M10/M13 (RPC methods), M11 (`lease-
 ## Verified in scratch vs not
 
 Scratch = a clone of `main` @ 100ad7b in the session scratchpad. Stand-ins used there (not part of this plan):
-`packages/daemon/src/{schema,db,rpc}.ts` extracted verbatim from the M3 plan (216eeba), and a stand-in
+`packages/daemon/src/{schema,db,rpc}.ts` extracted verbatim from the M3 plan at bd6a7b6 (v4), and a stand-in
 `packages/fixtures/src/{prng,tree}.ts` implementing the fixtures-lib v1 API subset (sfc32/splitmix32, `makeTempRoot`,
 `writeInside`) — M4 Task 4.0 replaces it.
 
