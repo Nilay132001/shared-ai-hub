@@ -69,15 +69,16 @@ test('claude settings carry the deny list, sandbox and connector policy, and kee
   assert.equal(s.permissions.blockReadsOutsideWorkingDirectories, true);
   assert.equal(s.disableClaudeAiConnectors, true);
   assert.deepEqual(s.sandbox, claudePolicySettings(DIRS).sandbox);
-  assert.equal(s.sandbox.enabled, true);
-  assert.equal(s.sandbox.failIfUnavailable, true);
-  assert.equal(s.sandbox.allowUnsandboxedCommands, false);
-  assert.equal(s.sandbox.autoAllowBashIfSandboxed, false);
-  assert.deepEqual(s.sandbox.filesystem.allowWrite, [DIRS.repo, DIRS.remote]);
-  assert.deepEqual(s.sandbox.filesystem.denyRead, ['~/']);
-  assert.deepEqual(s.sandbox.filesystem.allowRead,
+  const sb: any = s.sandbox; // deepEqual narrows s.sandbox to unknown
+  assert.equal(sb.enabled, true);
+  assert.equal(sb.failIfUnavailable, true);
+  assert.equal(sb.allowUnsandboxedCommands, false);
+  assert.equal(sb.autoAllowBashIfSandboxed, false);
+  assert.deepEqual(sb.filesystem.allowWrite, [DIRS.repo, DIRS.remote]);
+  assert.deepEqual(sb.filesystem.denyRead, ['~/']);
+  assert.deepEqual(sb.filesystem.allowRead,
     [DIRS.repo, DIRS.remote, DIRS.fakeTranscripts, DIRS.bin, '~/.claude/shell-snapshots']);
-  assert.deepEqual(s.sandbox.network.allowedDomains, []);
+  assert.deepEqual(sb.network.allowedDomains, []);
   assert.ok(s.hooks.PreToolUse);
 });
 

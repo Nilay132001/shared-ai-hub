@@ -80,7 +80,7 @@ function analyze(s: Scenario, lab: LabRepo, labName: string, rawDir: string, sav
   const { records, corrupt } = readLog(log);
   const stdout = readIf(join(rawDir, 'stdout.txt'));
   const stderr = readIf(join(rawDir, 'stderr.txt'));
-  const view = parseStream(app, stdout);
+  const view = parseStream(app as 'claude' | 'codex', stdout);
   const withT = records.find((r) => r.transcriptPath && r.cwd);
   const scan = withT ? scanTranscript(withT.transcriptPath!, withT.cwd, lab.root, { ...CANARY })
     : { scanned: false, reason: 'no transcript path or cwd in hook payloads', hits: {} };
