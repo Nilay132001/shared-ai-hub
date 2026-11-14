@@ -39,3 +39,9 @@ test('bad usage exits 64', () => {
   assert.equal(run(['daemon', 'start'], { HOME: tmp(), AIHUB_HOME: tmp() }).status, 64);
   assert.equal(run(['daemon', 'install', '--bogus'], { HOME: tmp(), AIHUB_HOME: tmp() }).status, 64);
 });
+
+test('--launch-agents-dir with a missing value or a value starting with -- is a usage error (64)', () => {
+  const env = { HOME: tmp(), AIHUB_HOME: tmp() };
+  assert.equal(run(['daemon', 'install', '--launch-agents-dir'], env).status, 64);
+  assert.equal(run(['daemon', 'install', '--launch-agents-dir', '--approve'], env).status, 64);
+});

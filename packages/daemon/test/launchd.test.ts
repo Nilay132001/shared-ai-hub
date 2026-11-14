@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { installAgent, installedCopy, LAUNCHD_LABEL, renderPlist, uninstallAgent } from '../src/launchd.ts';
@@ -160,4 +160,50 @@ test('uninstall moves the plist into the hub backups and leaves the installed co
   assert.equal(readFileSync(join(o.hubHome, 'backups', 'launchd', backups[0]), 'utf8'), content);
   assert.ok(existsSync(ins.appDir), 'installed copy kept');
   assert.deepEqual(calls, []);
+});
+
+test('I1: a domain that cannot be determined (dangling Library symlink) is REFUSED: no plist, no copy, no exec; dry run notes it', () => {
+  const userHome = tempHome();
+  symlinkSync(join(tempHome(), 'nowhere'), join(userHome, 'Library'));
+  const dir = join(tempHome(), 'LaunchAgents');
+  const { o, calls } = opts({ userHome, launchAgentsDir: dir, approve: true });
+  const r = installAgent(o);
+  assert.equal(r.done, false);
+  assert.match(r.message, /cannot determine whether .* is ~\/Library\/LaunchAgents; refused/);
+  assert.equal(existsSync(dir), false);
+  assert.equal(existsSync(join(o.hubHome, 'app')), false);
+  assert.deepEqual(calls, []);
+  const dry = installAgent({ ...o, approve: false });
+  assert.equal(dry.done, false);
+  assert.ok(dry.actions.some((a) => /undetermined/.test(a)));
+  // uninstall: even with a plist present in the temp dir, nothing is moved and bootout never runs
+  mkdirSync(dir);
+  writeFileSync(join(dir, `${LAUNCHD_LABEL}.plist`), 'x');
+  const u = uninstallAgent(o);
+  assert.equal(u.done, false);
+  assert.match(u.message, /refused/);
+  assert.equal(existsSync(join(dir, `${LAUNCHD_LABEL}.plist`)), true);
+  assert.deepEqual(calls, []);
+});
+
+test('I2: the real domain is matched against every user home (extraUserHomes), so a fake $HOME cannot hide the real dir', () => {
+  const homeB = tempHome();
+  mkdirSync(join(homeB, 'Library', 'LaunchAgents'), { recursive: true });
+  const { o, calls } = opts({ approve: true, extraUserHomes: [homeB], launchAgentsDir: join(homeB, 'Library', 'LaunchAgents') });
+  const r = installAgent(o);
+  assert.equal(r.done, true);
+  assert.equal(r.message, 'installed and loaded');
+  assert.equal(calls[0][1], 'bootstrap');
+  assert.equal(uninstallAgent(o).done, true);
+  assert.equal(calls.at(-1)![1], 'bootout');
+});
+
+test('M1: a symlink to the fake real LaunchAgents dir counts as the real domain', () => {
+  const { o, calls } = opts({ approve: true });
+  mkdirSync(join(o.userHome, 'Library', 'LaunchAgents'), { recursive: true });
+  const link = join(tempHome(), 'link');
+  symlinkSync(join(o.userHome, 'Library', 'LaunchAgents'), link);
+  const r = installAgent({ ...o, launchAgentsDir: link });
+  assert.equal(r.done, true);
+  assert.equal(calls[0][1], 'bootstrap');
 });

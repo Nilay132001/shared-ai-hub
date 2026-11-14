@@ -57,6 +57,7 @@ export type Exec = (cmd: string, args: string[]) => { status: number | null; std
 
 export interface AgentOptions {
   userHome: string;            // the real user's home in production; a fake one in tests
+  extraUserHomes?: string[];   // further homes whose Library/LaunchAgents is also the real domain (e.g. the account home when $HOME is faked)
   hubHome: string;
   launchAgentsDir?: string;    // default <userHome>/Library/LaunchAgents
   approve: boolean;
@@ -99,22 +100,32 @@ function materialise(sourceRoot: string, files: string[], appDir: string): void 
   renameSync(staging, appDir);
 }
 
-const target = (o: AgentOptions) => {
+/** `realDomain` is true when the target is `<home>/Library/LaunchAgents` of ANY user home. If any path cannot be
+ *  canonicalised the domain is undetermined: callers refuse (no write, no exec) instead of guessing either way. */
+const target = (o: { userHome: string; extraUserHomes?: string[]; launchAgentsDir?: string }) => {
+  const homes = [o.userHome, ...(o.extraUserHomes ?? [])];
   const real = join(o.userHome, 'Library', 'LaunchAgents');
   const dir = o.launchAgentsDir ?? real;
-  let realDomain: boolean;
-  try { realDomain = canonicalPath(dir).toLowerCase() === canonicalPath(real).toLowerCase(); } catch { realDomain = true; }   // fail closed
-  return { dir, plistPath: join(dir, `${LAUNCHD_LABEL}.plist`), realDomain };
+  let realDomain = false;
+  let determined = true;
+  try {
+    const d = canonicalPath(dir).toLowerCase();
+    for (const h of homes) if (canonicalPath(join(h, 'Library', 'LaunchAgents')).toLowerCase() === d) realDomain = true;
+  } catch { determined = false; }
+  return { dir, plistPath: join(dir, `${LAUNCHD_LABEL}.plist`), realDomain, determined };
 };
+const undeterminedMessage = (dir: string) => `cannot determine whether ${dir} is ~/Library/LaunchAgents; refused`;
 
 export function installAgent(o: AgentOptions): AgentResult {
-  const { dir, plistPath, realDomain } = target(o);
+  const { dir, plistPath, realDomain, determined } = target(o);
   const { files, appDir, mainPath } = installedCopy(o.sourceRoot, o.hubHome);
   const plist = renderPlist({ nodePath: o.nodePath, mainPath, hubHome: o.hubHome });
   const actions = [`copy ${files.length} files from ${o.sourceRoot} -> ${appDir}`, `write ${plistPath}`];
   if (realDomain) actions.push(`launchctl bootstrap gui/${o.uid} ${plistPath}`);
+  if (!determined) actions.push(`undetermined: ${dir} could not be resolved; an approved run would be refused`);
   const res = (done: boolean, message: string): AgentResult => ({ done, plistPath, appDir, actions, message });
   if (!o.approve) return res(false, 'dry run: nothing written; re-run with --approve after review');
+  if (!determined) return res(false, undeterminedMessage(dir));
   // Check for a conflicting plist BEFORE copying anything, so a refused install leaves no unused app dir behind.
   const existing = existsSync(plistPath);
   if (existing && readFileSync(plistPath, 'utf8') !== plist) {
@@ -141,12 +152,15 @@ export function installAgent(o: AgentOptions): AgentResult {
 }
 
 export function uninstallAgent(o: Omit<AgentOptions, 'sourceRoot' | 'nodePath'>): Omit<AgentResult, 'appDir'> {
-  const { plistPath, realDomain } = target(o as AgentOptions);
+  const { dir, plistPath, realDomain, determined } = target(o);
   const backupDir = join(o.hubHome, 'backups', 'launchd');
   const backup = join(backupDir, `${LAUNCHD_LABEL}.${ulid()}.plist`);
   const actions: string[] = [];
   if (realDomain) actions.push(`launchctl bootout gui/${o.uid}/${LAUNCHD_LABEL}`);
   actions.push(`move ${plistPath} -> ${backup}`);
+  if (!determined) {
+    return { done: false, plistPath, actions: [...actions, `undetermined: ${dir} could not be resolved; an approved run would be refused`], message: o.approve ? undeterminedMessage(dir) : 'dry run: nothing changed; domain undetermined, an approved run would be refused' };
+  }
   if (!existsSync(plistPath)) return { done: true, plistPath, actions: [], message: 'not installed: nothing to do' };
   if (!o.approve) return { done: false, plistPath, actions, message: 'dry run: nothing changed; re-run with --approve after review' };
   if (realDomain) o.exec('launchctl', ['bootout', `gui/${o.uid}/${LAUNCHD_LABEL}`]);   // "not loaded" is fine: the move still happens

@@ -1,7 +1,7 @@
 // packages/cli/src/main.ts — `aihub` CLI. M3 adds only `aihub daemon install|uninstall [--approve] [--launch-agents-dir DIR]`.
 // Exit codes: 0 done, 2 dry run (approval required), 1 refused/failed, 64 usage.
 import { spawnSync } from 'node:child_process';
-import { homedir } from 'node:os';
+import { homedir, userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { hubHome } from '../../core/src/paths.ts';
 import { installAgent, uninstallAgent } from '../../daemon/src/launchd.ts';
@@ -11,7 +11,7 @@ import type { Exec } from '../../daemon/src/launchd.ts';
 const USAGE = 'usage: aihub daemon install|uninstall [--approve] [--launch-agents-dir DIR]\n';
 const args = process.argv.slice(2);
 const exec: Exec = (cmd, a) => {
-  const r = spawnSync(cmd, a, { encoding: 'utf8' });
+  const r = spawnSync(cmd === 'launchctl' ? '/bin/launchctl' : cmd, a, { encoding: 'utf8' });
   return { status: r.status, stderr: r.stderr ?? '' };
 };
 
@@ -21,11 +21,11 @@ function main(): number {
   let launchAgentsDir: string | undefined;
   for (let i = 2; i < args.length; i++) {
     if (args[i] === '--approve') approve = true;
-    else if (args[i] === '--launch-agents-dir' && args[i + 1]) launchAgentsDir = args[++i];
+    else if (args[i] === '--launch-agents-dir' && args[i + 1] && !args[i + 1].startsWith('--')) launchAgentsDir = args[++i];
     else { process.stderr.write(USAGE); return 64; }
   }
   const opts = {
-    userHome: homedir(), hubHome: hubHome(), launchAgentsDir, approve, uid: process.getuid!(), exec,
+    userHome: homedir(), extraUserHomes: [userInfo().homedir], hubHome: hubHome(), launchAgentsDir, approve, uid: process.getuid!(), exec,
     nodePath: process.execPath, sourceRoot: fileURLToPath(new URL('../../../', import.meta.url)),
   };
   const r = args[1] === 'install' ? installAgent(opts) : uninstallAgent(opts);
