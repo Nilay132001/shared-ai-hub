@@ -1,0 +1,50 @@
+[
+  {
+    "s": "",
+    "json": "\"\""
+  },
+  {
+    "s": "a",
+    "json": "\"a\""
+  },
+  {
+    "s": "{\"a\":1}",
+    "json": "\"{\\\"a\\\":1}\""
+  },
+  {
+    "s": "héllo 🌍",
+    "json": "\"héllo 🌍\""
+  },
+  {
+    "s": "tab\there",
+    "json": "\"tab\\there\""
+  },
+  {
+    "s": "日本語のテキスト",
+    "json": "\"日本語のテキスト\""
+  },
+  {
+    "s": "\u0000\u001f",
+    "json": "\"\\u0000\\u001f\""
+  },
+  {
+    "s": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "json": "\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\""
+  },
+  {
+    "s": "\"quoted\" \\ back/slash",
+    "json": "\"\\\"quoted\\\" \\\\ back/slash\""
+  },
+  {
+    "s": "  ",
+    "json": "\"  \""
+  },
+  {
+    "s": "\b\f\n\r\t",
+    "json": "\"\\b\\f\\n\\r\\t\""
+  },
+  {
+    "s": "🌍",
+    "json": "\"🌍\""
+  }
+]

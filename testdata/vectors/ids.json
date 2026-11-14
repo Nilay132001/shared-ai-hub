@@ -1,0 +1,339 @@
+{
+  "eventIds": [
+    {
+      "app": "claude",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "recordId": "toolu_01"
+      },
+      "id": "83096ed0993f30a9686156f0a5ba8123cbde1520b5328b26bca260440a5304a3"
+    },
+    {
+      "app": "claude",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "recordId": ""
+      },
+      "id": "2a6d0c95a6432f7e1ff3939e4904de417d032738df12d480cd7ec7e559eca030"
+    },
+    {
+      "app": "claude",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "recordId": "héllo"
+      },
+      "id": "7777a0b27b19d12904cc12da2bec7690ac9d904f7650716f8928bc3224b282d6"
+    },
+    {
+      "app": "claude",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "hookSeq": 0
+      },
+      "id": "6107ab1f296853776978602888e7165bca9478b50e665b70c6465bb776e65f28"
+    },
+    {
+      "app": "claude",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "hookSeq": 42
+      },
+      "id": "4b790284c3680df2205dbbd22d34edf383f70ad34e502c2ac85a8f9b1d710f97"
+    },
+    {
+      "app": "claude",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "recordId": "toolu_01"
+      },
+      "id": "bf4a0ff09322384c760cafc6529697bea6ebe60987e9724dac372b36c3d50c13"
+    },
+    {
+      "app": "claude",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "recordId": ""
+      },
+      "id": "b91449cbcf7d048394b9f84154d8e7ed128ba1a9809fca21caf44e52ce89a4a5"
+    },
+    {
+      "app": "claude",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "recordId": "héllo"
+      },
+      "id": "97e378a87bd3873c724f2473dac69f08cc10df7bd25d5a7dfb2530b6335f02df"
+    },
+    {
+      "app": "claude",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "hookSeq": 0
+      },
+      "id": "fc92b0f58224108d8e07dd6aae0d61fff4f1509b7ceffffeb39e349aeb1dc8da"
+    },
+    {
+      "app": "claude",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "hookSeq": 42
+      },
+      "id": "d22d6d5f8b2791023e445b7a762ee308c1bfa22b0b5a57e6138cd5ef4cad826b"
+    },
+    {
+      "app": "codex",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "recordId": "toolu_01"
+      },
+      "id": "bd72a255db3de84778d97a2251ac0d4f253e95d444110580164e8f1b15bfea01"
+    },
+    {
+      "app": "codex",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "recordId": ""
+      },
+      "id": "929ae179e9aa9594f5a1d53ed14d3df26df9e12a3df20002a614e14094c11e97"
+    },
+    {
+      "app": "codex",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "recordId": "héllo"
+      },
+      "id": "b38e0aaab8c993c0f5cde225747d4c902bf6493b52c1a54532ef4a6d7478a56b"
+    },
+    {
+      "app": "codex",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "hookSeq": 0
+      },
+      "id": "7f2b6085957eb60012c4225fc3273db8fb0c8f123df19337f3dddbb29b6172a6"
+    },
+    {
+      "app": "codex",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "hookSeq": 42
+      },
+      "id": "a1f8df975f62973b14eb7913cf8d69c75484d477766822cba8fdbf942205745f"
+    },
+    {
+      "app": "codex",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "recordId": "toolu_01"
+      },
+      "id": "7ab405de3cd79bfba82e43e18a421ba024493d3d554cf4a207ff8c460bf08ef3"
+    },
+    {
+      "app": "codex",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "recordId": ""
+      },
+      "id": "2c365464494de90485a37f0438bbbe27599045a1f20c0ff0933d243f56a38828"
+    },
+    {
+      "app": "codex",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "recordId": "héllo"
+      },
+      "id": "861f88808d0400b6c2a47c4c8873aa279b526c1265a8a75e5eee845e69563dc5"
+    },
+    {
+      "app": "codex",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "hookSeq": 0
+      },
+      "id": "89c9532cea4ff9932df0064471b2ae026bed8c4467360671681c69c8b54eaae7"
+    },
+    {
+      "app": "codex",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "hookSeq": 42
+      },
+      "id": "7e0890c439482fb862a583abba3cae88552fc70436cf5508850ef84eea23c8b5"
+    },
+    {
+      "app": "cursor",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "recordId": "toolu_01"
+      },
+      "id": "a32a6b4aa2ad7e5d723c35a4fe4a01ef420425a54d0ea90e4868a2c5962368c8"
+    },
+    {
+      "app": "cursor",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "recordId": ""
+      },
+      "id": "efa6ae6dde4df478aa39f4738dc3137f8efdc0cba3ae7afc0fb1f19ba3a3e63e"
+    },
+    {
+      "app": "cursor",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "recordId": "héllo"
+      },
+      "id": "8b826a170c90c7a965e088388eba5a0638c0af0e8d7ed04a34c035b43744c897"
+    },
+    {
+      "app": "cursor",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "hookSeq": 0
+      },
+      "id": "4329b74b4ef852a3a4b4c51ed80fc0062d59df1181cc7364437e039bf4b95dd2"
+    },
+    {
+      "app": "cursor",
+      "sessionId": "s-1",
+      "event": "PreToolUse",
+      "source": {
+        "hookSeq": 42
+      },
+      "id": "048a28fbea81ed278f1ce76a0300da8f2f753414919bcaecb9d4be37631e0afb"
+    },
+    {
+      "app": "cursor",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "recordId": "toolu_01"
+      },
+      "id": "550780c5f77fb52e2b9904d6a76a3340d705d612af86278f14de195c082274d9"
+    },
+    {
+      "app": "cursor",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "recordId": ""
+      },
+      "id": "397a88a5415eb9307d9b102a431181957cf5d3a114ba04ac4798f9643a01fb8f"
+    },
+    {
+      "app": "cursor",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "recordId": "héllo"
+      },
+      "id": "1a204630e9c74745866f0a335d50221c67851b04305a6562784ff9372c5baa37"
+    },
+    {
+      "app": "cursor",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "hookSeq": 0
+      },
+      "id": "2487c7068dc305f7489bf0236fdf3df2358465d5d010fadfe26873cf556b67ab"
+    },
+    {
+      "app": "cursor",
+      "sessionId": "s-1",
+      "event": "PostToolUse",
+      "source": {
+        "hookSeq": 42
+      },
+      "id": "8877ac588dd1b73d821c8d8131342c8efb6dd19e0c8c3b71c9cfbd2c645d30f6"
+    }
+  ],
+  "sessionKeys": [
+    {
+      "app": "claude",
+      "sessionId": "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "key": "e0ab122adfb8a7b13079bc75a2b641f4c1d60f67465ec11172856ec9655ab5d4"
+    },
+    {
+      "app": "claude",
+      "sessionId": "sess with space",
+      "key": "df10442393c419ae8908ba5061d61b56ff3913648942c09d79a6095964502171"
+    },
+    {
+      "app": "claude",
+      "sessionId": "é",
+      "key": "a09e08eadcdae015ce2707706dc8a8f28b62c3a48cc72d0e91c1680b7da6071e"
+    },
+    {
+      "app": "codex",
+      "sessionId": "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "key": "8255dfd85baefb0804722bfcd56b447a63383533987ec2327381065335ebbf53"
+    },
+    {
+      "app": "codex",
+      "sessionId": "sess with space",
+      "key": "574e0acdbfd858472c2b4639ea9546e2c190d7bbad264578efcc361710af7a0c"
+    },
+    {
+      "app": "codex",
+      "sessionId": "é",
+      "key": "8e7af201e6ee697b9c58950f04dee925e0312d2c5abe09c38e10db5ef8505129"
+    },
+    {
+      "app": "cursor",
+      "sessionId": "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "key": "858585066cbd404244635853927b9aca8dd494064267dd084ff6c7584ac6b3e2"
+    },
+    {
+      "app": "cursor",
+      "sessionId": "sess with space",
+      "key": "ed9b4d5fa3cabf6450aa0484758a682c4e9b925f5ca33b8cbad8327f78e72fc6"
+    },
+    {
+      "app": "cursor",
+      "sessionId": "é",
+      "key": "2d5db2b15bae0c0b3fce919215230c8c602dd4e3ced1bae8993f02ac8fdf2603"
+    }
+  ],
+  "worktreeIds": [
+    {
+      "canonicalPath": "/",
+      "id": "8a5edab282632443219e051e4ade2d1d5bbc671c781051bf1437897cbdfea0f1"
+    },
+    {
+      "canonicalPath": "/Users/fake/dev/repo",
+      "id": "930c89b36b79bcab9362333599b9cdda38152655c010af72f708ce59de4cd621"
+    },
+    {
+      "canonicalPath": "/private/var/folders/x/T/aihub wt",
+      "id": "2aef21755580c09547b2244acac08196503b10082206b523c1c1470223b51e54"
+    },
+    {
+      "canonicalPath": "/Users/fake/Dévélop/日本",
+      "id": "05dfa85d4813439cbaa2ba92a9cd19dd1d45c1dede9c594918becc245bbd551b"
+    }
+  ]
+}
