@@ -179,3 +179,60 @@ test('a session ended via the spool and revived by newer adapter activity is act
   await rec.tick();
   assert.deepEqual({ ...session(db, 'fake-r') }, { state: 'active', cwd: null, last_activity_at: 200, ended_at: null });
 });
+
+// ---- fix round 1: guard hardening and backlog drain -------------------------------------------------------------
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+
+test('guard: a ".." segment after a symlink is refused (lexical and kernel resolution differ); isLabCwd refuses it too', () => {
+  const fakeHome = tempHome();
+  mkdirSync(join(fakeHome, '.claude', 'projects'), { recursive: true });
+  const other = tempHome();
+  symlinkSync(join(fakeHome, '.claude', 'projects'), join(other, 'link'));
+  assert.throws(() => assertStoreRootAllowed(join(other, 'link') + '/..', { home: fakeHome }), StoreRootRefusedError);
+  assert.throws(() => assertStoreRootAllowed(join(other, 'link') + '/../x', { home: fakeHome }), StoreRootRefusedError);
+  const lab = tempHome();
+  mkdirSync(join(lab, 'repo'));
+  assert.equal(isLabCwd(join(lab, 'repo') + '/../repo', lab), false);
+});
+
+test('guard: a dangling symlink into a (possibly missing) real store is refused', () => {
+  const fakeHome = tempHome();
+  mkdirSync(join(fakeHome, '.claude'));
+  const other = tempHome();
+  symlinkSync(join(fakeHome, '.claude', 'not-yet'), join(other, 'dangling'));
+  assert.throws(() => assertStoreRootAllowed(join(other, 'dangling'), { home: fakeHome }), StoreRootRefusedError);
+  assert.throws(() => assertStoreRootAllowed(join(other, 'dangling', 'sub'), { home: fakeHome }), StoreRootRefusedError);
+  const home2 = tempHome();                                   // .cursor does not exist at all
+  const other2 = tempHome();
+  symlinkSync(join(home2, '.cursor'), join(other2, 'dangling2'));
+  assert.throws(() => assertStoreRootAllowed(join(other2, 'dangling2'), { home: home2 }), StoreRootRefusedError);
+  const lab = tempHome();
+  symlinkSync(join(lab, 'nowhere'), join(lab, 'dangling'));
+  assert.equal(isLabCwd(join(lab, 'dangling'), lab), false, 'a dangling link is not a lab cwd');
+});
+
+test('guard: store roots are canonicalized too (home path that is not a realpath)', () => {
+  const rawHome = mkdtempSync(join(tmpdir(), 'aihp-'));        // deliberately NOT realpathed (/var -> /private/var on macOS)
+  mkdirSync(join(rawHome, '.claude'));
+  const other = tempHome();
+  symlinkSync(join(rawHome, '.claude'), join(other, 'l'));
+  assert.throws(() => assertStoreRootAllowed(join(other, 'l'), { home: rawHome }), StoreRootRefusedError);
+  assert.throws(() => assertStoreRootAllowed(join(other, 'l', 'projects'), { home: rawHome }), StoreRootRefusedError);
+});
+
+test('a session deferred by maxBatchesPerSession is drained on later ticks even with no new activity', async () => {
+  const now = { t: 100 * MIN };
+  const home = tempHome();
+  const db = openDb(join(home, 'db', 'aihub.sqlite'));
+  const stub = new StubAdapter('claude', join(home, 'fake-store'));
+  stub.addSession('fake-big');
+  for (let i = 0; i < 35; i++) stub.addRecord('fake-big', { recordId: `r${i}`, at: MIN, kind: 'user', text: null });
+  const rec = createReconciler({ db, adapters: [stub], log: nullLogger, now: () => now.t, batchLimit: 10, maxBatchesPerSession: 2 });
+  assert.equal((await rec.tick()).records, 20);
+  now.t += 10 * MIN;
+  assert.equal((await rec.tick()).records, 15);
+  assert.equal(offset(db, 'fake-big'), 35);
+  now.t += 30_000;
+  assert.equal((await rec.tick()).records, 0);
+});

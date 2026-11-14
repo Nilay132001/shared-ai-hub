@@ -43,6 +43,7 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
   for (const a of o.adapters) if ((a.mode ?? 'normal') === 'normal') assertStoreRootAllowed(a.storeRoot, o.storeRootOpts);   // refuse before any read
 
   const lastListAt = new Map<Adapter, number>();
+  const pending = new Map<Adapter, Set<string>>();   // sessions whose backlog hit maxBatchesPerSession; swept again next tick
   let running: Promise<TickResult> | null = null;
   let timer: NodeJS.Timeout | null = null;
   const totals = { ticks: 0, records: 0, errors: 0, notLab: 0, lastTickAt: null as number | null };
@@ -71,13 +72,16 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
   async function sweep(a: Adapter, r: TickResult): Promise<void> {
     const t0 = now();
     const since = Math.max(0, (lastListAt.get(a) ?? 0) - lookback);
-    const sessions = await a.listSessions(lastListAt.has(a) ? since : 0);
+    const listed = await a.listSessions(lastListAt.has(a) ? since : 0);
+    const carry = pending.get(a) ?? new Set<string>();
+    const sessions = [...listed, ...[...carry].filter((id) => !listed.some((l) => l.sessionId === id)).map((sessionId) => ({ sessionId, updatedAt: 0 }))];
     for (const s of sessions) {
       const meta = await a.sessionMeta(s.sessionId);
       if (a.mode === 'lab-only' && !gateOpen() && !isLabCwd(meta.cwd, labRoot)) { r.notLab++; continue; }   // never opened
       const source = adapterSource(a.app, s.sessionId);
       let offset = (getOffset.get(source) as { offset: number } | undefined)?.offset ?? 0;
       r.sessions++;
+      carry.delete(s.sessionId);
       for (let i = 0; i < maxBatches; i++) {
         const batch = await a.readRecords(s.sessionId, offset, limit);
         const lastAt = batch.records.reduce((m, x) => Math.max(m, x.at), 0);
@@ -92,8 +96,10 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
         r.records += batch.records.length;
         offset = batch.nextOffset;
         if (batch.records.length < limit) break;
+        if (i === maxBatches - 1) carry.add(s.sessionId);
       }
     }
+    pending.set(a, carry);
     lastListAt.set(a, t0);
   }
 

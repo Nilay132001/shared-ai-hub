@@ -8,7 +8,7 @@
 import { homedir, userInfo } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { App } from '../../core/src/types.ts';
-import { canonicalPath, isInside } from './canonical.ts';
+import { canonicalPath, hasDotDot, isInside } from './canonical.ts';
 
 export interface AdapterSession { sessionId: string; updatedAt: number }
 export interface SessionMeta {
@@ -53,14 +53,16 @@ export interface GuardOptions { home?: string; gateOpen?: () => boolean }
  *  store path is recognised before any file-system call; then the canonical path (nearest existing ancestor). Fails
  *  closed: if the canonical path cannot be computed for any reason other than "missing", the root counts as real. */
 export function overlapsRealStore(root: string, home?: string): string | null {
+  if (hasDotDot(root)) return `path with a '..' segment ${root}`;   // fail closed: lexical and kernel resolution can differ
   const roots = realStoreRoots(home);
   const lexical = resolve(root);
-  const overlap = (p: string) => roots.find((r) => isInside(p, r) || isInside(r, p)) ?? null;
-  const lex = overlap(lexical);
+  const overlap = (p: string, rs: string[]) => rs.find((r) => isInside(p, r) || isInside(r, p)) ?? null;
+  const lex = overlap(lexical, roots);
   if (lex) return lex;
   let canon: string;
-  try { canon = canonicalPath(lexical); } catch { return `unresolvable path ${lexical}`; }
-  return overlap(canon);
+  let canonRoots: string[];
+  try { canon = canonicalPath(lexical); canonRoots = roots.map((r) => canonicalPath(r)); } catch { return `unresolvable path ${lexical}`; }
+  return overlap(canon, roots) ?? overlap(canon, canonRoots);
 }
 
 export function assertStoreRootAllowed(storeRoot: string, opts: GuardOptions = {}): void {
@@ -72,7 +74,7 @@ export function assertStoreRootAllowed(storeRoot: string, opts: GuardOptions = {
 /** Spec §7.5 lab session: the recorded cwd is lexically inside the lab root AND its canonical path is inside the lab
  *  root's canonical path (a symlink from outside into the lab, a missing cwd, or an unresolvable one → not a lab cwd). */
 export function isLabCwd(cwd: string | null, labRoot: string = DEFAULT_LAB_ROOT): boolean {
-  if (cwd === null || cwd === '' || !isAbsolute(cwd)) return false;
+  if (cwd === null || cwd === '' || !isAbsolute(cwd) || hasDotDot(cwd)) return false;
   if (!isInside(resolve(cwd), resolve(labRoot))) return false;
   try { return isInside(canonicalPath(cwd), canonicalPath(labRoot)); } catch { return false; }
 }
