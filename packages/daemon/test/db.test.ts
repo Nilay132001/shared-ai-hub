@@ -95,7 +95,7 @@ test('a database newer than this daemon is refused', () => {
 });
 
 test('records_fts follows inserts, updates and deletes; NULL text is not indexed', () => {
-  const db = openDb(dbFile());
+  const db = openDb(dbFile(), V1_ONLY);              // v1-shaped rows are tested at v1 (later migrations may tighten tables)
   const ins = db.prepare("INSERT INTO records (app, session_id, record_id, source_offset, at, kind, text, ingested_at) VALUES ('claude', 's', ?, 0, 0, 'user', ?, 0)");
   ins.run('r1', 'synthetic lighthouse keeper');
   ins.run('r2', null);
@@ -113,7 +113,7 @@ test('records_fts follows inserts, updates and deletes; NULL text is not indexed
 });
 
 test('constraints: bad enum values and orphan items are rejected; tx rolls back on throw', () => {
-  const db = openDb(dbFile());
+  const db = openDb(dbFile(), V1_ONLY);              // v1-shaped rows are tested at v1
   assert.throws(() => db.prepare("INSERT INTO sessions (app, session_id, first_seen_at, last_activity_at, updated_at) VALUES ('vim', 's', 0, 0, 0)").run(), /CHECK/);
   assert.throws(() => db.prepare("INSERT INTO items (id, task_id, kind, state, provenance, source_app, source_session, created_at, updated_at) VALUES ('i', 'no-task', 'k', 'done', 'recorded', 'claude', 's', 0, 0)").run(), /FOREIGN KEY/);
   assert.throws(() => tx(db, () => {
@@ -126,7 +126,7 @@ test('constraints: bad enum values and orphan items are rejected; tx rolls back 
 
 test('a second connection reads while a write transaction is open (WAL)', () => {
   const file = dbFile();
-  const w = openDb(file);
+  const w = openDb(file, V1_ONLY);
   const r = new DatabaseSync(file, { readOnly: true });
   w.exec('BEGIN IMMEDIATE');
   w.prepare("INSERT INTO ingest_offsets (source, offset, updated_at) VALUES ('y', 1, 0)").run();
@@ -138,7 +138,7 @@ test('a second connection reads while a write transaction is open (WAL)', () => 
 });
 
 test('events is append-only: seq increases in insert order, a duplicate id is ignored (dedupe path), UPDATE and DELETE are rejected, REPLACE is a no-op', () => {
-  const db = openDb(dbFile());
+  const db = openDb(dbFile(), V1_ONLY);              // v1-shaped events rows; the triggers' survival is checked at the current version below
   const ins = (id: string) => db.prepare(`INSERT OR IGNORE INTO events (id, at, app, session_id, event, worktree, tool, payload, source, source_offset, ingested_at)
     VALUES (?, 0, 'claude', 's', 'PreToolUse', NULL, NULL, '{}', 'spool:events.ndjson', 0, 0)`).run(id);
   assert.equal(ins('b').changes, 1);
@@ -160,13 +160,13 @@ test('events is append-only: seq increases in insert order, a duplicate id is ig
 
 test('seq is never reused or renumbered: AUTOINCREMENT high-water mark survives VACUUM and a reopen', () => {
   const file = dbFile();
-  const db = openDb(file);
+  const db = openDb(file, V1_ONLY);
   const ins = db.prepare(`INSERT INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at)
     VALUES (?, 0, 'claude', 's', 'e', '{}', 'x', 0, 0)`);
   for (let i = 0; i < 5; i++) ins.run(`e${i}`);
   db.exec('VACUUM');
   db.close();
-  const db2 = openDb(file);
+  const db2 = openDb(file, V1_ONLY);
   db2.prepare(`INSERT INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at)
     VALUES ('e5', 0, 'claude', 's', 'e', '{}', 'x', 0, 0)`).run();
   assert.deepEqual((db2.prepare('SELECT seq FROM events ORDER BY seq').all() as { seq: number }[]).map((r) => r.seq), [1, 2, 3, 4, 5, 6]);
@@ -187,7 +187,7 @@ test('migration-append rule: versions are 1, 2, 3, … with no gaps, and each go
 
 test('append-only holds on a RAW connection without recursive_triggers: REPLACE INTO / INSERT OR REPLACE / UPSERT change nothing', () => {
   const file = dbFile();
-  const init = openDb(file);
+  const init = openDb(file, V1_ONLY);
   const ins = `INSERT INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at) VALUES (?, 0, 'claude', 's', 'e', '{"n":0}', 'x', 0, 0)`;
   init.prepare(ins).run('a');
   init.prepare(ins).run('b');
@@ -206,4 +206,14 @@ test('append-only holds on a RAW connection without recursive_triggers: REPLACE 
   assert.throws(() => raw.prepare("DELETE FROM events WHERE id = 'b'").run(), /append-only: DELETE rejected/);
   assert.deepEqual(raw.prepare("SELECT seq, id, payload FROM events WHERE id IN ('a', 'b') ORDER BY seq").all(), before);
   raw.close();
+});
+
+test('every migration keeps the append-only and FTS triggers: they exist unchanged at the current version', () => {
+  const v1 = openDb(dbFile(), V1_ONLY);
+  const cur = openDb(dbFile());
+  const triggers = (db: DatabaseSync) => db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name IN ('events_no_replace', 'events_no_update', 'events_no_delete', 'records_ai', 'records_ad', 'records_au') ORDER BY name").all();
+  assert.equal(triggers(v1).length, 6);
+  assert.deepEqual(triggers(cur), triggers(v1), 'a later migration must not drop or rewrite these triggers');
+  v1.close();
+  cur.close();
 });
