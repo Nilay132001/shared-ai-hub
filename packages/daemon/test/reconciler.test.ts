@@ -285,3 +285,45 @@ test('guard: a real store root that cannot be canonicalized is named in the refu
   assert.throws(() => assertStoreRootAllowed(candidate, { home: fakeHome }), (e: Error) =>
     e instanceof StoreRootRefusedError && e.message.includes(join(fakeHome, '.claude')) && /unresolvable/.test(e.message));
 });
+
+// ---- fix round 3 ------------------------------------------------------------------------------------------------
+function flaky(failuresLeft: { n: number }, id: string) {
+  const home = tempHome();
+  const db = openDb(join(home, 'db', 'aihub.sqlite'));
+  const stub = new StubAdapter('claude', join(home, 'fake-store'));
+  stub.addSession(id);
+  for (let i = 0; i < 35; i++) stub.addRecord(id, { recordId: `r${i}`, at: MIN, kind: 'user', text: null });
+  const orig = stub.readRecords.bind(stub);
+  let carriedPhase = false;
+  stub.readRecords = async (sid, from, limit) => {
+    if (carriedPhase && failuresLeft.n > 0) { failuresLeft.n--; throw new Error('injected transient failure'); }
+    return orig(sid, from, limit);
+  };
+  return { db, stub, enable: () => { carriedPhase = true; } };
+}
+
+test('carry-over: a one-off error on a carried session keeps it; the backlog drains on later ticks', async () => {
+  const now = { t: 100 * MIN };
+  const left = { n: 1 };
+  const { db, stub, enable } = flaky(left, 'fake-j');
+  let errors = 0;
+  const rec = createReconciler({ db, adapters: [stub], log: nullLogger, now: () => now.t, batchLimit: 10, maxBatchesPerSession: 2, onWriteError: () => { errors++; } });
+  assert.equal((await rec.tick()).records, 20);
+  enable();
+  const got: number[] = [];
+  for (let i = 0; i < 3; i++) { now.t += 10 * MIN; got.push((await rec.tick()).records); }
+  assert.equal(offset(db, 'fake-j'), 35, `ticks ${got.join(',')}`);
+  assert.equal(errors, 1);
+});
+
+test('carry-over: a carried session that fails 5 times in a row is dropped (errors stop)', async () => {
+  const now = { t: 100 * MIN };
+  const left = { n: 1000 };
+  const { db, stub, enable } = flaky(left, 'fake-perm');
+  let errors = 0;
+  const rec = createReconciler({ db, adapters: [stub], log: nullLogger, now: () => now.t, batchLimit: 10, maxBatchesPerSession: 2, onWriteError: () => { errors++; } });
+  await rec.tick();
+  enable();
+  for (let i = 0; i < 10; i++) { now.t += 10 * MIN; await rec.tick(); }
+  assert.equal(errors, 5);
+});

@@ -43,6 +43,8 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
   for (const a of o.adapters) if ((a.mode ?? 'normal') === 'normal') assertStoreRootAllowed(a.storeRoot, o.storeRootOpts);   // refuse before any read
 
   const lastListAt = new Map<Adapter, number>();
+  const failures = new Map<string, number>();         // consecutive failures per carried session
+  const MAX_CARRY_FAILURES = 5;
   const pending = new Map<Adapter, Set<string>>();   // sessions whose backlog hit maxBatchesPerSession; swept again next tick
   let running: Promise<TickResult> | null = null;
   let timer: NodeJS.Timeout | null = null;
@@ -74,31 +76,48 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
     const since = Math.max(0, (lastListAt.get(a) ?? 0) - lookback);
     const listed = await a.listSessions(lastListAt.has(a) ? since : 0);
     const carry = pending.get(a) ?? new Set<string>();
+    pending.set(a, carry);
     const sessions = [...listed.map((l) => ({ ...l, carried: false })),
       ...[...carry].filter((id) => !listed.some((l) => l.sessionId === id)).map((sessionId) => ({ sessionId, updatedAt: 0, carried: true }))];
     for (const s of sessions) {
-      carry.delete(s.sessionId);   // before any call that can throw: a vanished session must not wedge every later sweep
-      const meta = await a.sessionMeta(s.sessionId);
-      if (a.mode === 'lab-only' && !gateOpen() && !isLabCwd(meta.cwd, labRoot)) { r.notLab++; continue; }   // never opened
       const source = adapterSource(a.app, s.sessionId);
-      let offset = (getOffset.get(source) as { offset: number } | undefined)?.offset ?? 0;
-      r.sessions++;
-      for (let i = 0; i < maxBatches; i++) {
-        const batch = await a.readRecords(s.sessionId, offset, limit);
-        if (s.carried && i === 0 && batch.records.length === 0) break;   // placeholder updatedAt: nothing new, never upsert it
-        const lastAt = batch.records.reduce((m, x) => Math.max(m, x.at), 0);
-        const activity = Math.max(lastAt, meta.endedAt ?? 0, batch.records.length === 0 ? s.updatedAt : 0);
-        tx(o.db, () => {
-          const t = now();
-          for (const rec of batch.records) insRecord.run(a.app, s.sessionId, rec.recordId, rec.offset, rec.at, rec.kind, t);
-          upSession.run({ app: a.app, sid: s.sessionId, cwd: meta.cwd, tp: meta.transcriptPath, state: meta.endedAt !== null ? 'ended' : 'active',
-            at: activity, ended: meta.endedAt, now: t });
-          setOffset.run(source, batch.nextOffset, t);
-        });
-        r.records += batch.records.length;
-        offset = batch.nextOffset;
-        if (batch.records.length < limit) break;
-        if (i === maxBatches - 1) carry.add(s.sessionId);
+      const wasCarried = carry.has(s.sessionId);
+      carry.delete(s.sessionId);
+      let stage: 'meta' | 'read' = 'meta';
+      try {
+        const meta = await a.sessionMeta(s.sessionId);
+        stage = 'read';
+        if (a.mode === 'lab-only' && !gateOpen() && !isLabCwd(meta.cwd, labRoot)) { r.notLab++; continue; }   // never opened
+        let offset = (getOffset.get(source) as { offset: number } | undefined)?.offset ?? 0;
+        r.sessions++;
+        for (let i = 0; i < maxBatches; i++) {
+          const batch = await a.readRecords(s.sessionId, offset, limit);
+          if (s.carried && i === 0 && batch.records.length === 0) break;   // placeholder updatedAt: nothing new, never upsert it
+          const lastAt = batch.records.reduce((m, x) => Math.max(m, x.at), 0);
+          const activity = Math.max(lastAt, meta.endedAt ?? 0, batch.records.length === 0 ? s.updatedAt : 0);
+          tx(o.db, () => {
+            const t = now();
+            for (const rec of batch.records) insRecord.run(a.app, s.sessionId, rec.recordId, rec.offset, rec.at, rec.kind, t);
+            upSession.run({ app: a.app, sid: s.sessionId, cwd: meta.cwd, tp: meta.transcriptPath, state: meta.endedAt !== null ? 'ended' : 'active',
+              at: activity, ended: meta.endedAt, now: t });
+            setOffset.run(source, batch.nextOffset, t);
+          });
+          r.records += batch.records.length;
+          offset = batch.nextOffset;
+          if (batch.records.length < limit) break;
+          if (i === maxBatches - 1) carry.add(s.sessionId);
+        }
+        failures.delete(source);
+      } catch (e) {
+        if (wasCarried) {
+          if (stage === 'meta') failures.delete(source);               // sessionMeta failed: the session is gone, drop it
+          else {
+            const n = (failures.get(source) ?? 0) + 1;
+            if (n >= MAX_CARRY_FAILURES) { failures.delete(source); o.log.log('warn', 'reconcile dropped carried session after repeated failures', { app: a.app, failures: n }); }
+            else { failures.set(source, n); carry.add(s.sessionId); }  // transient: keep the backlog for the next tick
+          }
+        }
+        throw e;
       }
     }
     pending.set(a, carry);
