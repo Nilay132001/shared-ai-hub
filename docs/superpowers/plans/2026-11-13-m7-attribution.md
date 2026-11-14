@@ -23,7 +23,7 @@ and conflicts against recent attributions, and stores immutable `AttributionV1` 
 inputs, §7 security, §8 failure handling, §11 guarantees). Master plan: `docs/superpowers/plans/2026-11-11-shared-ai-hub-master-plan.md`
 M7 (tasks 7.1–7.4).
 
-**Contracts:** publishes `NOTES/contracts/m7-attribution.md` (draft v5) — this plan matches it exactly. Consumes
+**Contracts:** publishes `NOTES/contracts/m7-attribution.md` (draft v6) — this plan matches it exactly. Consumes
 `m2-formats.md` draft v6 (§1 spool record: `id`, `at`, `app`, `session`, `event`, `worktree`, `tool`, `decision`,
 `paths`, `flags`; §3 `secretPatterns`, `staleMaxBytes`), `m3-interfaces.md` draft v5 (§3 `events` read by `seq`,
 migration-append rule with per-version goldens, §4 disk modes), `m6-snapshots.md` draft v4 (§7 tool → class table, `notifyFsChange`, `blobsOf`,
@@ -1961,7 +1961,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Produces: `SpoolEventView` (incl. `cwd`), `ToolClass`, `BaseToolClassifier`, `classifyTool(base, app, tool)`,
   `ToolCall` (incl. `failed`), `WINDOW {slackMs: 2000, openEditMs: 30000, openShellMs: 120000}` (no slack before the
   Pre), `canonicalSpoolPath(path, cwd, home?)`, `buildToolCalls(events, base, home?): ToolCall[]` (PostToolUseFailure
-  closes a call as failed; an expired Pre never steals a later Post);
+  closes a call as failed; an expired Pre is dropped only when a younger same-key Pre is open, so it never steals that
+  call's Post while a lone long-running call keeps its own);
   `ObservedChange {worktree, at, absPath, secretRef, restoreSnapshot}`, `Match {source, confidence, candidates, evidence}`,
   `matchChange(change, calls): Match`.
 
@@ -2033,6 +2034,9 @@ test('FIFO pairing per (app, session, tool); a failure closes the call; denied a
   const late = calls([ev({ event: 'PreToolUse', tool: 'Edit', at: 0, paths: [F] }), ev({ event: 'PreToolUse', tool: 'Edit', at: 100_000, paths: [F] }),
     ev({ event: 'PostToolUse', tool: 'Edit', at: 100_200 })]);
   assert.deepEqual(late.map((x) => x.post?.at ?? null), [null, 100_200]);
+  // …but a lone long-running call (a shell command > 2 min) keeps its own Post and its full window
+  const long = calls([ev({ event: 'PreToolUse', tool: 'Bash', at: 0 }), ev({ event: 'PostToolUse', tool: 'Bash', at: 300_000 })]);
+  assert.deepEqual([long[0].post?.at, long[0].to], [300_000, 300_000 + WINDOW.slackMs]);
 });
 
 test('rule 1: a completed edit naming the path is exact; the same source twice → newest, the other is a candidate', () => {
@@ -2183,10 +2187,11 @@ export function buildToolCalls(events: readonly SpoolEventView[], base: BaseTool
       calls.push(c);
       const q = open.get(key) ?? []; q.push(c); open.set(key, q);
     } else if (POST.has(e.event) || FAIL.has(e.event)) {
-      // A Pre whose open window ended before this Post was never closed (rejected in the app's prompt, or its Post was
-      // lost): it must not steal a later call's Post, so it is dropped from the queue and stays Pre-only.
+      // A Pre whose open window ended before this Post AND that has a younger open Pre of the same key was never closed
+      // (rejected in the app's prompt, or its Post was lost): it must not steal the younger call's Post, so it is
+      // dropped and stays Pre-only. A lone long-running call (e.g. a shell command > 2 min) keeps its own Post.
       const q = open.get(key) ?? [];
-      while (q.length > 0 && q[0].pre.at + (q[0].cls === 'edit' ? WINDOW.openEditMs : WINDOW.openShellMs) < e.at) q.shift();
+      while (q.length > 1 && q[0].pre.at + (q[0].cls === 'edit' ? WINDOW.openEditMs : WINDOW.openShellMs) < e.at) q.shift();
       const c = q.shift();
       if (c) { c.post = e; c.failed = FAIL.has(e.event); c.to = Math.max(c.pre.at, e.at) + WINDOW.slackMs; }
     }
@@ -3197,7 +3202,7 @@ import { buildToolCalls, WINDOW } from './tool-calls.ts';
 import type { BaseToolClassifier, SpoolEventView } from './tool-calls.ts';
 
 export interface ProcessorPorts {
-  /** Spool events of this worktree with `at` in [from, to] (M3 `events`, index `events_worktree_at`). */
+  /** Spool tool events of this worktree with `at` in [from, to] (bound to `SpoolWindow`: M3 `events` read by `seq`). */
   spoolEvents(worktree: string, from: number, to: number): SpoolEventView[];
   /** True when M3's ingest has consumed every spool line written up to `at` (status `ingest.lastPassAt ≥ at` and
    *  `lagBytes == 0`). Attribution never runs ahead of the spool. */
@@ -3665,7 +3670,9 @@ own log with timestamps.
 3. harness writes **between** sessions: `harnessAttributedToAgent == 0`;
 4. harness writes **during** an open agent call: reported as a separate number; any `exact` among them fails the run
    (expected: `window` or `unknown`; this is the known limit of window attribution, spec §11 best effort);
-5. every seeded undo whose original content was captured by M6 produces a revert alert; an undo of content never
+5. edits the agent proposed but the user rejected in the app and then made themselves (≥ 3 seeded): reported as their
+   own number; expected `window` for 30 s after the rejected Pre (a known, honestly labelled miss — never `exact`);
+6. every seeded undo whose original content was captured by M6 produces a revert alert; an undo of content never
    captured is listed as "not detectable" (spec §5.1), not as a failure.
 
 Results go to `lab-results/m7-<run-id>/` (ids, counts, no content).
@@ -3732,14 +3739,25 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 | M7 stale refs / unindexed `events` read | M3 v5; spool read by `seq` cursor (`SpoolWindow`). An `events(worktree, at)` index was tried and removed: it doubled the worst ping during M3's 100 k-line backlog test | spool-window test, M3 `daemon-ingest` test 5/5 |
 | M8 exfil hook | `WatcherService.onAttributed` (for m5-policy §10) | service test |
 
+## Re-review round 1 Minors (2026-11-13)
+
+| Minor | Change |
+|---|---|
+| R1 rejected edit then user edit → `window` 30 s | kept (honest, never `exact`); lab run reports it as its own number (Task 7.6, criterion 5); risk 2 |
+| R2 Pre expiry dropped a long call's own Post | expire an open Pre only when a younger open Pre of the same key exists; test `a lone long-running call keeps its own Post`; 2-min cap in risk 2 |
+| R3 stale `events_worktree_at` comment | `ProcessorPorts.spoolEvents` now documents the `SpoolWindow` binding |
+
 ## Unresolved technical risks
 
 1. **Pre/Post pairing is FIFO per (app, session, tool)** because the spool carries no tool-call key (M7-Q1 to M2).
    Expired Pres no longer steal Posts; parallel calls of the same tool in one session can still widen a window. Exact
    matching is unaffected (it uses the Pre event's `paths`).
-2. **Shell windows are coarse.** A user edit during an open agent shell call lands in that agent's window (synthetic
-   replay: 74 of 123 such writes). It is shown as `window`, never `exact`; M8 never confirms work from it; the lab run
-   reports it separately.
+2. **Windows are coarse.** A user edit during an open agent shell call lands in that agent's window (synthetic
+   replay: 74 of 123 such writes), and so does a user edit within 30 s of an agent edit the user rejected in the app
+   (re-review R1). Both are shown as `window`, never `exact`; M8 never confirms work from it (`done` needs `exact`);
+   the lab run reports both separately. A call with no Post keeps an open window of 2 min (shell/MCP) or 30 s (edit);
+   a shell command that runs longer than 2 min and has a **younger** same-tool call pending can lose its Post to it —
+   its later writes then become `unknown` (safe direction). A lone long-running call keeps its own Post (R2).
 3. **FSEvents latency and coalescing** (0.3 s latency, 0.5 s flush, 2 s slack after the Post). Very late events fall
    outside an edit window → `unknown` (safe direction).
 4. **Change kind is inferred from coalesced flags** (`created`+`modified` in one flush reads as `created`).
