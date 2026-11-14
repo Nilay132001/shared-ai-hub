@@ -20,15 +20,18 @@ file first (token-bound preview, re-checked under the store lock). A pinned pre-
 restore writes the source worktree (`files`); a restore into a new directory needs nothing from the source repo, so it
 works after that repo is lost (store independence, fix round 1 C1).
 
-**Human-only actions (m10-functions v3 §5/§5a; coordinator ruling after the M10 review, Critical 3).** Restore (preview and
+**Human-only actions (m10-functions v5 §5/§5a; coordinator rulings after the M10 review, Critical 3, and the M6
+re-review, N1).** Restore (preview and
 apply), pin and unpin are **never RPC methods and never MCP tools**. They run inside the `aihub` CLI process
 (`aihub restore …`, `aihub snapshot pin|unpin …`), on an engine the CLI builds over the same database and stores, and
 only after M5's `requireHumanApproval` succeeds (TTY, no agent ancestry or env marker, typed action + nonce). The
-daemon socket carries only what m10-functions v3 §5a allows: `snapshots.capture` (snapshot id only, never pins,
-quota-bounded, only for worktrees the hub has seen with a matching `worktreeId`) and — **registered only after Nilay
-approves snapshot-then-allow** — `snapshots.sync` (fixed `pre-risky-command` pin, deadline from RPC receipt,
-quota-bounded, daily pin cap). Snapshot lists and reports reach agents only as M10 `fn` rows through `invoke` (caller
-identity, project scope, audit) on `engine.list`/`engine.report`, never as `snapshots.*` methods.
+daemon socket carries exactly the m10-functions v5 §5a rows, each registered through M10's `wrapComponentMethod`,
+which calls it as `(params, ctx, caller)`: the m3 v6 `ctx` (kernel peer credentials) and the identity and caller project
+M10 derives from it. `snapshots.list` / `snapshots.report` are agent-read metadata filtered to the caller project
+(other projects → `not-found`, no existence oracle); `snapshots.capture` is agent-write for a proven caller in its own
+project, attributed to the derived identity (never a claimed session), never pins; `snapshots.sync` is always
+registered but refused `policy-denied: not-enabled` for every caller until Nilay approves snapshot-then-allow. Every
+handler fails closed when called without the wrapper's `caller` (reads `not-found`, writes `policy-denied`).
 Because two processes can now touch one store, a **cross-process store lock** (exclusive SQLite transaction on
 `<store>.lock`, released by the kernel on crash) serialises captures, restores and gc, and the M7 restore marks live in
 the catalog. Like every hook- or TTY-based check, this separation is best effort against a same-uid process (spec §11,
@@ -73,8 +76,8 @@ scratch vs not").
 | Contract | Version | What M6 uses |
 |---|---|---|
 | `m2-formats.md` | draft v6 | §1 spool record (`event`, `tool`, `decision`, `worktree`, `cwd`, `paths` with `secret:` refs, `clone`, `flags` incl. `risky:<class>`); §3 `secretPatterns` floor list, `riskyAction`; §8 clone manifest (secret entries size-only) |
-| `m3-interfaces.md` | draft v5 (code at 9e0af1a) | §1 RPC (`handleLine`, `RpcError`, function-level codes) and **component methods** (`DaemonComponent.rpc`, names `<component>.<verb>`, `unavailable` before start); §3 schema v1 `snapshots`, **append-only `events` with `seq` cursor**, `ingest_offsets`, migration-append rule; §4 disk modes + `quotaUsage()`; `openDb`/`migrate` |
-| `m10-functions.md` | draft v3 | §1 caller identity (M10's, not M6's), §5 human-only names, §5a socket allowlist (`snapshots.capture`; `snapshots.sync` only via `approvedInfra`) |
+| `m3-interfaces.md` | draft v6 (code at d73db79) | §1 RPC (`handleLine`, `RpcError`, function-level codes) and **component methods** (`DaemonComponent.rpc`, names `<component>.<verb>`, `unavailable` before start); §3 schema v1 `snapshots`, **append-only `events` with `seq` cursor**, `ingest_offsets`, migration-append rule; §4 disk modes + `quotaUsage()`; `openDb`/`migrate` |
+| `m10-functions.md` | draft v5 | §1 caller identity and caller project (M10's, not M6's), §5 human-only names, §5a socket table (`snapshots.list`/`report` agent-read, `capture` agent-write, `sync` hub-internal, refused until the switch) and `wrapComponentMethod(params, ctx, caller)` |
 | `m5-policy.md` | draft v3 | §2 `validateCompiledPolicy` (TS mirror of the M2 strict reader; injected for `secretPatterns`), §7 `requireHumanApproval` |
 | `fixtures-lib.md` | draft v1 | §1 `createPrng`, §5 `makeTempRoot`, `writeInside`; §0 exemption: `packages/fixtures/src/git-trees.ts` may import `node:child_process` |
 | interfaces draft | 58d42d1 §3 | replaced by `m6-snapshots.md` (differences listed there) |
@@ -108,7 +111,7 @@ scratch vs not").
 | D23 | Quota is checked before writing with an estimate of the bytes a capture would add (uncached files); agent-originated captures (socket) are quota-bounded even when pinned, with a daily cap on `snapshots.sync` pins (default 50 per repo); human and M9 handoff pins may exceed the quota | no unbounded overshoot, no agent pin-flooding (I5) |
 | D24 | Bundles carry the catalog (`refs/snap-catalog`, `catalog.json` with every row incl. pins); `engine.importBundle` rebuilds store + catalog in a fresh hub home; the newest 7 bundles per repo are kept | a bundle alone restores after hub-home loss (I7) |
 | D25 | `user` pins without a task are kept until unpinned (no 30 d expiry), unlike spec §5 "until task closed + 30 d" | **decision for Nilay** (review M8): with "never delete to free space" such pins can hold quota indefinitely; alternative: user pins expire 90 d after creation |
-| D26 | `snapshots.list`/`report` are not socket methods | m10 v3 §5a: catalog data reaches agents only through M10 `fn` rows with identity, project scope and audit |
+| D26 | Socket = m10 v5 §5a: `list`/`report` agent-read filtered to `caller.callerProject`; `capture` agent-write by a proven caller in its project, attributed to `caller.identity`; `sync` always registered, `policy-denied: not-enabled` until the switch; no caller → fail closed | coordinator ruling (re-review N1); M10's `guardComponents` enforces the same table |
 
 ## File Structure
 
@@ -158,6 +161,8 @@ Modified (Task 6.11, M3-owned files, after M3 merges): packages/daemon/src/schem
   insert `events` rows directly in the M2 §1 shape.
 - [ ] **Step 4:** Contracts frozen for M6 (interfaces draft §10): `m2-formats.md` §1/§8, M3 `snapshots` table,
   `m6-snapshots.md` v5, `RepoId` (contract §1), m10-functions v3 §5a (socket allowlist).
+- [ ] **Step 4a:** M3 v6 (d73db79: `handler(params, ctx)` with kernel peer credentials) and M10's
+  `wrapComponentMethod` (m10-functions v5 §5a) exist before Task 6.11 registers the socket methods.
 - [ ] **Step 4b:** M5 Task 5.1 is merged (`validateCompiledPolicy` in `packages/core/src/security/policy.ts`) before
   Task 6.11 wires the daemon: without a policy validator the snapshots component does not start (D21).
 - [ ] **Step 5:** Nilay's approval of M6 implementation is recorded in the coordinator status file.
@@ -6583,7 +6588,9 @@ import { join } from 'node:path';
 import { worktreeId } from '../../../core/src/ids.ts';
 import { initRepo } from '../../../fixtures/src/git-trees.ts';
 import { handleLine } from '../../src/rpc.ts';
-import { EVENTS_OFFSET_SOURCE, createSnapshotService } from '../../src/snapshots/service.ts';
+import { EVENTS_OFFSET_SOURCE, SNAPSHOT_SOCKET_METHODS, createSnapshotService } from '../../src/snapshots/service.ts';
+import type { SnapshotCaller } from '../../src/snapshots/service.ts';
+import { repoInfo } from '../../src/snapshots/store.ts';
 import { makeEngine } from './helpers.ts';
 
 function insertEvent(db: import('node:sqlite').DatabaseSync, n: number, o: Record<string, unknown>) {
@@ -6621,66 +6628,114 @@ test('service: spool events → captures; offset advances; skipped events counte
   assert.equal(engine.list({ worktree: wt }).length, 1, 'post-edit capture of an unchanged tree adds no row');
 });
 
-test('socket surface (m10-functions v3 §5a): `snapshots.capture` only; `snapshots.sync` only when approved', () => {
-  const { engine } = makeEngine();
-  const off = createSnapshotService({ engine, db: engine.catalog.db });
-  assert.deepEqual(Object.keys(off.rpc), ['snapshots.capture']);
-  const on = createSnapshotService({ engine, db: engine.catalog.db, riskySync: true });
-  assert.deepEqual(Object.keys(on.rpc).sort(), ['snapshots.capture', 'snapshots.sync']);
-  for (const name of Object.keys(on.rpc)) assert.match(name, /^snapshots\.[a-z][a-zA-Z0-9-]*$/, name);
-});
-
-function rpcCaller(svc: ReturnType<typeof createSnapshotService>) {
-  let n = 0;
-  return async (method: string, params: Record<string, unknown>) =>
-    JSON.parse(await handleLine(JSON.stringify({ v: 1, id: ++n, method, params }), svc.rpc)) as { result?: any; error?: { code: string } };
+// m10-functions v5 §5a: M10's wrapComponentMethod calls every method as (params, ctx, caller). These tests play the
+// wrapper: `ctx` is the m3 v6 context, `caller` the identity/project M10 derives from it.
+const CTX = Object.freeze({ peer: null, connectionId: 1 });
+const agent = (project: string | null, sessionId: string | null = 's-bound'): SnapshotCaller =>
+  ({ identity: { app: 'codex', proven: true, sessionId }, callerProject: project });
+const unproven = (project: string | null): SnapshotCaller => ({ identity: { app: 'unknown-agent', proven: false, sessionId: null }, callerProject: project });
+async function codeOf(p: unknown | Promise<unknown>): Promise<string | null> {
+  try { await p; return null; } catch (e) { return (e as { code?: string }).code ?? 'thrown'; }
 }
 
-test('socket capture: only worktrees the hub has seen, with a matching worktreeId; returns the id only; never pins', async () => {
+test('socket surface = m10-functions v5 §5a: list, report, capture, sync are always registered; nothing else', () => {
+  const { engine } = makeEngine();
+  const svc = createSnapshotService({ engine, db: engine.catalog.db });
+  assert.deepEqual(Object.keys(svc.rpc).sort(), [...SNAPSHOT_SOCKET_METHODS].sort());
+  for (const name of Object.keys(svc.rpc)) assert.match(name, /^snapshots\.[a-z][a-zA-Z0-9-]*$/, name);
+});
+
+async function twoProjects() {
   const { engine } = makeEngine();
   const db = engine.catalog.db;
   const svc = createSnapshotService({ engine, db });
-  const call = rpcCaller(svc);
-  const root = realpathSync.native(initRepo('svc-known'));
-  writeFileSync(join(root, 'a.txt'), 'a\n');
-  const stranger = realpathSync.native(initRepo('svc-stranger'));            // any other git repo on disk
-  writeFileSync(join(stranger, 's.txt'), 's\n');
-  assert.equal((await call('snapshots.capture', { worktreePath: root, worktreeId: worktreeId(root) })).error?.code, 'not-found', 'not seen yet');
-  insertEvent(db, 1, { event: 'SessionStart', tool: null, worktree: worktreeId(root), cwd: root });
-  assert.equal((await call('snapshots.capture', { worktreePath: stranger, worktreeId: worktreeId(stranger) })).error?.code, 'not-found');
-  assert.equal((await call('snapshots.capture', { worktreePath: root, worktreeId: 'b'.repeat(64) })).error?.code, 'not-found', 'id mismatch');
-  const cap = await call('snapshots.capture', { worktreePath: root, worktreeId: worktreeId(root), pin: { reason: 'user', task: null } });
-  assert.deepEqual(Object.keys(cap.result).sort(), ['snapshot', 'unchanged']);
-  assert.deepEqual(engine.catalog.get(cap.result.snapshot)!.pins, [], 'pin parameter ignored');
-  assert.equal(engine.list().length, 1, 'the stranger repo was never captured');
-  for (const m of ['snapshots.list', 'snapshots.report', 'snapshots.pin', 'snapshots.unpin', 'snapshots.restorePreview',
-    'snapshots.restoreApply', 'snapshots.sync', 'restore_preview', 'snapshot_pin']) {
-    assert.equal((await call(m, { id: cap.result.snapshot })).error?.code, 'unknown-method', m);
+  const mine = realpathSync.native(initRepo('svc-mine'));
+  const other = realpathSync.native(initRepo('svc-other'));
+  for (const [n, r] of [[1, mine], [2, other]] as const) {
+    writeFileSync(join(r, 'a.txt'), `${r}\n`);
+    insertEvent(db, n, { event: 'SessionStart', tool: null, worktree: worktreeId(r), cwd: r });
   }
+  const pm = repoInfo(mine).repoId; const po = repoInfo(other).repoId;
+  const own = await svc.rpc['snapshots.capture']({ worktreePath: mine }, CTX, agent(pm)) as { snapshot: string };
+  const foreign = await svc.rpc['snapshots.capture']({ worktreePath: other }, CTX, agent(po)) as { snapshot: string };
+  return { engine, svc, mine, other, pm, po, own: own.snapshot, foreign: foreign.snapshot };
+}
+
+test('snapshots.list (agent-read): only the caller project\'s rows; another project\'s repoId → not-found; no caller → not-found', async () => {
+  const { svc, mine, pm, po, own } = await twoProjects();
+  const rows = await svc.rpc['snapshots.list']({}, CTX, agent(pm)) as { id: string; repoId: string; worktreePath: string }[];
+  assert.deepEqual(rows.map((r) => r.id), [own]);
+  assert.ok(rows.every((r) => r.repoId === pm && r.worktreePath === mine), 'no foreign repo or path in the result');
+  assert.ok(!JSON.stringify(rows).includes('svc-other'), 'no foreign path anywhere in the result');
+  assert.equal(await codeOf(svc.rpc['snapshots.list']({ repoId: po }, CTX, agent(pm))), 'not-found');
+  assert.equal(await codeOf(svc.rpc['snapshots.list']({}, CTX, agent(null))), 'not-found', 'no caller project');
+  assert.equal(await codeOf(svc.rpc['snapshots.list']({}, CTX)), 'not-found', 'unwrapped call fails closed');
+  assert.equal(JSON.parse(await handleLine(JSON.stringify({ v: 1, id: 1, method: 'snapshots.list', params: {} }), svc.rpc as never)).error.code,
+    'not-found', 'through M3 handleLine without the wrapper');
 });
 
-test('socket sync (approved): records session and class, deadline from receipt, quota-bounded, daily pin cap', async () => {
+test('snapshots.report (agent-read): own snapshot → report; another project\'s id → not-found (no existence oracle)', async () => {
+  const { svc, pm, own, foreign } = await twoProjects();
+  const rep = await svc.rpc['snapshots.report']({ id: own }, CTX, agent(pm)) as { v: number; snapshot: string };
+  assert.equal(rep.snapshot, own);
+  assert.equal(await codeOf(svc.rpc['snapshots.report']({ id: foreign }, CTX, agent(pm))), 'not-found');
+  assert.equal(await codeOf(svc.rpc['snapshots.report']({ id: '01ARZ3NDEKTSV4RRFFQ69G5FAV' }, CTX, agent(pm))), 'not-found');
+});
+
+test('snapshots.capture (agent-write): proven caller only; own project and seen worktrees only; attributed to the derived identity, never the claim; never pins', async () => {
+  const { engine, svc, mine, other, pm, po } = await twoProjects();
+  const stranger = realpathSync.native(initRepo('svc-stranger'));     // a repo no agent session has used
+  writeFileSync(join(mine, 'b.txt'), 'b\n');
+  assert.equal(await codeOf(svc.rpc['snapshots.capture']({ worktreePath: mine }, CTX, unproven(pm))), 'policy-denied');
+  assert.equal(await codeOf(svc.rpc['snapshots.capture']({ worktreePath: mine }, CTX)), 'policy-denied', 'unwrapped call fails closed');
+  assert.equal(await codeOf(svc.rpc['snapshots.capture']({ worktreePath: other }, CTX, agent(pm))), 'not-found', 'another project');
+  assert.equal(await codeOf(svc.rpc['snapshots.capture']({ worktreePath: stranger }, CTX, agent(repoInfo(stranger).repoId))), 'not-found', 'never seen');
+  assert.equal(await codeOf(svc.rpc['snapshots.capture']({ worktreePath: mine, worktreeId: 'b'.repeat(64) }, CTX, agent(pm))), 'not-found');
+  const r = await svc.rpc['snapshots.capture']({ worktreePath: mine, session: { app: 'claude', sessionId: 'claimed' },
+    pin: { reason: 'user', task: null } }, CTX, agent(pm, 's-bound')) as { snapshot: string; unchanged: boolean };
+  assert.deepEqual(Object.keys(r).sort(), ['snapshot', 'unchanged']);
+  const row = engine.catalog.get(r.snapshot)!;
+  assert.deepEqual(row.session, { app: 'codex', sessionId: 's-bound' }, 'derived caller, not the claimed session');
+  assert.equal(row.detail, 'by:codex');
+  assert.deepEqual(row.pins, [], 'pin parameter ignored');
+  assert.equal(engine.list({ repoId: po }).length, 1, 'other project untouched');
+});
+
+test('snapshots.sync (hub-internal): registered, refused policy-denied: not-enabled for every caller until the switch', async () => {
+  const { engine, mine, pm } = await twoProjects();
+  const off = createSnapshotService({ engine, db: engine.catalog.db });
+  const params = { worktreePath: mine, worktreeId: worktreeId(mine), class: 'git-reset-hard' };
+  for (const c of [agent(pm), unproven(pm), undefined]) {
+    try { await off.rpc['snapshots.sync'](params, CTX, c); assert.fail('must refuse'); }
+    catch (e) { assert.deepEqual([(e as { code: string }).code, (e as Error).message], ['policy-denied', 'not-enabled']); }
+  }
+  const res = JSON.parse(await handleLine(JSON.stringify({ v: 1, id: 1, method: 'snapshots.sync', params }), off.rpc as never));
+  assert.equal(res.error.code, 'policy-denied', 'through M3 handleLine too');
+  assert.equal(engine.list().filter((r) => r.trigger === 'risky-sync').length, 0);
+});
+
+test('snapshots.sync after the switch (riskySync): proven caller in its project; bound session; class recorded; quota and daily cap', async () => {
   let bytes = 0;
   const { engine } = makeEngine({ quotaRepoBytes: 1_000_000, quotaTotalBytes: 4_000_000, bytesOf: () => bytes });
   const db = engine.catalog.db;
   const svc = createSnapshotService({ engine, db, riskySync: true, syncPinsPerDay: 2 });
-  const call = rpcCaller(svc);
   const root = realpathSync.native(initRepo('svc-sync'));
   insertEvent(db, 1, { event: 'SessionStart', tool: null, worktree: worktreeId(root), cwd: root });
+  const pm = repoInfo(root).repoId;
   const params = (n: number) => { writeFileSync(join(root, 'a.txt'), `v${n}\n`); return { worktreePath: root, worktreeId: worktreeId(root),
-    session: { app: 'claude', sessionId: 's-9' }, class: 'git-reset-hard' }; };
-  const r1 = await call('snapshots.sync', params(1));
-  const row = engine.catalog.get(r1.result.snapshot)!;
-  assert.deepEqual(row.session, { app: 'claude', sessionId: 's-9' });
+    session: { app: 'claude', sessionId: 'claimed' }, class: 'git-reset-hard' }; };
+  assert.equal(await codeOf(svc.rpc['snapshots.sync'](params(0), CTX, unproven(pm))), 'policy-denied');
+  const r1 = await svc.rpc['snapshots.sync'](params(1), CTX, agent(pm, 's-9')) as { snapshot: string };
+  const row = engine.catalog.get(r1.snapshot)!;
+  assert.deepEqual(row.session, { app: 'codex', sessionId: 's-9' });
   assert.equal(row.detail, 'risky:git-reset-hard');
-  assert.equal(row.trigger, 'risky-sync');
   assert.deepEqual(row.pins.map((p) => p.reason), ['pre-risky-command']);
-  assert.equal((await call('snapshots.sync', { ...params(2), class: 'Bad Class' })).error?.code, 'bad-request');
-  assert.ok((await call('snapshots.sync', params(3))).result.snapshot);
-  assert.equal((await call('snapshots.sync', params(4))).error?.code, 'quota', 'daily cap of 2 sync pins');
+  assert.equal(await codeOf(svc.rpc['snapshots.sync']({ ...params(2), class: 'Bad Class' }, CTX, agent(pm))), 'bad-request');
+  await svc.rpc['snapshots.sync'](params(3), CTX, agent(pm));
+  assert.equal(await codeOf(svc.rpc['snapshots.sync'](params(4), CTX, agent(pm))), 'quota', 'daily cap of 2');
   const svc2 = createSnapshotService({ engine, db, riskySync: true, syncPinsPerDay: 100 });
   bytes = 1_000_000; engine.refreshUsage();
-  assert.equal((await rpcCaller(svc2)('snapshots.sync', params(5))).error?.code, 'quota', 'at 100 % quota');
+  assert.equal(await codeOf(svc2.rpc['snapshots.sync'](params(5), CTX, agent(pm))), 'quota', 'at 100 % quota');
 });
 ```
 
@@ -6891,14 +6946,24 @@ export type Scheduler = ReturnType<typeof createScheduler>;
 ```ts
 // packages/daemon/src/snapshots/service.ts — the `snapshots` daemon component: follows M3's `events` table (spool
 // events already ingested) by `seq`, feeds the scheduler, runs periodic captures, hourly thinning, nightly integrity,
-// optional nightly bundle backup, and serves the agent-reachable M6 RPC methods `snapshots.<verb>` (contract §8,
-// m3-interfaces v4 §1). Human-only actions live in human.ts and run in the CLI process.
+// optional nightly bundle backup, and serves the socket methods of m10-functions v5 §5a (`snapshots.list|report|capture|
+// sync`, wrapped by M10 with the caller derived from the m3 v6 `ctx`). Human-only actions live in human.ts (CLI process).
 import type { DatabaseSync } from 'node:sqlite';
 import { parseTriggerInput } from '../../../core/src/contracts/snapshot.ts';
 import type { Result } from '../../../core/src/contracts/snapshot.ts';
 import { worktreeId } from '../../../core/src/ids.ts';
 import { RpcError } from '../rpc.ts';
-import type { RpcHandler } from '../rpc.ts';
+import type { RpcContext } from '../rpc.ts';
+
+/** What M10's `wrapComponentMethod` passes as the third argument (m10-functions v5 §5a). Minimal view: M6 reads only
+ *  these fields of M10's `CallerIdentity`. */
+export interface SnapshotCaller {
+  identity: { app: string; proven: boolean; sessionId: string | null };
+  callerProject: string | null;      // RepoId of the derived caller project
+}
+export type SnapshotRpcHandler = (params: Record<string, unknown>, ctx: RpcContext, caller?: SnapshotCaller) => unknown | Promise<unknown>;
+/** The socket methods of this component, exactly m10-functions v5 §5a. */
+export const SNAPSHOT_SOCKET_METHODS = Object.freeze(['snapshots.list', 'snapshots.report', 'snapshots.capture', 'snapshots.sync'] as const);
 import type { SnapshotEngine } from './engine.ts';
 import { restoreCompare } from './integrity.ts';
 import { createScheduler } from './scheduler.ts';
@@ -6916,7 +6981,8 @@ export interface SnapshotServiceOptions {
   pollMs?: number; periodicMs?: number; thinMs?: number; integrityMs?: number;
   backupDir?: () => string | null;
   keepBundles?: number;
-  /** Register `snapshots.sync` (risky snapshot-then-allow). Off until Nilay approves the switch (contract §9). */
+  /** Enable `snapshots.sync` (risky snapshot-then-allow). It is always registered; until this is true (Nilay's switch)
+   *  every call is refused `policy-denied: not-enabled` (m10-functions v5 §5a, contract §9). */
   riskySync?: boolean;
   syncPinsPerDay?: number;
   log?: (level: 'info' | 'warn' | 'error', msg: string, fields?: Record<string, unknown>) => void;
@@ -6927,7 +6993,7 @@ export interface SnapshotServiceOptions {
 export interface SnapshotService {
   name: 'snapshots';
   start(): void; stop(): Promise<void>; status(): Record<string, unknown>;
-  rpc: Record<string, RpcHandler>;
+  rpc: Record<string, SnapshotRpcHandler>;
   pollOnce(limit?: number): { events: number; triggers: number; skipped: number };
   scheduler: Scheduler;
 }
@@ -6992,58 +7058,91 @@ export function createSnapshotService(o: SnapshotServiceOptions): SnapshotServic
     }
   }
 
-  /** Socket input → a trigger for a worktree the hub already knows (review I6): the canonical root's id must equal the
-   *  given `worktreeId`, and that id must appear in M3 `sessions` or `events` (an agent session the hub has seen there).
-   *  Any other path, including another git repo on disk, is `not-found` and is never read. */
-  const knownWorktree = (worktreePath: string, id: string) => {
+  /** The caller as M10's `wrapComponentMethod` passes it (m10-functions v5 §5a): identity derived from the m3 v6 `ctx`
+   *  (kernel peer credentials), never from params, and the derived caller project (RepoId). A handler called without it
+   *  (not wrapped) fails closed: reads → `not-found`, writes → `policy-denied`. */
+  const callerOf = (x: unknown): SnapshotCaller | null => {
+    const c = x as SnapshotCaller | undefined;
+    if (!c || typeof c !== 'object' || !c.identity || typeof c.identity !== 'object') return null;
+    return c;
+  };
+  const projectOrHide = (c: SnapshotCaller | null): string => {
+    if (!c || typeof c.callerProject !== 'string' || !/^[0-9a-f]{64}$/.test(c.callerProject)) throw new RpcError('not-found' as never, 'not found');
+    return c.callerProject;
+  };
+  const provenWriter = (c: SnapshotCaller | null): SnapshotCaller => {
+    if (!c || !c.identity.proven || c.identity.app === 'unknown-agent') throw new RpcError('policy-denied' as never, 'identity-unproven');
+    return c;
+  };
+  /** A worktree path of the caller's project that the hub has seen (M3 `sessions` or `events`); else `not-found`
+   *  (never read). An optional `worktreeId` must match the canonical root. */
+  const ownWorktree = (worktreePath: string, project: string, id?: unknown) => {
     let info;
-    try { info = repoInfo(worktreePath, engine.o.gitEnv); } catch { throw new RpcError('not-found' as never, 'unknown worktree'); }
+    try { info = repoInfo(worktreePath, engine.o.gitEnv); } catch { throw new RpcError('not-found' as never, 'not found'); }
     const wt = worktreeId(info.worktreePath);
-    if (wt !== id) throw new RpcError('not-found' as never, 'unknown worktree');
+    if (info.repoId !== project) throw new RpcError('not-found' as never, 'not found');
+    if (id !== undefined && id !== wt) throw new RpcError('not-found' as never, 'not found');
     const seen = o.db.prepare('SELECT 1 FROM sessions WHERE worktree = ? UNION ALL SELECT 1 FROM events WHERE worktree = ? LIMIT 1').get(wt, wt);
-    if (!seen) throw new RpcError('not-found' as never, 'unknown worktree');
+    if (!seen) throw new RpcError('not-found' as never, 'not found');
     return { info, wt };
   };
-  const sessionOf = (x: unknown): { app: 'claude' | 'codex' | 'cursor'; sessionId: string } | null => {
-    const s0 = x as Record<string, unknown> | null | undefined;
-    if (!s0 || typeof s0 !== 'object') return null;
-    if (!['claude', 'codex', 'cursor'].includes(s0.app as string) || typeof s0.sessionId !== 'string' || s0.sessionId === '') return null;
-    return { app: s0.app as 'claude' | 'codex' | 'cursor', sessionId: s0.sessionId };
-  };
+  /** The session recorded on a row is the caller's BOUND session (M10 `identity.sessionId`), never a claimed one. */
+  const boundSession = (c: SnapshotCaller): { app: 'claude' | 'codex' | 'cursor'; sessionId: string } | null =>
+    ['claude', 'codex', 'cursor'].includes(c.identity.app) && typeof c.identity.sessionId === 'string' && c.identity.sessionId !== ''
+      ? { app: c.identity.app as 'claude' | 'codex' | 'cursor', sessionId: c.identity.sessionId } : null;
   const CLASS_RE = /^[a-z][a-z0-9-]{0,63}$/;
 
-  // Socket surface (m10-functions v3 §5a): `snapshots.capture` (snapshot id only, never pins, quota-bounded) and —
-  // only when Nilay has approved snapshot-then-allow (`riskySync`, M10's `approvedInfra`) — `snapshots.sync`.
-  // Restore, pin, unpin are human-only (human.ts, CLI process). `list`/`report` are NOT socket methods: M10 serves them
-  // as `fn` rows through `invoke` (identity, project scope, audit) on engine.list / engine.report.
-  const rpc: Record<string, RpcHandler> = {
-    'snapshots.capture': async (p) => {
+  // Socket surface = m10-functions v5 §5a (single source of truth, enforced by M10's guardComponents / assertHandlerSet).
+  // Every method is registered through M10's `wrapComponentMethod`, which calls it as (params, ctx, caller).
+  // Restore, pin and unpin are human-only (human.ts, CLI process) and never here.
+  const rpc: Record<string, SnapshotRpcHandler> = {
+    // agent-read: metadata only, filtered to the caller's project
+    'snapshots.list': async (p, _ctx, c0) => {
+      const project = projectOrHide(callerOf(c0));
+      if (p.repoId !== undefined && p.repoId !== project) throw new RpcError('not-found' as never, 'not found');
+      const lim = typeof p.limit === 'number' && Number.isSafeInteger(p.limit) && p.limit > 0 ? Math.min(p.limit, 1000) : 100;
+      return engine.list({ repoId: project, worktree: typeof p.worktree === 'string' ? p.worktree : undefined,
+        since: typeof p.since === 'number' ? p.since : undefined, limit: lim }).filter((r) => r.repoId === project);
+    },
+    'snapshots.report': async (p, _ctx, c0) => {
+      const project = projectOrHide(callerOf(c0));
+      const row = engine.catalog.get(str(p.id, 'id'));
+      if (!row || row.repoId !== project) throw new RpcError('not-found' as never, 'not found');    // no existence oracle
+      const r = await engine.report(row.id);
+      if (!r) throw new RpcError('not-found' as never, 'not found');
+      return r;
+    },
+    // agent-write: proven caller only, attributed to the derived identity; never pins; quota-bounded
+    'snapshots.capture': async (p, _ctx, c0) => {
       const received = Date.now();
-      const { info, wt } = knownWorktree(str(p.worktreePath, 'worktreePath'), str(p.worktreeId, 'worktreeId'));
+      const c = provenWriter(callerOf(c0));
+      const project = projectOrHide(c);
+      const { info, wt } = ownWorktree(str(p.worktreePath, 'worktreePath'), project, p.worktreeId);
       const t = parseTriggerInput({ kind: 'user', at: now(), worktree: wt, worktreePath: info.worktreePath,
-        session: sessionOf(p.session), spoolEventId: null, paths: [], cloneRef: null });
+        session: boundSession(c), spoolEventId: null, paths: [], cloneRef: null });
       if (!t) throw new RpcError('bad-request', 'bad trigger');
-      const v = unwrap(await engine.capture({ trigger: t, pin: null, deadlineMs: null, startedAt: received, agent: true }));
+      const v = unwrap(await engine.capture({ trigger: t, pin: null, deadlineMs: null, startedAt: received, agent: true,
+        detail: `by:${c.identity.app}` }));
       return { snapshot: v.row.id, unchanged: v.unchanged };
     },
-  };
-  if (o.riskySync === true) {
-    rpc['snapshots.sync'] = async (p) => {
-      // risky "snapshot then allow" (contract §9): deadline from RPC receipt; pinned pre-risky-command; quota-bounded like
-      // an unpinned capture, plus a daily cap of such pins per repo (review I5)
+    // hub-internal: always registered; refused for every caller until Nilay approves snapshot-then-allow (contract §9)
+    'snapshots.sync': async (p, _ctx, c0) => {
       const received = Date.now();
-      const { info, wt } = knownWorktree(str(p.worktreePath, 'worktreePath'), str(p.worktreeId, 'worktreeId'));
+      if (o.riskySync !== true) throw new RpcError('policy-denied' as never, 'not-enabled');
+      const c = provenWriter(callerOf(c0));            // after the switch M10's wrapper also requires the aihub-hook peer exe
+      const project = projectOrHide(c);
+      const { info, wt } = ownWorktree(str(p.worktreePath, 'worktreePath'), project, str(p.worktreeId, 'worktreeId'));
       const cls = str(p.class, 'class');
       if (!CLASS_RE.test(cls)) throw new RpcError('bad-request', 'bad class');
       if (engine.syncPinsToday(info.repoId) >= (o.syncPinsPerDay ?? 50)) throw new RpcError('quota' as never, 'daily risky-sync pin cap reached');
       const t = parseTriggerInput({ kind: 'risky-sync', at: now(), worktree: wt, worktreePath: info.worktreePath,
-        session: sessionOf(p.session), spoolEventId: null, paths: [], cloneRef: null });
+        session: boundSession(c), spoolEventId: null, paths: [], cloneRef: null });
       if (!t) throw new RpcError('bad-request', 'bad trigger');
       const v = unwrap(await engine.capture({ trigger: t, pin: { reason: 'pre-risky-command', task: null }, deadlineMs: SYNC_DEADLINE_MS,
         startedAt: received, agent: true, detail: `risky:${cls}` }));
       return { snapshot: v.row.id, unchanged: v.unchanged, durationMs: v.durationMs };
-    };
-  }
+    },
+  };
 
   return {
     name: 'snapshots', rpc, pollOnce, scheduler,
@@ -7061,14 +7160,19 @@ export function createSnapshotService(o: SnapshotServiceOptions): SnapshotServic
 ```
 
 - [ ] **Step 4: Run** `node --test packages/daemon/test/snapshots/{triggers,scheduler,service}.test.ts` →
-  `ℹ pass 13`.
+  `ℹ pass 16`.
 
-Socket surface (m10-functions v3 §5a): by default the component registers only `snapshots.capture`; `riskySync: true`
-(set by Task 6.11 from M10's `approvedInfra`, only after Nilay approves snapshot-then-allow) adds `snapshots.sync`.
-Both accept only a worktree whose canonical root hashes to the given `worktreeId` and appears in M3 `sessions` or
-`events` (an agent session the hub has seen); any other path is `not-found` and never read (review I6). Caller
-identity and project scope are M10's (the socket has no peer credentials yet, M10-Q3): M6 records the hook's
-claimed `session` and the risky `class` (`detail: risky:<class>`) on the row as provenance only.
+Socket surface (m10-functions v5 §5a; re-review N1). The component always registers exactly `SNAPSHOT_SOCKET_METHODS`
+= `snapshots.list`, `snapshots.report`, `snapshots.capture`, `snapshots.sync`. M10's `wrapComponentMethod` calls each
+as `(params, ctx, caller)`, with `caller = {identity, callerProject}` derived from the m3 v6 `ctx`:
+- `list`: rows of `caller.callerProject` only; a `repoId` param of another project → `not-found`.
+- `report`: `not-found` unless the snapshot's `repoId` is the caller project (no existence oracle).
+- `capture`: proven caller only (else `policy-denied: identity-unproven`); the worktree must be in the caller project
+  and seen in M3 `sessions`/`events` (else `not-found`, never read); the row's `session` is `caller.identity`'s bound
+  session and `detail` = `by:<app>` — a claimed `session` param is ignored; never pins.
+- `sync`: `policy-denied: not-enabled` for every caller while `riskySync` is false (Nilay's switch); afterwards the same
+  checks as `capture` plus `class`, the daily pin cap and the quota (M10's wrapper also requires the `aihub-hook` exe).
+- Called without `caller` (not wrapped): reads → `not-found`, writes → `policy-denied` (tested through M3 `handleLine`).
 - [ ] **Step 5: Commit:** `feat(daemon): M6 triggers from the spool, per-worktree scheduler, snapshots component and RPC`.
 
 Trigger matrix (contract §7): SessionStart → `session-start`; SessionEnd → `session-end`; Stop → `turn-end`;
@@ -7838,7 +7942,7 @@ import { join } from 'node:path';
 import { worktreeId } from '../../../core/src/ids.ts';
 import { initRepo, testGitEnv } from '../../../fixtures/src/git-trees.ts';
 import { makeTempRoot } from '../../../fixtures/src/tree.ts';
-import { handleLine } from '../../src/rpc.ts';
+import { repoInfo } from '../../src/snapshots/store.ts';
 import { engineForCli } from '../../src/snapshots/human.ts';
 import { policySecretPatterns } from '../../src/snapshots/policy.ts';
 import type { CompiledPolicyValidator } from '../../src/snapshots/policy.ts';
@@ -7870,8 +7974,8 @@ test('policy patterns: a custom pattern is excluded through the daemon service; 
   eng.catalog.db.prepare(`INSERT INTO events (id, at, app, session_id, event, worktree, tool, payload, source, source_offset, ingested_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run('e'.repeat(64), 1, 'claude', 's', 'SessionStart', worktreeId(root), null, '{}', 'spool:events.ndjson', 0, 1);
   const svc = createSnapshotService({ engine: eng, db: eng.catalog.db });
-  const res = JSON.parse(await handleLine(JSON.stringify({ v: 1, id: 1, method: 'snapshots.capture',
-    params: { worktreePath: root, worktreeId: worktreeId(root) } }), svc.rpc)) as { result: { snapshot: string } };
+  const caller = { identity: { app: 'claude', proven: true, sessionId: null }, callerProject: repoInfo(root).repoId };
+  const res = { result: await svc.rpc['snapshots.capture']({ worktreePath: root }, { peer: null, connectionId: 1 }, caller) as { snapshot: string } };
   const report = (await eng.report(res.result.snapshot))!;
   assert.deepEqual(report.entries.find((e) => e.path === 'token.lab-secret')?.reasons, ['secret-pattern']);
   const row = eng.catalog.get(res.result.snapshot)!;
@@ -8204,12 +8308,12 @@ These edits touch M3-owned files and can only be tested once M3 is merged. The c
   ```
   Add `test/fixtures/schema-v<N>.sql` (what `schemaSql` returns for a fresh DB at that version) and a `db.test.ts`
   case that migrates up from the v1 fixture.
-- [ ] **Step 2: Component RPC.** Nothing to change in `daemon.ts`: M3 v4/v5 registers `DaemonComponent.rpc` methods
-  itself, and M10's `guardComponents` enforces the §5a allowlist at start. The `snapshots` component registers
-  `snapshots.capture`, plus `snapshots.sync` only when `riskySync` is true (from M10's `approvedInfra`, set only after
-  Nilay's approval). Add a daemon-level test: `snapshots.capture` answers after start and returns `unavailable` before
-  the component started; `snapshots.sync`, `snapshots.list` and `snapshots.restoreApply` are `unknown-method` by default.
-  M10 adds `fn` rows `snapshot_list` / `snapshot_report` (its §5a proposal) on `engine.list` / `engine.report`.
+- [ ] **Step 2: Component RPC.** Nothing to change in `daemon.ts`: M3 v6 registers `DaemonComponent.rpc` methods and
+  passes `ctx`; M10's `guardComponents` / `assertHandlerSet` enforce the §5a table and `wrapComponentMethod` adds
+  `caller`. Register each of `SNAPSHOT_SOCKET_METHODS` through the wrapper. Daemon-level tests: all four answer after
+  start (`unavailable` before); `snapshots.sync` → `policy-denied` (`not-enabled`) by default; a caller from another
+  project gets `not-found` from `list`/`report`/`capture`; `snapshots.restoreApply` / `snapshots.pin` are
+  `unknown-method`.
 - [ ] **Step 2b: CLI (M10 owns `packages/cli`).** `aihub restore SNAPSHOT (--files P… | --to-dir PATH | --to-branch NAME)`
   and `aihub snapshot pin|unpin ID --reason R [--task T]` call
   `engineForCli(hubHome, { validatePolicy: validateCompiledPolicy, diskMode: () => cliDiskMode(statusMode, statfsFree) })`
@@ -8229,7 +8333,7 @@ These edits touch M3-owned files and can only be tested once M3 is merged. The c
     secretPatterns: policySecretPatterns(ctx.paths.config, validateCompiledPolicy),   // M5; fail closed (D21)
     log: (l, m, f) => ctx.log.log(l, m, f) });
   const snapshots = createSnapshotService({ engine, db, now: ctx.now, backupDir: () => cfg.backupDir,
-    riskySync: approvedInfra.has('snapshots.sync'),                                  // m10 v3 §5a; off until Nilay approves
+    riskySync: approvedInfra.has('snapshots.sync'),        // m10 v5 §5a: registered always; refused until Nilay approves
     log: (l, m, f) => ctx.log.log(l, m, f) });
   return [dbComponent, disk, ingest, reconciler, snapshots];
   ```
@@ -8323,7 +8427,8 @@ test('structural: only packages/fixtures/src/git-trees.ts imports node:child_pro
 
 test('structural: human-only actions never reach the socket (m10-functions §5)', () => {
   const text = readFileSync(new URL('service.ts', src), 'utf8');
-  const block = text.slice(text.indexOf('const rpc: Record<string, RpcHandler> = {'), text.indexOf('return {', text.indexOf('const rpc: Record')));
+  const block = text.slice(text.indexOf('const rpc: Record<string, SnapshotRpcHandler> = {'), text.indexOf('return {', text.indexOf('const rpc: Record')));
+  assert.ok(block.length > 500, 'found the rpc map');
   for (const bad of ['engine.pin', 'engine.unpin', 'engine.preview', 'engine.restore', 'human.ts', 'releaseTaskPins']) {
     assert.equal(block.includes(bad), false, `socket rpc uses ${bad}`);
   }
@@ -8334,7 +8439,7 @@ test('structural: human-only actions never reach the socket (m10-functions §5)'
 - [ ] **Step 1:** write the file; `node --test packages/daemon/test/snapshots/structural.test.ts` → `ℹ pass 6`
   (git calls parsed with balanced parentheses; index-writing commands always use a private `GIT_INDEX_FILE`; product
   code never creates temp dirs in `$TMPDIR`; human-only actions never on the socket).
-- [ ] **Step 2:** `sh scripts/check.sh` → green (fresh `main` + plan extraction + M3 v5 stand-ins, node part: 58 files, 402 tests, 400 pass, 0 fail, 2 skipped (opt-in benchmarks); M6 alone 87 pass + 2 skipped in 18 files).
+- [ ] **Step 2:** `sh scripts/check.sh` → green (fresh `main` + plan extraction + M3 v6 stand-ins, node part: 58 files, 405 tests, 403 pass, 0 fail, 2 skipped (opt-in benchmarks); M6 alone 90 pass + 2 skipped in 18 files).
 - [ ] **Step 3:** long runs in the background: 500 random trees (Task 6.4 step 4) and the benchmark (Task 6.10 step 2);
   record both in the M6 report.
 - [ ] **Step 4:** coverage report sanity on the hub's own repo is **not** done (real repo): lab repos only.
@@ -8364,9 +8469,9 @@ M2 merged (spool → events), M3 merged at v5 (schema, db, rpc, daemon, disk), M
 Task 5.1 merged before Task 6.11 (`validateCompiledPolicy`). Consumers:
 M7 (`blobsOf` for revert detection, `pendingRestore` for hub-restore attribution, `scheduler.notifyFsChange` on every batch/rescan; m7-attribution draft v2), M8 (`releaseTaskPins`,
 `RepoId` for `tasks.repo`), M9 (`capture` with `takeover` + `handoff` pin; freshness "tree differs from last snapshot"
-via `catalog.latest` + capture `unchanged`), M10/M13 (socket method `snapshots.capture`, `snapshots.sync` when approved;
-`fn` rows `snapshot_list`/`snapshot_report` on `engine.list`/`engine.report`; human-only `humanRestore`/`humanPin`/
-`humanUnpin` from the `aihub` CLI, m10-functions v3 §5), M11 (`lease-change` capture).
+via `catalog.latest` + capture `unchanged`), M10/M13 (the four `snapshots.*` socket methods through
+`wrapComponentMethod`, m10-functions v5 §5a; human-only `humanRestore`/`humanPin`/`humanUnpin` from the `aihub` CLI,
+§5), M11 (`lease-change` capture).
 
 ## Approval gates
 
@@ -8377,7 +8482,8 @@ via `catalog.latest` + capture `unchanged`), M10/M13 (socket method `snapshots.c
 4. Disk-image tests (real ENOSPC / full volume) — STOP until Nilay approves an image.
 5. The 1 GiB benchmark row and temp cleanup after it (standing approval pattern of M2 decision 9); a precondition of
    gate 2.
-2b. Registering `snapshots.sync` on the socket (`approvedInfra`, m10 v3 §5a): same decision as gate 2.
+2b. Enabling `snapshots.sync` (`riskySync` from M10's `approvedInfra`; until then it answers `policy-denied:
+    not-enabled`): same decision as gate 2.
 6. A `backupDir` on another volume is user configuration, off by default.
 
 ## Unresolved technical risks
@@ -8396,7 +8502,7 @@ via `catalog.latest` + capture `unchanged`), M10/M13 (socket method `snapshots.c
 | R10 | `snapshots.sync` is agent-reachable and pins (`pre-risky-command`, 30 d) | registered only after approval; quota-bounded with an estimate; daily cap (D23); identical trees add no row |
 | R12 | Captures run on aihubd's thread (I3 residual): one large file read or one `xattr` batch is not interruptible | deadline checks + yields + child timeouts; worker thread is a follow-up if the 1000-run harness shows tail latency |
 | R13 | Pre-edit APFS clones (spec §5.1 Protected row) have no restore path in M6 (review I8) | M6 does not read `clones/`: the clone is M2's pre-image for one edited file. **Gap stated in contract §10; owner proposal: an M6 follow-up task "restore from pre-edit clone" (preview source `clone:<ulid>`, M2 §8 manifest; secret entries never restorable) plus `clones/` retention (currently nobody prunes it) — open question 7 for Nilay** |
-| R14 | `socket capture` trusts that a worktree seen in `sessions`/`events` may be captured by any agent caller | M10's `invoke`/identity (M10-Q3) is the real scope check; until the socket carries peer credentials, `snapshots.capture` writes only into the hub's own store, never returns content, and only for worktrees an agent session already used |
+| R14 | The socket methods trust M10's `caller` (derived from m3 v6 kernel peer credentials) | a handler without `caller` fails closed; capture also requires the worktree to be in the caller project and seen in `sessions`/`events`; same-uid limits as spec §11 / M5 §7.4 |
 | R11 | A stale `<store>.lock` cannot block: the lock is a SQLite transaction the kernel releases on process exit | lock file itself is never deleted (empty, harmless) |
 
 ## Self-review
@@ -8421,14 +8527,14 @@ via `catalog.latest` + capture `unchanged`), M10/M13 (socket method `snapshots.c
 ## Verified in scratch vs not
 
 Scratch = a clone of `main` @ 100ad7b in the session scratchpad. Stand-ins used there (not part of this plan):
-`packages/daemon/src/{schema,db,rpc}.ts` extracted verbatim from the M3 plan at 9e0af1a (v5; `schema.ts` adds
-`events_no_replace`, `db.ts` and `rpc.ts` unchanged since 496b8fc), and a stand-in
+`packages/daemon/src/{schema,db,rpc}.ts` extracted verbatim from the M3 plan at d73db79 (v6; `rpc.ts` passes `ctx`,
+type-imports `peercred.ts` only; `schema.ts`/`db.ts` as 9e0af1a), and a stand-in
 `packages/fixtures/src/{prng,tree}.ts` implementing the fixtures-lib v1 API subset (sfc32/splitmix32, `makeTempRoot`,
 `writeInside`) — M4 Task 4.0 replaces it.
 
 | Item | State |
 |---|---|
-| Tasks 6.1–6.10, 6.12 code and tests | **verified**: written in scratch, then re-extracted from this file into a fresh clone of `main` (+ M3 v5 stand-ins + fixtures stand-in) and run: 58 files, 402 tests, 400 pass, 2 skipped |
+| Tasks 6.1–6.10, 6.12 code and tests | **verified**: written in scratch, then re-extracted from this file into a fresh clone of `main` (+ M3 v6 stand-ins + fixtures stand-in) and run: 58 files, 405 tests, 403 pass, 0 fail, 2 skipped (opt-in benchmarks); M6 alone 90 pass + 2 skipped in 18 files |
 | Fix round 1 mutation checks | **verified**: pin re-check removed → retention test fails; pre-restore always → independence fails; policy ignored → both policy tests fail; any worktree accepted → service test fails |
 | 500 random trees (`AIHUB_LONG=1`) | **verified**, 500/500 (fix round 1 code, 313 s) |
 | Risky-sync benchmark rows small/10 k, aged store end-to-end idle and during fsck | **verified** (n = 10 cold / 30 warm / 30 + 30 aged) |
@@ -8495,3 +8601,13 @@ Scratch = a clone of `main` @ 100ad7b in the session scratchpad. Stand-ins used 
 
 Also aligned in this round: m3-interfaces **v5** (stand-ins from 9e0af1a: `events_no_replace`), m10-functions **v3**
 (§5a allowlist, §5 human-only incl. `snapshot_unpin`, §5b app path).
+
+## Fix round 2 (M6 re-review: approve with changes; N1 open)
+
+| # | Finding | Resolution | Evidence |
+|---|---|---|---|
+| N1 mutation checks | — | sync always enabled → default-refusal test fails; report unfiltered → other-project test fails; claimed session recorded → capture and sync attribution tests fail | verified in scratch |
+| N1 | socket did not match m10-functions v5 §5a / coordinator ruling | `snapshots.list`/`report` agent-read, filtered to `caller.callerProject`, `not-found` outside; `snapshots.sync` always registered, `policy-denied: not-enabled` until the switch; `snapshots.capture` attributed to `caller.identity` (bound session, `detail: by:<app>`), claimed session ignored; every handler fails closed without `caller`; `SNAPSHOT_SOCKET_METHODS` = the §5a rows; contract header/§8 to m10 v5 | service tests: own vs other project for list/report/capture, no foreign path in results, unwrapped calls via M3 `handleLine`, default `policy-denied` for every caller, derived vs claimed session |
+| I8 | pre-edit clones (restore, `clones/` retention) | unchanged: documented gap, open question 7 with recommendation | — |
+
+Also aligned: m3-interfaces **v6** (handlers `(params, ctx)`; stand-ins from d73db79).
