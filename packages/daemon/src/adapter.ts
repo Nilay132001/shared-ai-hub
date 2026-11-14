@@ -60,8 +60,11 @@ export function overlapsRealStore(root: string, home?: string): string | null {
   const lex = overlap(lexical, roots);
   if (lex) return lex;
   let canon: string;
-  let canonRoots: string[];
-  try { canon = canonicalPath(lexical); canonRoots = roots.map((r) => canonicalPath(r)); } catch { return `unresolvable path ${lexical}`; }
+  try { canon = canonicalPath(lexical); } catch { return `unresolvable path ${lexical}`; }
+  const canonRoots: string[] = [];
+  for (const r of roots) {
+    try { canonRoots.push(canonicalPath(r)); } catch { return `unresolvable store root ${r}`; }   // fail closed, naming the root
+  }
   return overlap(canon, roots) ?? overlap(canon, canonRoots);
 }
 

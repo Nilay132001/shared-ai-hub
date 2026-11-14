@@ -74,16 +74,18 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
     const since = Math.max(0, (lastListAt.get(a) ?? 0) - lookback);
     const listed = await a.listSessions(lastListAt.has(a) ? since : 0);
     const carry = pending.get(a) ?? new Set<string>();
-    const sessions = [...listed, ...[...carry].filter((id) => !listed.some((l) => l.sessionId === id)).map((sessionId) => ({ sessionId, updatedAt: 0 }))];
+    const sessions = [...listed.map((l) => ({ ...l, carried: false })),
+      ...[...carry].filter((id) => !listed.some((l) => l.sessionId === id)).map((sessionId) => ({ sessionId, updatedAt: 0, carried: true }))];
     for (const s of sessions) {
+      carry.delete(s.sessionId);   // before any call that can throw: a vanished session must not wedge every later sweep
       const meta = await a.sessionMeta(s.sessionId);
       if (a.mode === 'lab-only' && !gateOpen() && !isLabCwd(meta.cwd, labRoot)) { r.notLab++; continue; }   // never opened
       const source = adapterSource(a.app, s.sessionId);
       let offset = (getOffset.get(source) as { offset: number } | undefined)?.offset ?? 0;
       r.sessions++;
-      carry.delete(s.sessionId);
       for (let i = 0; i < maxBatches; i++) {
         const batch = await a.readRecords(s.sessionId, offset, limit);
+        if (s.carried && i === 0 && batch.records.length === 0) break;   // placeholder updatedAt: nothing new, never upsert it
         const lastAt = batch.records.reduce((m, x) => Math.max(m, x.at), 0);
         const activity = Math.max(lastAt, meta.endedAt ?? 0, batch.records.length === 0 ? s.updatedAt : 0);
         tx(o.db, () => {

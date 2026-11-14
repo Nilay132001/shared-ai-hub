@@ -236,3 +236,52 @@ test('a session deferred by maxBatchesPerSession is drained on later ticks even 
   now.t += 30_000;
   assert.equal((await rec.tick()).records, 0);
 });
+
+// ---- fix round 2 ------------------------------------------------------------------------------------------------
+test('carry-over: a deferred session whose last batch drained exactly keeps first_seen_at (no placeholder time reaches the upsert)', async () => {
+  const now = { t: 100 * MIN };
+  const { db, stub, rec } = setup(now, { batchLimit: 10 });
+  const rec2 = createReconciler({ db, adapters: [stub], log: nullLogger, now: () => now.t, batchLimit: 10, maxBatchesPerSession: 2 });
+  void rec;
+  stub.addSession('fake-exact');
+  for (let i = 0; i < 40; i++) stub.addRecord('fake-exact', { recordId: `r${i}`, at: 5 * MIN, kind: 'user', text: null });
+  assert.equal((await rec2.tick()).records, 20);
+  now.t += 10 * MIN;
+  assert.equal((await rec2.tick()).records, 20);
+  now.t += 30_000;
+  assert.equal((await rec2.tick()).records, 0);
+  const row = db.prepare('SELECT first_seen_at, last_activity_at FROM sessions WHERE session_id = ?').get('fake-exact') as { first_seen_at: number; last_activity_at: number };
+  assert.equal(row.first_seen_at, 5 * MIN);
+  assert.equal(row.last_activity_at, 5 * MIN);
+});
+
+test('carry-over: a pending session that vanishes causes at most one error; later ticks are clean and still ingest others', async () => {
+  const now = { t: 100 * MIN };
+  const home = tempHome();
+  const db = openDb(join(home, 'db', 'aihub.sqlite'));
+  const stub = new StubAdapter('claude', join(home, 'fake-store'));
+  let errors = 0;
+  stub.addSession('fake-gone');
+  for (let i = 0; i < 35; i++) stub.addRecord('fake-gone', { recordId: `r${i}`, at: MIN, kind: 'user', text: null });
+  const rec = createReconciler({ db, adapters: [stub], log: nullLogger, now: () => now.t, batchLimit: 10, maxBatchesPerSession: 2, onWriteError: () => { errors++; } });
+  assert.equal((await rec.tick()).records, 20);
+  stub.sessions.delete('fake-gone');
+  stub.addSession('fake-new');
+  stub.addRecord('fake-new', { recordId: 'r1', at: 100 * MIN, kind: 'user', text: null });
+  now.t += 30_000;
+  await rec.tick();
+  const afterFirst = errors;
+  assert.ok(afterFirst <= 1);
+  now.t += 30_000;
+  assert.equal((await rec.tick()).records, 0);
+  assert.equal(errors, afterFirst, 'later ticks are clean');
+  assert.equal((db.prepare("SELECT count(*) AS n FROM records WHERE session_id = 'fake-new'").get() as { n: number }).n, 1);
+});
+
+test('guard: a real store root that cannot be canonicalized is named in the refusal (not the candidate)', () => {
+  const fakeHome = tempHome();
+  symlinkSync(join(fakeHome, '.claude'), join(fakeHome, '.claude'));   // ELOOP on the store root itself
+  const candidate = join(tempHome(), 'fine');
+  assert.throws(() => assertStoreRootAllowed(candidate, { home: fakeHome }), (e: Error) =>
+    e instanceof StoreRootRefusedError && e.message.includes(join(fakeHome, '.claude')) && /unresolvable/.test(e.message));
+});
