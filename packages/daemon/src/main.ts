@@ -5,10 +5,11 @@
 // each after ONE stderr line, so KeepAlive {SuccessfulExit:false} never respawns a process that cannot succeed. Other
 // start failures and crashes exit 1 and are counted by the restart guard (5 in 10 min or 20 in 24 h stops the loop);
 // a crash writes one stderr line, not a stack trace. `--reset-restart-guard` clears a tripped guard (manual recovery).
-// Task 3.5 adds configurable disk thresholds.
+// Disk thresholds: config/daemon.json `diskThresholds`, overridden by AIHUB_DISK_THRESHOLDS.
 import { hubHome } from '../../core/src/paths.ts';
 import { startDaemon } from './daemon.ts';
 import { daemonPaths } from './daemon-paths.ts';
+import { resolveThresholds } from './disk.ts';
 import { AlreadyRunningError } from './lock.ts';
 import { CrashLoopError, installCrashHandler, UncountedStartError } from './restart-guard.ts';
 import { hubComponents } from './services.ts';
@@ -27,7 +28,10 @@ try {
 }
 
 try {
-  const d = await startDaemon({ home, resetRestartGuard: reset, components: hubComponents() });
+  const d = await startDaemon({
+    home, resetRestartGuard: reset,
+    components: (ctx) => hubComponents({ thresholds: resolveThresholds(ctx.paths.configFile, process.env.AIHUB_DISK_THRESHOLDS).thresholds })(ctx),
+  });
   const shutdown = () => { void d.stop().then(() => process.exit(0)); };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
