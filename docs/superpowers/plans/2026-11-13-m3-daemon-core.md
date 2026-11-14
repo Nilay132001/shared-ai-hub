@@ -1597,7 +1597,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 duplicate-id dedupe path, UPDATE / DELETE rejected, INSERT OR REPLACE / REPLACE INTO / upsert on an existing id
 change nothing — also on a raw connection without `recursive_triggers` — seq survives VACUUM and a reopen; and the
 migration-append rule; the tests are version-agnostic — "current" is the last migration's version — while v1
-stays pinned by the golden file and its exact table/column set with only migration 1 applied)
+stays pinned by the golden file and its exact table/column set with only migration 1 applied; every test that
+inserts v1-shaped rows opens the database at v1 (`V1_ONLY`), and one current-version test proves the append-only and
+FTS triggers survive every migration)
 
 **File: `packages/daemon/test/db.test.ts`**
 
@@ -1699,7 +1701,7 @@ test('a database newer than this daemon is refused', () => {
 });
 
 test('records_fts follows inserts, updates and deletes; NULL text is not indexed', () => {
-  const db = openDb(dbFile());
+  const db = openDb(dbFile(), V1_ONLY);              // v1-shaped rows are tested at v1 (later migrations may tighten tables)
   const ins = db.prepare("INSERT INTO records (app, session_id, record_id, source_offset, at, kind, text, ingested_at) VALUES ('claude', 's', ?, 0, 0, 'user', ?, 0)");
   ins.run('r1', 'synthetic lighthouse keeper');
   ins.run('r2', null);
@@ -1717,7 +1719,7 @@ test('records_fts follows inserts, updates and deletes; NULL text is not indexed
 });
 
 test('constraints: bad enum values and orphan items are rejected; tx rolls back on throw', () => {
-  const db = openDb(dbFile());
+  const db = openDb(dbFile(), V1_ONLY);              // v1-shaped rows are tested at v1
   assert.throws(() => db.prepare("INSERT INTO sessions (app, session_id, first_seen_at, last_activity_at, updated_at) VALUES ('vim', 's', 0, 0, 0)").run(), /CHECK/);
   assert.throws(() => db.prepare("INSERT INTO items (id, task_id, kind, state, provenance, source_app, source_session, created_at, updated_at) VALUES ('i', 'no-task', 'k', 'done', 'recorded', 'claude', 's', 0, 0)").run(), /FOREIGN KEY/);
   assert.throws(() => tx(db, () => {
@@ -1730,7 +1732,7 @@ test('constraints: bad enum values and orphan items are rejected; tx rolls back 
 
 test('a second connection reads while a write transaction is open (WAL)', () => {
   const file = dbFile();
-  const w = openDb(file);
+  const w = openDb(file, V1_ONLY);
   const r = new DatabaseSync(file, { readOnly: true });
   w.exec('BEGIN IMMEDIATE');
   w.prepare("INSERT INTO ingest_offsets (source, offset, updated_at) VALUES ('y', 1, 0)").run();
@@ -1742,7 +1744,7 @@ test('a second connection reads while a write transaction is open (WAL)', () => 
 });
 
 test('events is append-only: seq increases in insert order, a duplicate id is ignored (dedupe path), UPDATE and DELETE are rejected, REPLACE is a no-op', () => {
-  const db = openDb(dbFile());
+  const db = openDb(dbFile(), V1_ONLY);              // v1-shaped events rows; the triggers' survival is checked at the current version below
   const ins = (id: string) => db.prepare(`INSERT OR IGNORE INTO events (id, at, app, session_id, event, worktree, tool, payload, source, source_offset, ingested_at)
     VALUES (?, 0, 'claude', 's', 'PreToolUse', NULL, NULL, '{}', 'spool:events.ndjson', 0, 0)`).run(id);
   assert.equal(ins('b').changes, 1);
@@ -1764,13 +1766,13 @@ test('events is append-only: seq increases in insert order, a duplicate id is ig
 
 test('seq is never reused or renumbered: AUTOINCREMENT high-water mark survives VACUUM and a reopen', () => {
   const file = dbFile();
-  const db = openDb(file);
+  const db = openDb(file, V1_ONLY);
   const ins = db.prepare(`INSERT INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at)
     VALUES (?, 0, 'claude', 's', 'e', '{}', 'x', 0, 0)`);
   for (let i = 0; i < 5; i++) ins.run(`e${i}`);
   db.exec('VACUUM');
   db.close();
-  const db2 = openDb(file);
+  const db2 = openDb(file, V1_ONLY);
   db2.prepare(`INSERT INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at)
     VALUES ('e5', 0, 'claude', 's', 'e', '{}', 'x', 0, 0)`).run();
   assert.deepEqual((db2.prepare('SELECT seq FROM events ORDER BY seq').all() as { seq: number }[]).map((r) => r.seq), [1, 2, 3, 4, 5, 6]);
@@ -1791,7 +1793,7 @@ test('migration-append rule: versions are 1, 2, 3, … with no gaps, and each go
 
 test('append-only holds on a RAW connection without recursive_triggers: REPLACE INTO / INSERT OR REPLACE / UPSERT change nothing', () => {
   const file = dbFile();
-  const init = openDb(file);
+  const init = openDb(file, V1_ONLY);
   const ins = `INSERT INTO events (id, at, app, session_id, event, payload, source, source_offset, ingested_at) VALUES (?, 0, 'claude', 's', 'e', '{"n":0}', 'x', 0, 0)`;
   init.prepare(ins).run('a');
   init.prepare(ins).run('b');
@@ -1810,6 +1812,16 @@ test('append-only holds on a RAW connection without recursive_triggers: REPLACE 
   assert.throws(() => raw.prepare("DELETE FROM events WHERE id = 'b'").run(), /append-only: DELETE rejected/);
   assert.deepEqual(raw.prepare("SELECT seq, id, payload FROM events WHERE id IN ('a', 'b') ORDER BY seq").all(), before);
   raw.close();
+});
+
+test('every migration keeps the append-only and FTS triggers: they exist unchanged at the current version', () => {
+  const v1 = openDb(dbFile(), V1_ONLY);
+  const cur = openDb(dbFile());
+  const triggers = (db: DatabaseSync) => db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name IN ('events_no_replace', 'events_no_update', 'events_no_delete', 'records_ai', 'records_ad', 'records_au') ORDER BY name").all();
+  assert.equal(triggers(v1).length, 6);
+  assert.deepEqual(triggers(cur), triggers(v1), 'a later migration must not drop or rewrite these triggers');
+  v1.close();
+  cur.close();
 });
 ```
 
@@ -2199,12 +2211,12 @@ CREATE TABLE quarantine (
 - [ ] **Step 6: Run the tests to verify they pass**
 
 Run: `node --test packages/daemon/test/db.test.ts`
-Expected: `ℹ pass 13`, `ℹ fail 0`.
+Expected: `ℹ pass 14`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 50.
+Expected: exit 0; M1 baseline + 51.
 
 - [ ] **Step 8: Commit**
 
@@ -3042,7 +3054,7 @@ Expected: `ℹ pass 17`, `ℹ fail 0`, and a line `# first ping <n> ms after spa
 - [ ] **Step 10: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 66.
+Expected: exit 0; M1 baseline + 67.
 
 - [ ] **Step 11: Commit**
 
@@ -3631,7 +3643,7 @@ Expected: `ℹ pass 14`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 78.
+Expected: exit 0; M1 baseline + 79.
 
 - [ ] **Step 8: Commit**
 
@@ -4195,7 +4207,7 @@ Expected: `ℹ pass 14`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0; M1 baseline + 90.
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 91.
 
 ```bash
 git add packages/daemon/src/disk.ts packages/daemon/src/services.ts packages/daemon/src/main.ts packages/daemon/test/disk.test.ts packages/daemon/test/daemon-ingest.test.ts
@@ -4555,7 +4567,7 @@ Expected: `ℹ pass 5`, `ℹ fail 0`, and for each workload `200 trials, ≥ 100
 
 - [ ] **Step 6: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0; M1 baseline + 95 (adds ≈ 11 s for the 5-trial version).
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 96 (adds ≈ 11 s for the 5-trial version).
 
 ```bash
 git add packages/daemon/test/spool-fixtures.ts packages/daemon/test/crash-worker.ts packages/daemon/test/crash.test.ts
@@ -5037,7 +5049,7 @@ Expected: `ℹ pass 13`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm test` (Node + Swift)
-Expected: exit 0; M1 baseline + 108 Node tests; Swift test passes; typecheck reported as skipped (or green, if M2 A3 landed).
+Expected: exit 0; M1 baseline + 109 Node tests; Swift test passes; typecheck reported as skipped (or green, if M2 A3 landed).
 
 - [ ] **Step 8: Commit**
 
@@ -5067,7 +5079,7 @@ go like the install itself.
 
 ## M3 acceptance (master plan)
 
-- [ ] `npm test` green (M1 baseline + 108 Node tests + Swift).
+- [ ] `npm test` green (M1 baseline + 109 Node tests + Swift).
 - [ ] **Caller identity (v6):** `peercred.test.ts` green — real connections carry the caller's uid, pid and start
   time; a request cannot supply or override `ctx`; `aihubd` without `--experimental-ffi` refuses to start.
 - [ ] **No launchd loop on uncountable start failures (A1):** the two `daemon.test.ts` tests (`run` is a file;
@@ -5168,8 +5180,9 @@ from this document task by task and run there.
 | Item | Verified? |
 |---|---|
 | `node:sqlite` present in Node 26.7.0 (no flag, no warning), SQLite 3.53.4, FTS5 | yes |
-| Each task's tests at that task's state, code extracted from this document (3.1: 37, 3.2: 13, 3.3: 13 + 17, 3.4: 14, 3.5: 14, 3.6: 5, 3.7: 13 — all pass, 0 fail) | yes (v6) |
-| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 53 files, **421 tests, 421 pass** (M1 313 + 108) | yes (v6) |
+| Each task's tests at that task's state, code extracted from this document (3.1: 37, 3.2: 14, 3.3: 13 + 17, 3.4: 14, 3.5: 14, 3.6: 5, 3.7: 13 — all pass, 0 fail) | yes (v6.1) |
+| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 53 files, **422 tests, 422 pass** (M1 313 + 109) | yes (v6.1) |
+| v1-shaped tests survive a tightening migration: with a simulated migration 2 that rebuilds `items` with `body TEXT NOT NULL` and adds columns to `records` and `events` (plus its golden), `db`, `daemon-ingest` and `ingest` pass; the old current-version constraints test fails there with `NOT NULL constraint failed: items.body` | yes (v6.1) |
 | Peer credentials through `node:ffi` on this Mac: a real connection reports uid 501, the client's pid and its start time; `ps -o lstart` agrees with `startSec` | yes (v6) |
 | A1: `run` is a file / `restarts.json` unwritable → six launchd-mode starts each exit `0,0,0,0,0,0` with one stderr line each (by hand: exit 5) | yes |
 | V2: a placeholder `schema-v2.sql` with a simulated migration 2 fails the golden test; the generated golden passes | yes |
@@ -5326,3 +5339,15 @@ on `main` and S3 is implementing it, so this is a plan amendment on top of `9e0a
 The alternative is a small compiled Swift helper run per connection (stable OS APIs, but a process spawn per
 connection and a Swift build step for the daemon). *Recommendation: keep `node:ffi` for M3; the daemon fails closed
 if it changes, and the Swift helper is the documented fallback.*
+
+## v6.1 (2026-11-13) — v1-shaped schema tests pinned to v1 (test-only)
+
+Relayed from M7/M8 (`reports/m7-m8-plan.md`, item M8-Q4) and approved by the coordinator. M8 appends a migration that
+tightens `items` (`body TEXT NOT NULL`), so the constraints test, which inserts a v1-shaped `items` row at the current
+version, would fail. No schema, code or contract change; contract stays `m3-interfaces.md` draft v6.
+
+| Test | Change |
+|---|---|
+| constraints (bad enum, orphan item, tx rollback) | opens with `V1_ONLY` (the requested one-line fix) |
+| records_fts, WAL second connection, events append-only, seq/VACUUM/reopen, raw-connection append-only | also open with `V1_ONLY`: they insert v1-shaped rows too, so a later migration that tightens `records`, `events` or `ingest_offsets` would break them in the same way |
+| new: triggers survive every migration | at the current version, the six triggers (`events_no_replace/update/delete`, `records_ai/ad/au`) exist with exactly their v1 SQL, so moving the behaviour tests to v1 does not let a later migration silently drop the append-only rule |
