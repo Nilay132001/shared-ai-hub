@@ -255,7 +255,7 @@ test('carry-over: a deferred session whose last batch drained exactly keeps firs
   assert.equal(row.last_activity_at, 5 * MIN);
 });
 
-test('carry-over: a pending session that vanishes causes at most one error; later ticks are clean and still ingest others', async () => {
+test('carry-over: a pending session that vanishes causes at most five errors (F2: no meta-stage special case); later ticks are clean and still ingest others', async () => {
   const now = { t: 100 * MIN };
   const home = tempHome();
   const db = openDb(join(home, 'db', 'aihub.sqlite'));
@@ -269,12 +269,13 @@ test('carry-over: a pending session that vanishes causes at most one error; late
   stub.addSession('fake-new');
   stub.addRecord('fake-new', { recordId: 'r1', at: 100 * MIN, kind: 'user', text: null });
   now.t += 30_000;
-  await rec.tick();
-  const afterFirst = errors;
-  assert.ok(afterFirst <= 1);
+  assert.equal((await rec.tick()).records, 1, 'the vanished session does not block the new one');
+  for (let i = 0; i < 6; i++) { now.t += 30_000; await rec.tick(); }
+  const afterDrop = errors;
+  assert.ok(afterDrop >= 1 && afterDrop <= 5, `errors ${afterDrop}`);
   now.t += 30_000;
   assert.equal((await rec.tick()).records, 0);
-  assert.equal(errors, afterFirst, 'later ticks are clean');
+  assert.equal(errors, afterDrop, 'later ticks are clean');
   assert.equal((db.prepare("SELECT count(*) AS n FROM records WHERE session_id = 'fake-new'").get() as { n: number }).n, 1);
 });
 
@@ -326,4 +327,58 @@ test('carry-over: a carried session that fails 5 times in a row is dropped (erro
   enable();
   for (let i = 0; i < 10; i++) { now.t += 10 * MIN; await rec.tick(); }
   assert.equal(errors, 5);
+});
+
+// ---- final-review fixes (F2: per-session isolation) -------------------------------------------------------------
+test('F2a: a listed session whose readRecords always fails does not block another session of the same adapter; it stops erroring after 5 ticks', async () => {
+  const now = { t: 100 * MIN };
+  const home = tempHome();
+  const db = openDb(join(home, 'db', 'aihub.sqlite'));
+  const stub = new StubAdapter('claude', join(home, 'fake-store'));
+  stub.addSession('fake-poison');                              // inserted first: swept before the healthy one
+  stub.addRecord('fake-poison', { recordId: 'p1', at: 100 * MIN, kind: 'user', text: null });
+  stub.addSession('fake-ok');
+  const orig = stub.readRecords.bind(stub);
+  stub.readRecords = async (sid, from, limit) => {
+    if (sid === 'fake-poison') throw new Error('injected permanent failure');
+    return orig(sid, from, limit);
+  };
+  let errors = 0;
+  const rec = createReconciler({ db, adapters: [stub], log: nullLogger, now: () => now.t, onWriteError: () => { errors++; } });
+  const perTick: number[] = [];
+  for (let i = 0; i < 10; i++) {
+    stub.addRecord('fake-ok', { recordId: `ok${i}`, at: now.t, kind: 'user', text: null });
+    perTick.push((await rec.tick()).records);
+    now.t += 30_000;
+  }
+  assert.deepEqual(perTick, Array(10).fill(1), 'the healthy session is ingested on every tick');
+  assert.equal(offset(db, 'fake-ok'), 10);
+  assert.equal(errors, 5, 'the poisoned session is dropped after 5 consecutive failures');
+  assert.equal(rec.status().errors, 5);
+  assert.equal(offset(db, 'fake-poison'), undefined);
+});
+
+test('F2b: a one-off sessionMeta error on a carried session still drains its full backlog', async () => {
+  const now = { t: 100 * MIN };
+  const home = tempHome();
+  const db = openDb(join(home, 'db', 'aihub.sqlite'));
+  const stub = new StubAdapter('claude', join(home, 'fake-store'));
+  stub.addSession('fake-m');
+  for (let i = 0; i < 35; i++) stub.addRecord('fake-m', { recordId: `r${i}`, at: MIN, kind: 'user', text: null });
+  let metaFailures = 0;
+  const origMeta = stub.sessionMeta.bind(stub);
+  stub.sessionMeta = async (sid) => {
+    if (metaFailures > 0) { metaFailures--; throw new Error('injected one-off meta failure'); }
+    return origMeta(sid);
+  };
+  let errors = 0;
+  const rec = createReconciler({ db, adapters: [stub], log: nullLogger, now: () => now.t, batchLimit: 10, maxBatchesPerSession: 2, onWriteError: () => { errors++; } });
+  assert.equal((await rec.tick()).records, 20);
+  metaFailures = 1;
+  const got: number[] = [];
+  for (let i = 0; i < 3; i++) { now.t += 10 * MIN; got.push((await rec.tick()).records); }
+  assert.equal(offset(db, 'fake-m'), 35, `ticks ${got.join(',')}`);
+  assert.equal(errors, 1);
+  const row = db.prepare('SELECT first_seen_at, last_activity_at FROM sessions WHERE session_id = ?').get('fake-m') as { first_seen_at: number; last_activity_at: number };
+  assert.deepEqual({ ...row }, { first_seen_at: MIN, last_activity_at: MIN }, 'no placeholder time reached the upsert');
 });

@@ -47,7 +47,9 @@ export async function handleLine(line: string, handlers: Record<string, RpcHandl
   }
 }
 
-function serveConnection(sock: Socket, handlers: Record<string, RpcHandler>): void {
+interface ConnState { inFlight: number; draining: boolean; begin: () => void; settled: () => void }
+
+function serveConnection(sock: Socket, handlers: Record<string, RpcHandler>, st: ConnState): void {
   let buf = '';
   let chain = Promise.resolve();
   let closed = false;
@@ -66,7 +68,7 @@ function serveConnection(sock: Socket, handlers: Record<string, RpcHandler>): vo
   sock.setEncoding('utf8');
   sock.on('error', () => sock.destroy());
   sock.on('data', (chunk: string) => {
-    if (closed) return;
+    if (closed || st.draining) return;   // stopping: no new requests are accepted
     buf += chunk;
     let nl: number;
     while ((nl = buf.indexOf('\n')) >= 0) {
@@ -74,22 +76,72 @@ function serveConnection(sock: Socket, handlers: Record<string, RpcHandler>): vo
       buf = buf.slice(nl + 1);
       if (Buffer.byteLength(line) > MAX_REQUEST_BYTES) { tooLarge(); return; }
       if (line.trim() === '') continue;
-      chain = chain.then(async () => { if (!sock.destroyed) sock.write(await handleLine(line, handlers)); });
+      st.inFlight++;
+      st.begin();
+      chain = chain.then(async () => { if (!sock.destroyed) sock.write(await handleLine(line, handlers)); })
+        .finally(() => {
+          st.settled();
+          if (--st.inFlight === 0 && st.draining && !sock.destroyed) sock.end();
+        });
     }
     if (Buffer.byteLength(buf) > MAX_REQUEST_BYTES) tooLarge();
   });
 }
 
-export async function listenRpc(socketPath: string, runDir: string, handlers: Record<string, RpcHandler>): Promise<Server> {
+export interface RpcServer {
+  server: Server;
+  /** Stop accepting, end idle connections, let in-flight requests finish (their reply is sent, then the connection is
+   *  ended), destroy any connection still open after `graceMs`. Resolves when the server is closed and no handler is
+   *  still running (bounded by `handlerWaitMs`, so a hung handler cannot block a stop forever). */
+  close(graceMs?: number, handlerWaitMs?: number): Promise<void>;
+}
+
+export const RPC_CLOSE_GRACE_MS = 500;
+export const RPC_HANDLER_WAIT_MS = 5000;
+
+export async function listenRpc(socketPath: string, runDir: string, handlers: Record<string, RpcHandler>): Promise<RpcServer> {
   mkdirSync(runDir, { recursive: true, mode: 0o700 });
   chmodSync(runDir, 0o700);
   const tmp = join(runDir, `aihubd.${process.pid}.${Date.now()}.sock`);
-  const server = createServer((s) => serveConnection(s, handlers));
+  // `net.Server.close` waits for every open connection to end, and clients may keep a connection open indefinitely
+  // (contract §1), so connections are tracked and closed explicitly on stop.
+  const conns = new Map<Socket, ConnState>();
+  let running = 0;                                   // handlers queued or running, over all connections
+  let idleWaiter: (() => void) | null = null;
+  const begin = () => { running++; };
+  const settled = () => { if (--running === 0 && idleWaiter) idleWaiter(); };
+  const server = createServer((s) => {
+    const st: ConnState = { inFlight: 0, draining: false, begin, settled };
+    conns.set(s, st);
+    s.on('close', () => conns.delete(s));
+    serveConnection(s, handlers, st);
+  });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(tmp, () => { server.off('error', reject); resolve(); });
   });
   chmodSync(tmp, 0o600);
   renameSync(tmp, socketPath);
-  return server;
+  let closing: Promise<void> | null = null;
+  const close = (graceMs = RPC_CLOSE_GRACE_MS, handlerWaitMs = RPC_HANDLER_WAIT_MS): Promise<void> => {
+    closing ??= (async () => {
+      const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+      for (const [s, st] of conns) {
+        st.draining = true;
+        if (st.inFlight === 0) s.end();          // idle: half-close now; busy: ended after its last reply
+      }
+      const t = setTimeout(() => { for (const s of conns.keys()) s.destroy(); }, graceMs);
+      t.unref();
+      await closed;
+      clearTimeout(t);
+      if (running > 0) {
+        await new Promise<void>((resolve) => {
+          idleWaiter = resolve;
+          setTimeout(resolve, handlerWaitMs).unref();
+        });
+      }
+    })();
+    return closing;
+  };
+  return { server, close };
 }

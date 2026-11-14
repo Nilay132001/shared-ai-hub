@@ -196,3 +196,76 @@ test('A1: an unwritable restarts.json (the guard cannot record the attempt) exit
   const log = readFileSync(p.logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.ok(log.every((l) => /restart guard state cannot be written/.test(l.msg)), 'only the one explanatory line per attempt, no stack traces');
 });
+
+// ---- final-review fixes -----------------------------------------------------------------------------------------
+import { connect } from 'node:net';
+
+const lastAttempt = (home: string) => (JSON.parse(readFileSync(daemonPaths(home).restartsFile, 'utf8')) as { attempts: { clean: boolean }[] }).attempts.at(-1);
+
+test('F1: an idle RPC client does not block SIGTERM: exit 0 within 2 s and the attempt is recorded clean', async () => {
+  const home = tempHome();
+  const p = daemonPaths(home);
+  const d = spawnDaemon(home);
+  await waitForPing(p.socket);
+  const idle = connect(p.socket);
+  await new Promise<void>((r, j) => { idle.once('connect', () => r()); idle.once('error', j); });
+  idle.on('error', () => {});
+  const t0 = Date.now();
+  d.child.kill('SIGTERM');
+  const code = await Promise.race([d.exited, new Promise<string>((r) => setTimeout(() => r('still running after 2 s'), 2000))]);
+  const ms = Date.now() - t0;
+  if (code !== 0) { idle.destroy(); d.child.kill('SIGKILL'); await d.exited; }
+  else idle.destroy();
+  assert.equal(code, 0, `exit after ${ms} ms`);
+  assert.equal(lastAttempt(home)?.clean, true);
+});
+
+test('F1: a request in flight at SIGTERM still gets its reply before the socket closes', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const home = tempHome();
+  const p = daemonPaths(home);
+  const slow = fake('slow', { 'slow.wait': async () => { await gate; return { done: true }; } });
+  const d = await startDaemon({ home, components: () => [slow] });
+  const idle = connect(p.socket);
+  await new Promise<void>((r) => idle.once('connect', () => r()));
+  idle.on('error', () => {});
+  const reply = rpcCall(p.socket, 'slow.wait', {}, 5000);
+  await new Promise((r) => setTimeout(r, 100));
+  const stopping = d.stop();
+  setTimeout(release, 100);
+  assert.deepEqual(await reply, { done: true });
+  const outcome = await Promise.race([stopping.then(() => 'stopped'), new Promise<string>((r) => setTimeout(() => r('stop() still pending after 2 s'), 2000))]);
+  idle.destroy();
+  await stopping;
+  assert.equal(outcome, 'stopped');
+  assert.equal(lastAttempt(home)?.clean, true);
+});
+
+const attempts = (home: string): number => {
+  try { return (JSON.parse(readFileSync(daemonPaths(home).restartsFile, 'utf8')) as { attempts: unknown[] }).attempts.length; } catch { return 0; }
+};
+
+test('F3: bad disk thresholds are a configuration error: exit 0 under launchd, 1 by hand, one stderr line naming the source, no guard attempt', async () => {
+  const home = tempHome();
+  const env = { AIHUB_DISK_THRESHOLDS: '{"bogus": 1}' };
+  const a = spawnDaemon(home, { ...env, AIHUB_LAUNCHD: '1' });
+  assert.equal(await a.exited, 0);
+  assert.equal(a.stderr().trim().split('\n').length, 1, a.stderr());
+  assert.match(a.stderr(), /configuration error: AIHUB_DISK_THRESHOLDS: unknown key bogus/);
+  const b = spawnDaemon(home, env);
+  assert.equal(await b.exited, 1);
+  assert.match(b.stderr(), /configuration error/);
+  assert.equal(attempts(home), 0, 'no restart-guard attempt recorded');
+
+  const cfgHome = tempHome();
+  const cfg = daemonPaths(cfgHome).configFile;
+  mkdirSync(join(cfgHome, 'config'), { recursive: true });
+  writeFileSync(cfg, JSON.stringify({ v: 1, diskThresholds: { thinFreeBytes: -1 } }));
+  const c = spawnDaemon(cfgHome, { AIHUB_LAUNCHD: '1', AIHUB_DISK_THRESHOLDS: '' });
+  assert.equal(await c.exited, 0);
+  assert.equal(c.stderr().trim().split('\n').length, 1, c.stderr());
+  assert.ok(c.stderr().includes(`configuration error: ${cfg}: diskThresholds.thinFreeBytes must be a positive number`), c.stderr());
+  assert.doesNotMatch(c.stderr(), /AIHUB_DISK_THRESHOLDS/, 'a config-file error names the file, not the env variable');
+  assert.equal(attempts(cfgHome), 0);
+});

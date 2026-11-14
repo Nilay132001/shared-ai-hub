@@ -5,11 +5,14 @@
 // each after ONE stderr line, so KeepAlive {SuccessfulExit:false} never respawns a process that cannot succeed. Other
 // start failures and crashes exit 1 and are counted by the restart guard (5 in 10 min or 20 in 24 h stops the loop);
 // a crash writes one stderr line, not a stack trace. `--reset-restart-guard` clears a tripped guard (manual recovery).
-// Disk thresholds: config/daemon.json `diskThresholds`, overridden by AIHUB_DISK_THRESHOLDS.
+// Disk thresholds: config/daemon.json `diskThresholds`, overridden by AIHUB_DISK_THRESHOLDS. They are resolved before
+// the lock and the restart guard, so a bad value is a configuration error (one stderr line naming its source, exit 0
+// under launchd / 1 by hand) and never counts as a crash.
 import { hubHome } from '../../core/src/paths.ts';
 import { startDaemon } from './daemon.ts';
 import { daemonPaths } from './daemon-paths.ts';
 import { resolveThresholds } from './disk.ts';
+import type { DiskThresholds } from './disk.ts';
 import { AlreadyRunningError } from './lock.ts';
 import { CrashLoopError, installCrashHandler, UncountedStartError } from './restart-guard.ts';
 import { hubComponents } from './services.ts';
@@ -19,9 +22,11 @@ const underLaunchd = process.env.AIHUB_LAUNCHD === '1';
 const reset = process.argv.includes('--reset-restart-guard');
 
 let home: string;
+let thresholds: DiskThresholds;
 try {
   home = hubHome();
-  daemonPaths(home);
+  const paths = daemonPaths(home);
+  thresholds = resolveThresholds(paths.configFile, process.env.AIHUB_DISK_THRESHOLDS).thresholds;
 } catch (e) {
   process.stderr.write(`aihubd: configuration error: ${(e as Error).message}\n`);
   process.exit(underLaunchd ? 0 : 1);
@@ -30,7 +35,7 @@ try {
 try {
   const d = await startDaemon({
     home, resetRestartGuard: reset,
-    components: (ctx) => hubComponents({ thresholds: resolveThresholds(ctx.paths.configFile, process.env.AIHUB_DISK_THRESHOLDS).thresholds })(ctx),
+    components: hubComponents({ thresholds }),
   });
   const shutdown = () => { void d.stop().then(() => process.exit(0)); };
   process.on('SIGTERM', shutdown);

@@ -6,7 +6,6 @@
 // Components may expose RPC methods (`rpc`), named `<component name>.<verb>`. They are registered as soon as the factory
 // returns; until that component's start() has finished they answer `unavailable`. A bad or duplicate name is a start
 // failure. `ping` and `status` are reserved (they contain no dot, so a namespaced name can never shadow them).
-import type { Server } from 'node:net';
 import { acquireLock } from './lock.ts';
 import type { DaemonLock } from './lock.ts';
 import { createLogger } from './log.ts';
@@ -17,7 +16,7 @@ import { AlreadyRunningError } from './lock.ts';
 import { CrashLoopError, DEFAULT_RESTART_POLICY, guardStart, markCleanStop, UncountedStartError } from './restart-guard.ts';
 import type { GuardDecision, RestartPolicy } from './restart-guard.ts';
 import { listenRpc, RpcError } from './rpc.ts';
-import type { RpcHandler } from './rpc.ts';
+import type { RpcHandler, RpcServer } from './rpc.ts';
 
 export const DAEMON_VERSION = '0.3.0';
 
@@ -97,7 +96,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const startedAt = now();
   let planned: DaemonComponent[] = [];
   const started = new Set<DaemonComponent>();
-  let server: Server | null = null;
+  let server: RpcServer | null = null;
   let state: 'starting' | 'running' | 'stopping' = 'starting';
 
   const status = (): Record<string, unknown> => {
@@ -117,7 +116,10 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const stop = (clean = true): Promise<void> => {
     stopping ??= (async () => {
       state = 'stopping';
-      if (server) await new Promise<void>((r) => server!.close(() => r()));
+      // Stop accepting, let in-flight requests finish, close idle connections (an idle client must not block a
+      // SIGTERM stop: net.Server.close alone waits for every connection to end). Components stop only after that,
+      // so the DB is never closed under an in-flight request.
+      if (server) await server.close();
       for (const c of [...planned].reverse()) {
         if (!started.has(c)) continue;
         try { await c.stop(); } catch (e) { log.log('error', 'component stop failed', { component: c.name, error: (e as Error).message }); }

@@ -41,21 +41,21 @@ test('listenRpc: socket 0600 in a 0700 dir, replaces a stale socket file, answer
   mkdirSync(run, { mode: 0o755 });
   const sock = join(run, 'aihubd.sock');
   writeFileSync(sock, 'stale');                 // a leftover file at the socket path
-  const server = await listenRpc(sock, run, handlers);
+  const rpc = await listenRpc(sock, run, handlers);
   try {
     assert.equal(statSync(sock).mode & 0o777, 0o600);
     assert.ok(statSync(sock).isSocket());
     assert.equal(statSync(run).mode & 0o777, 0o700);
     assert.deepEqual(await rpcCall(sock, 'echo', { b: 2 }), { got: { b: 2 } });
   } finally {
-    await new Promise((r) => server.close(r));
+    await rpc.close();
   }
 });
 
 test('a too-large request (1 MiB + 10, 2 MiB, 8 MiB in one write) gets exactly one too-large reply, no EPIPE; later bytes are ignored', async () => {
   const run = join(tempHome(), 'run');
   const sock = join(run, 'aihubd.sock');
-  const server = await listenRpc(sock, run, handlers);
+  const rpc = await listenRpc(sock, run, handlers);
   try {
     for (const size of [MAX_REQUEST_BYTES + 10, 2 * 1024 * 1024, 8 * 1024 * 1024]) {
       const { out, err } = await new Promise<{ out: string; err: string | null }>((resolve) => {
@@ -74,7 +74,7 @@ test('a too-large request (1 MiB + 10, 2 MiB, 8 MiB in one write) gets exactly o
       assert.equal(JSON.parse(lines[0]).error.code, 'too-large', `${size} bytes`);
     }
   } finally {
-    await new Promise((r) => server.close(r));
+    await rpc.close();
   }
 });
 

@@ -40,18 +40,23 @@ export function isDiskFullError(e: unknown): boolean {
 
 /** Parse a threshold override (JSON object with a subset of DiskThresholds keys, all positive numbers,
  *  freeHysteresis > 1). Anything malformed is an error: the daemon refuses to start rather than guess. */
-export function parseThresholds(json: string): DiskThresholds {
-  return thresholdsFrom(JSON.parse(json) as unknown);
+export function parseThresholds(json: string, label = 'AIHUB_DISK_THRESHOLDS'): DiskThresholds {
+  let v: unknown;
+  try { v = JSON.parse(json); } catch { throw new Error(`${label}: not valid JSON`); }
+  return thresholdsFrom(v, label);
 }
 
-export function thresholdsFrom(v0: unknown): DiskThresholds {
+/** Validate a thresholds object; errors are prefixed with `label`, the source the value came from (env variable or
+ *  `<config file>: diskThresholds`). */
+export function thresholdsFrom(v0: unknown, label = 'AIHUB_DISK_THRESHOLDS'): DiskThresholds {
   const v = v0 as Record<string, unknown>;
-  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error('AIHUB_DISK_THRESHOLDS must be a JSON object');
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new Error(`${label} must be a JSON object`);
   const out: DiskThresholds = { ...DEFAULT_THRESHOLDS };
+  const sep = label.endsWith('diskThresholds') ? '.' : ': ';
   for (const [k, x] of Object.entries(v)) {
-    if (!(k in DEFAULT_THRESHOLDS)) throw new Error(`AIHUB_DISK_THRESHOLDS: unknown key ${k}`);
-    if (typeof x !== 'number' || !(x > 0)) throw new Error(`AIHUB_DISK_THRESHOLDS: ${k} must be a positive number`);
-    if (k === 'freeHysteresis' && !(x > 1)) throw new Error('AIHUB_DISK_THRESHOLDS: freeHysteresis must be > 1');
+    if (!(k in DEFAULT_THRESHOLDS)) throw new Error(`${label}: unknown key ${k}`);
+    if (typeof x !== 'number' || !(x > 0)) throw new Error(`${label}${sep}${k} must be a positive number`);
+    if (k === 'freeHysteresis' && !(x > 1)) throw new Error(`${label}${sep}freeHysteresis must be > 1`);
     (out as unknown as Record<string, number>)[k] = x;
   }
   return out;
@@ -68,11 +73,12 @@ export function resolveThresholds(configFile: string, envValue: string | undefin
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { thresholds: { ...DEFAULT_THRESHOLDS }, source: 'default' };
     throw e;
   }
-  const cfg = JSON.parse(text) as Record<string, unknown>;
+  let cfg: Record<string, unknown>;
+  try { cfg = JSON.parse(text) as Record<string, unknown>; } catch { throw new Error(`${configFile}: not valid JSON`); }
   if (cfg === null || typeof cfg !== 'object' || cfg.v !== 1) throw new Error(`${configFile}: must be an object with "v": 1`);
   for (const k of Object.keys(cfg)) if (k !== 'v' && k !== 'diskThresholds') throw new Error(`${configFile}: unknown key ${k}`);
   if (cfg.diskThresholds === undefined) return { thresholds: { ...DEFAULT_THRESHOLDS }, source: 'default' };
-  return { thresholds: thresholdsFrom(cfg.diskThresholds), source: 'config' };
+  return { thresholds: thresholdsFrom(cfg.diskThresholds, `${configFile}: diskThresholds`), source: 'config' };
 }
 
 const RANK = { normal: 0, thin: 1, 'pinned-only': 2, 'read-only': 3 } as const;

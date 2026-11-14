@@ -5,6 +5,8 @@
 // Gate closed: a 'normal' adapter on a real store root is refused at construction; a 'lab-only' adapter is accepted,
 // and each of its sessions is opened only if sessionMeta().cwd is a lab cwd (skipped unopened otherwise).
 // The first tick runs unawaited from start(), so the daemon's socket is never held up by a long first sweep.
+// Sessions are isolated: a failing session (meta, read or write) is counted, retried next tick and dropped after 5
+// consecutive failures (until it shows newer activity); it never blocks the adapter's other sessions or lastListAt.
 import type { DatabaseSync } from 'node:sqlite';
 import { assertStoreRootAllowed, DEFAULT_LAB_ROOT, historyGateOpen, isLabCwd } from './adapter.ts';
 import type { Adapter } from './adapter.ts';
@@ -43,9 +45,12 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
   for (const a of o.adapters) if ((a.mode ?? 'normal') === 'normal') assertStoreRootAllowed(a.storeRoot, o.storeRootOpts);   // refuse before any read
 
   const lastListAt = new Map<Adapter, number>();
-  const failures = new Map<string, number>();         // consecutive failures per carried session
-  const MAX_CARRY_FAILURES = 5;
-  const pending = new Map<Adapter, Set<string>>();   // sessions whose backlog hit maxBatchesPerSession; swept again next tick
+  const failures = new Map<string, number>();         // consecutive failures per session (reset by a success)
+  const MAX_SESSION_FAILURES = 5;
+  const dropped = new Map<string, number>();          // sessions given up on → their updatedAt then; retried on newer activity
+  // Sessions swept again next tick even if not listed: a backlog that hit maxBatchesPerSession (updatedAt unknown →
+  // null, a placeholder that must never reach the session upsert) or a failed session (its listed updatedAt, if any).
+  const pending = new Map<Adapter, Map<string, number | null>>();
   let running: Promise<TickResult> | null = null;
   let timer: NodeJS.Timeout | null = null;
   const totals = { ticks: 0, records: 0, errors: 0, notLab: 0, lastTickAt: null as number | null };
@@ -75,24 +80,29 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
     const t0 = now();
     const since = Math.max(0, (lastListAt.get(a) ?? 0) - lookback);
     const listed = await a.listSessions(lastListAt.has(a) ? since : 0);
-    const carry = pending.get(a) ?? new Set<string>();
+    const carry = pending.get(a) ?? new Map<string, number | null>();
     pending.set(a, carry);
     const sessions = [...listed.map((l) => ({ ...l, carried: false })),
-      ...[...carry].filter((id) => !listed.some((l) => l.sessionId === id)).map((sessionId) => ({ sessionId, updatedAt: 0, carried: true }))];
+      ...[...carry].filter(([id]) => !listed.some((l) => l.sessionId === id))
+        .map(([sessionId, at]) => ({ sessionId, updatedAt: at ?? 0, carried: at === null }))];
     for (const s of sessions) {
       const source = adapterSource(a.app, s.sessionId);
-      const wasCarried = carry.has(s.sessionId);
       carry.delete(s.sessionId);
-      let stage: 'meta' | 'read' = 'meta';
+      const gaveUpAt = dropped.get(source);
+      if (gaveUpAt !== undefined) {
+        if (s.updatedAt <= gaveUpAt) continue;                       // dropped and no new activity since: not retried
+        dropped.delete(source);
+      }
+      // Each session is isolated: a failure (meta, read or write) is counted and the session is retried on the next
+      // tick; the other sessions of this adapter still run and lastListAt still advances.
       try {
         const meta = await a.sessionMeta(s.sessionId);
-        stage = 'read';
-        if (a.mode === 'lab-only' && !gateOpen() && !isLabCwd(meta.cwd, labRoot)) { r.notLab++; continue; }   // never opened
+        if (a.mode === 'lab-only' && !gateOpen() && !isLabCwd(meta.cwd, labRoot)) { r.notLab++; failures.delete(source); continue; }   // never opened
         let offset = (getOffset.get(source) as { offset: number } | undefined)?.offset ?? 0;
         r.sessions++;
         for (let i = 0; i < maxBatches; i++) {
           const batch = await a.readRecords(s.sessionId, offset, limit);
-          if (s.carried && i === 0 && batch.records.length === 0) break;   // placeholder updatedAt: nothing new, never upsert it
+          if (s.carried && batch.records.length === 0) break;   // placeholder updatedAt: nothing new, never upsert it
           const lastAt = batch.records.reduce((m, x) => Math.max(m, x.at), 0);
           const activity = Math.max(lastAt, meta.endedAt ?? 0, batch.records.length === 0 ? s.updatedAt : 0);
           tx(o.db, () => {
@@ -105,19 +115,22 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
           r.records += batch.records.length;
           offset = batch.nextOffset;
           if (batch.records.length < limit) break;
-          if (i === maxBatches - 1) carry.add(s.sessionId);
+          if (i === maxBatches - 1) carry.set(s.sessionId, null);
         }
         failures.delete(source);
       } catch (e) {
-        if (wasCarried) {
-          if (stage === 'meta') failures.delete(source);               // sessionMeta failed: the session is gone, drop it
-          else {
-            const n = (failures.get(source) ?? 0) + 1;
-            if (n >= MAX_CARRY_FAILURES) { failures.delete(source); o.log.log('warn', 'reconcile dropped carried session after repeated failures', { app: a.app, failures: n }); }
-            else { failures.set(source, n); carry.add(s.sessionId); }  // transient: keep the backlog for the next tick
-          }
+        totals.errors++;
+        o.log.log('error', 'reconcile session failed', { app: a.app, error: (e as Error).message });
+        try { o.onWriteError?.(e); } catch { /* the error sink must not break the sweep */ }
+        const n = (failures.get(source) ?? 0) + 1;
+        if (n >= MAX_SESSION_FAILURES) {
+          failures.delete(source);
+          dropped.set(source, s.updatedAt);
+          o.log.log('warn', 'reconcile dropped session after repeated failures', { app: a.app, failures: n });
+        } else {
+          failures.set(source, n);
+          carry.set(s.sessionId, s.carried ? null : s.updatedAt);  // retried next tick, listed or not
         }
-        throw e;
       }
     }
     pending.set(a, carry);
@@ -128,10 +141,10 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
     const r: TickResult = { sessions: 0, records: 0, idled: 0, interrupted: 0, skipped: false, notLab: 0 };
     if (o.canWrite && !o.canWrite()) return { ...r, skipped: true };
     for (const a of o.adapters) {
-      try { await sweep(a, r); } catch (e) {
+      try { await sweep(a, r); } catch (e) {                         // listSessions failed: lastListAt is not advanced
         totals.errors++;
         o.log.log('error', 'reconcile failed', { app: a.app, error: (e as Error).message });
-        o.onWriteError?.(e);
+        try { o.onWriteError?.(e); } catch { /* the error sink must not break the tick */ }
       }
     }
     const t = now();
@@ -140,7 +153,7 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
         r.interrupted = Number(markInterrupted.run(t, t - interruptAfter).changes);
         r.idled = Number(markIdle.run(t, t - idleAfter).changes);
       });
-    } catch (e) { totals.errors++; o.onWriteError?.(e); }
+    } catch (e) { totals.errors++; try { o.onWriteError?.(e); } catch { /* ignore */ } }
     totals.ticks++;
     totals.records += r.records;
     totals.notLab += r.notLab;
