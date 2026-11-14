@@ -1,5 +1,5 @@
 #!/bin/sh
-# Shared AI Hub check: every Node test, the Swift tests, and the typecheck status.
+# Shared AI Hub check: every Node test, the Swift tests, and the TypeScript typecheck.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -16,4 +16,10 @@ if [ "${1:-}" = "--node-only" ]; then exit 0; fi
 echo "== swift tests"
 swift test --package-path swift
 
-echo "== typecheck: skipped (no TypeScript compiler installed; installing one needs Nilay's approval)"
+echo "== typecheck"
+if [ ! -x node_modules/.bin/tsc ]; then
+  echo "check: node_modules/.bin/tsc not found. Run 'npm ci' (typescript@5.9.3 and @types/node@26.6.6 are pinned in package-lock.json)." >&2
+  exit 1
+fi
+node_modules/.bin/tsc --noEmit -p tsconfig.json
+echo "typecheck: ok"

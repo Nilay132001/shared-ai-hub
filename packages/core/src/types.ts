@@ -24,15 +24,28 @@ export interface SessionRef { app: App; sessionId: string; transcriptPath: strin
 
 export interface Provenance { kind: ProvenanceKind; source: SessionRef; recordId: string | null; verified: boolean }
 
+export type HookDecision = 'allow' | 'deny' | 'context';
+export const HOOK_DECISIONS: readonly HookDecision[] = Object.freeze(['allow', 'deny', 'context']);
+
+// One spool line (spool/events.ndjson), written by the Swift fast path in exactly this key order (M2 Task 2.8;
+// testdata/vectors/hubevent.json). Privacy rule (Nilay, 2026-11-13): only classes, hashes, decisions, reason codes and
+// paths; never command text, prompts, secret values or tool output.
 export interface HubEvent {
   v: 1;
   id: EventId;                 // ids.eventId(app, sessionId, event, source)
   at: number;                  // epoch ms
   app: App;
   session: SessionRef;
-  event: string;               // the app's hook event name
+  event: string;               // the app's hook event name (from the hook's --event flag)
   worktree: WorktreeId | null;
   cwd: string;
   tool: string | null;
   shape: string[];             // key/type paths only, never values
+  decision: HookDecision;
+  reason: string | null;       // guard class, 'lease-held', 'stale-not-read', 'stale-changed', 'edit-gate', … (null unless denied)
+  paths: string[];             // files the tool call names; a secret-pattern path is stored as 'secret:<sha256 of its path>'
+  clone: string | null;        // pre-edit clone directory, relative to the hub home
+  flags: string[];             // e.g. 'production-tool:aws', 'tainted', 'stale-stat-only', 'clone-skipped', 'note:<code>'
+                               // (full vocabulary: contracts/m2-formats.md §1, mirrored in the M2 plan)
+  hook: { pid: number; durMs: number };
 }

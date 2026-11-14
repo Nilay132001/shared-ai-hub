@@ -1,0 +1,281 @@
+{
+  "defaults": {
+    "secretPatterns": [
+      ".env*",
+      "*.pem",
+      "*.key",
+      "*.p12",
+      "*.pfx",
+      "id_rsa*",
+      "id_dsa*",
+      "id_ecdsa*",
+      "id_ed25519*",
+      "credentials",
+      "credentials.*",
+      ".netrc",
+      ".pgpass",
+      ".npmrc",
+      ".pypirc",
+      ".git-credentials",
+      "**/.docker/config.json",
+      "**/.kube/config",
+      "terraform.tfstate*",
+      "*.keystore",
+      "*.jks",
+      "*.ppk",
+      ".htpasswd",
+      "**/.config/gh/hosts.yml",
+      "service-account*.json"
+    ],
+    "restrictedPaths": [
+      "~/.claude/projects",
+      "~/.codex/sessions",
+      "~/.codex/*.sqlite*",
+      "~/.cursor/projects/*/agent-transcripts",
+      "$AIHUB_HOME",
+      "~/.codex/archived_sessions",
+      "~/.codex/history.jsonl",
+      "~/.claude/history.jsonl",
+      "~/.claude.json",
+      "~/.cursor/projects/*/terminals",
+      "~/.cursor/plans",
+      "~/Library/Application Support/Cursor/User/globalStorage/state.vscdb*"
+    ]
+  },
+  "home": "/Users/fake",
+  "hubHome": "/Users/fake/Library/Application Support/AIHub",
+  "cwd": "/Users/fake/dev/repo",
+  "glob": [
+    {
+      "pattern": "*.pem",
+      "subject": "server.pem",
+      "match": true
+    },
+    {
+      "pattern": "*.pem",
+      "subject": "a/server.pem",
+      "match": false
+    },
+    {
+      "pattern": ".env*",
+      "subject": ".env",
+      "match": true
+    },
+    {
+      "pattern": ".env*",
+      "subject": ".env.local",
+      "match": true
+    },
+    {
+      "pattern": ".env*",
+      "subject": "env",
+      "match": false
+    },
+    {
+      "pattern": ".ENV*",
+      "subject": ".env",
+      "match": true
+    },
+    {
+      "pattern": "*.key",
+      "subject": "X.KEY",
+      "match": true
+    },
+    {
+      "pattern": "**",
+      "subject": "a/b/c",
+      "match": true
+    },
+    {
+      "pattern": "a/**",
+      "subject": "a/b/c",
+      "match": true
+    },
+    {
+      "pattern": "a/**",
+      "subject": "a",
+      "match": false
+    },
+    {
+      "pattern": "a/*/c",
+      "subject": "a/b/c",
+      "match": true
+    },
+    {
+      "pattern": "a/*/c",
+      "subject": "a/b/x/c",
+      "match": false
+    },
+    {
+      "pattern": "a/**/c",
+      "subject": "a/b/x/c",
+      "match": true
+    },
+    {
+      "pattern": "?.txt",
+      "subject": "a.txt",
+      "match": true
+    },
+    {
+      "pattern": "?.txt",
+      "subject": "/.txt",
+      "match": false
+    },
+    {
+      "pattern": "",
+      "subject": "",
+      "match": true
+    },
+    {
+      "pattern": "abc",
+      "subject": "abcd",
+      "match": false
+    },
+    {
+      "pattern": "*",
+      "subject": "",
+      "match": true
+    },
+    {
+      "pattern": "é*",
+      "subject": "éa",
+      "match": true
+    },
+    {
+      "pattern": "É*",
+      "subject": "éa",
+      "match": false
+    }
+  ],
+  "normalize": [
+    {
+      "path": ".env",
+      "cwd": "/Users/fake/dev/repo",
+      "out": "/Users/fake/dev/repo/.env"
+    },
+    {
+      "path": "./a/../b",
+      "cwd": "/Users/fake/dev/repo",
+      "out": "/Users/fake/dev/repo/b"
+    },
+    {
+      "path": "/a//b/./c/",
+      "cwd": "/Users/fake/dev/repo",
+      "out": "/a/b/c"
+    },
+    {
+      "path": "../../..",
+      "cwd": "/a",
+      "out": "/"
+    },
+    {
+      "path": "/x/../..",
+      "cwd": "/",
+      "out": "/"
+    },
+    {
+      "path": "a b/c",
+      "cwd": "/r",
+      "out": "/r/a b/c"
+    },
+    {
+      "path": "",
+      "cwd": "/r",
+      "out": "/r"
+    }
+  ],
+  "classify": [
+    {
+      "path": ".env",
+      "class": "secret"
+    },
+    {
+      "path": ".env.example",
+      "class": "secret"
+    },
+    {
+      "path": "src/app.ts",
+      "class": "none"
+    },
+    {
+      "path": "config/server.pem",
+      "class": "secret"
+    },
+    {
+      "path": "keys/deploy.KEY",
+      "class": "secret"
+    },
+    {
+      "path": "/etc/hosts",
+      "class": "none"
+    },
+    {
+      "path": "~/.ssh/id_ed25519",
+      "class": "secret"
+    },
+    {
+      "path": "~/.claude/projects",
+      "class": "store"
+    },
+    {
+      "path": "~/.claude/projects/-x/abc.jsonl",
+      "class": "store"
+    },
+    {
+      "path": "~/.claude/settings.json",
+      "class": "none"
+    },
+    {
+      "path": "~/.codex/sessions/2026/11/11/r.jsonl",
+      "class": "store"
+    },
+    {
+      "path": "~/.codex/state_5.sqlite",
+      "class": "store"
+    },
+    {
+      "path": "~/.codex/config.toml",
+      "class": "none"
+    },
+    {
+      "path": "~/.cursor/projects/p1/agent-transcripts/t/t.jsonl",
+      "class": "store"
+    },
+    {
+      "path": "~/.cursor/projects/p1/other",
+      "class": "none"
+    },
+    {
+      "path": "/Users/fake/Library/Application Support/AIHub/spool/events.ndjson",
+      "class": "store"
+    },
+    {
+      "path": "/Users/fake/Library/Application Support/AIHub",
+      "class": "store"
+    },
+    {
+      "path": "/Users/fake/Library/Application Support/AIHubX",
+      "class": "none"
+    },
+    {
+      "path": "../../.claude/projects/x",
+      "class": "store"
+    },
+    {
+      "path": "~/.CLAUDE/Projects/x",
+      "class": "store"
+    },
+    {
+      "path": "credentials",
+      "class": "secret"
+    },
+    {
+      "path": "aws/credentials.json",
+      "class": "secret"
+    },
+    {
+      "path": "notes/credentialsX",
+      "class": "none"
+    }
+  ]
+}

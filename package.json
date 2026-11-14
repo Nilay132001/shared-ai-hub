@@ -2,10 +2,18 @@
   "name": "shared-ai-hub",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=26" },
-  "workspaces": ["packages/*"],
+  "engines": {
+    "node": ">=26"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "test": "sh scripts/check.sh",
     "test:node": "sh scripts/check.sh --node-only"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "typescript": "5.9.3"
   }
 }

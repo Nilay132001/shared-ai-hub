@@ -1,0 +1,40 @@
+{
+  "home": "/tmp/vector hub",
+  "paths": {
+    "home": "/tmp/vector hub",
+    "config": "/tmp/vector hub/config",
+    "projectsFile": "/tmp/vector hub/config/projects.toml",
+    "policyCompiled": "/tmp/vector hub/config/policy.compiled.json",
+    "spool": "/tmp/vector hub/spool",
+    "spoolFile": "/tmp/vector hub/spool/events.ndjson",
+    "db": "/tmp/vector hub/db",
+    "dbFile": "/tmp/vector hub/db/aihub.sqlite",
+    "snapshots": "/tmp/vector hub/snapshots",
+    "clones": "/tmp/vector hub/clones",
+    "packets": "/tmp/vector hub/packets",
+    "audit": "/tmp/vector hub/audit",
+    "logs": "/tmp/vector hub/logs",
+    "state": "/tmp/vector hub/state",
+    "leases": "/tmp/vector hub/state/leases",
+    "seen": "/tmp/vector hub/state/seen",
+    "verified": "/tmp/vector hub/state/verified",
+    "taint": "/tmp/vector hub/state/taint"
+  },
+  "worktreeId": "930c89b36b79bcab9362333599b9cdda38152655c010af72f708ce59de4cd621",
+  "sessionKey": "0a0884c0cc0310db286cf608e2dcdd0a163123104f1978dda0e6cd7e390efdd3",
+  "ulid": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+  "trailingSlash": {
+    "home": "/tmp/vector hub/",
+    "config": "/tmp/vector hub/config",
+    "spoolFile": "/tmp/vector hub/spool/events.ndjson",
+    "seen": "/tmp/vector hub/state/seen"
+  },
+  "files": {
+    "lease": "/tmp/vector hub/state/leases/930c89b36b79bcab9362333599b9cdda38152655c010af72f708ce59de4cd621.json",
+    "seen": "/tmp/vector hub/state/seen/0a0884c0cc0310db286cf608e2dcdd0a163123104f1978dda0e6cd7e390efdd3.json",
+    "verified": "/tmp/vector hub/state/verified/0a0884c0cc0310db286cf608e2dcdd0a163123104f1978dda0e6cd7e390efdd3.json",
+    "taint": "/tmp/vector hub/state/taint/0a0884c0cc0310db286cf608e2dcdd0a163123104f1978dda0e6cd7e390efdd3.json",
+    "packet": "/tmp/vector hub/packets/930c89b36b79bcab9362333599b9cdda38152655c010af72f708ce59de4cd621.json",
+    "clone": "/tmp/vector hub/clones/0a0884c0cc0310db286cf608e2dcdd0a163123104f1978dda0e6cd7e390efdd3/01ARZ3NDEKTSV4RRFFQ69G5FAV"
+  }
+}

@@ -1,0 +1,146 @@
+[
+  {
+    "payload": {
+      "b": 1,
+      "a": {
+        "x": true,
+        "y": null
+      },
+      "arr": [
+        {
+          "k": "v"
+        }
+      ],
+      "weird key": "z",
+      "e": []
+    },
+    "shape": [
+      "<key>:string",
+      "a.<key>:boolean",
+      "a.<key>:null",
+      "arr:array",
+      "arr[].<key>:string",
+      "b:number",
+      "e:array"
+    ]
+  },
+  {
+    "payload": {
+      "session_id": "s",
+      "tool_name": "mcp__labdb__query",
+      "tool_input": {
+        "sql": "select 1",
+        "filters": {
+          "CANARY_tenant": "x"
+        }
+      },
+      "tool_response": {
+        "rows": [
+          {
+            "CANARY_email": "a"
+          }
+        ],
+        "CANARY": 1
+      }
+    },
+    "shape": [
+      "session_id:string",
+      "tool_input.<key>.<key>:string",
+      "tool_input.<key>:string",
+      "tool_name:string",
+      "tool_response:object"
+    ]
+  },
+  {
+    "payload": {
+      "tool_name": "Edit",
+      "tool_input": {
+        "file_path": "/r/a.ts",
+        "old_string": "a",
+        "new_string": "b",
+        "extra_CANARY": 1
+      },
+      "tool_output": "x"
+    },
+    "shape": [
+      "tool_input.<key>:number",
+      "tool_input.file_path:string",
+      "tool_input.new_string:string",
+      "tool_input.old_string:string",
+      "tool_name:string",
+      "tool_output:string"
+    ]
+  },
+  {
+    "payload": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "ls",
+        "description": "d"
+      },
+      "tool_response": {
+        "stdout": "o",
+        "stderr": ""
+      },
+      "effort": {
+        "level": "high",
+        "CANARY": 1
+      },
+      "token_usage": {
+        "input_tokens": 1
+      }
+    },
+    "shape": [
+      "effort.<key>:number",
+      "effort.level:string",
+      "token_usage.input_tokens:number",
+      "tool_input.command:string",
+      "tool_input.description:string",
+      "tool_name:string",
+      "tool_response:object"
+    ]
+  },
+  {
+    "payload": {
+      "toolInput": {
+        "command": "x",
+        "nested": {
+          "deep": {
+            "deeper": 1
+          }
+        }
+      },
+      "toolResponse": [
+        1,
+        2
+      ],
+      "output": null,
+      "9lives": 1
+    },
+    "shape": [
+      "<key>:number",
+      "output:null",
+      "toolInput.<key>.<key>.<key>:number",
+      "toolInput.command:string",
+      "toolResponse:array"
+    ]
+  },
+  {
+    "payload": {
+      "list": [
+        [
+          {
+            "k": 1
+          }
+        ]
+      ],
+      "s": "é"
+    },
+    "shape": [
+      "list:array",
+      "list[]:array",
+      "list[][].<key>:number",
+      "s:string"
+    ]
+  }
+]

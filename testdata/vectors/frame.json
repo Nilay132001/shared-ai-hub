@@ -1,0 +1,103 @@
+{
+  "encode": [
+    {
+      "json": "{\"a\":1,\"b\":\"x\"}",
+      "line": "{\"a\":1,\"b\":\"x\"}\tf27f2754\n"
+    },
+    {
+      "json": "{\"s\":\"héllo 🌍 \\t tab \\n nl \\\"q\\\" \\\\ /\"}",
+      "line": "{\"s\":\"héllo 🌍 \\t tab \\n nl \\\"q\\\" \\\\ /\"}\ta9054230\n"
+    },
+    {
+      "json": "{\"n\":[1,2,{\"k\":null}],\"t\":true}",
+      "line": "{\"n\":[1,2,{\"k\":null}],\"t\":true}\tc17a5f76\n"
+    },
+    {
+      "json": "{}",
+      "line": "{}\ta3a6bf43\n"
+    }
+  ],
+  "decode": [
+    {
+      "line": "{\"a\":1}\t561bacaf\n",
+      "ok": true
+    },
+    {
+      "line": "{\"a\":1}\t561bacaf",
+      "ok": true
+    },
+    {
+      "line": "{\"a\":1}\t561bacaf\r\n",
+      "ok": true
+    },
+    {
+      "line": "{\"u\":\"héllo 🌍\"}\t1824c567\n",
+      "ok": true
+    },
+    {
+      "line": "",
+      "ok": false,
+      "reason": "empty"
+    },
+    {
+      "line": "garbage",
+      "ok": false,
+      "reason": "truncated"
+    },
+    {
+      "line": "{\"a\":1}\t561BACAF",
+      "ok": false,
+      "reason": "truncated"
+    },
+    {
+      "line": "{\"a\":1}\t561bacaf0",
+      "ok": false,
+      "reason": "truncated"
+    },
+    {
+      "line": "{\"a\":1}\t561b",
+      "ok": false,
+      "reason": "bad-crc"
+    },
+    {
+      "line": "{\"a\":1}\t",
+      "ok": false,
+      "reason": "bad-crc"
+    },
+    {
+      "line": "{\"a\":2}\t561bacaf\n",
+      "ok": false,
+      "reason": "bad-crc"
+    },
+    {
+      "line": "{\"a\":1}\tdeadbeef",
+      "ok": false,
+      "reason": "bad-crc"
+    },
+    {
+      "line": "[1]\t4c2f32b8",
+      "ok": false,
+      "reason": "not-object"
+    },
+    {
+      "line": "null\t25cbfc4f",
+      "ok": false,
+      "reason": "not-object"
+    },
+    {
+      "line": "\"s\"\t15fa204d",
+      "ok": false,
+      "reason": "not-object"
+    },
+    {
+      "line": "1\t83dcefb7",
+      "ok": false,
+      "reason": "not-object"
+    },
+    {
+      "line": "{oops\t8edd14fb",
+      "ok": false,
+      "reason": "bad-json"
+    }
+  ]
+}

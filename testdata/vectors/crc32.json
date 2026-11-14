@@ -1,0 +1,34 @@
+[
+  {
+    "text": "",
+    "crc": "00000000"
+  },
+  {
+    "text": "a",
+    "crc": "e8b7be43"
+  },
+  {
+    "text": "{\"a\":1}",
+    "crc": "561bacaf"
+  },
+  {
+    "text": "héllo 🌍",
+    "crc": "dd3887da"
+  },
+  {
+    "text": "tab\there",
+    "crc": "b88a93f6"
+  },
+  {
+    "text": "日本語のテキスト",
+    "crc": "30de9aec"
+  },
+  {
+    "text": "\u0000\u001f",
+    "crc": "ccd11f0a"
+  },
+  {
+    "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "crc": "1b432d13"
+  }
+]
