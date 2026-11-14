@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { daemonPaths } from '../src/daemon-paths.ts';
 import { SCHEMA_VERSION } from '../src/schema.ts';
 import { rpcCall } from '../src/client.ts';
-import { spawnDaemon, tempHome, waitFor, waitForPing } from './helpers.ts';
+import { latencyBound, READY_TIMEOUT_MS, spawnDaemon, tempHome, waitFor, waitForPing } from './helpers.ts';
 import { idOf, spoolLine } from './spool-fixtures.ts';
 
 const eventIds = (dbFile: string): string[] => {
@@ -28,7 +28,7 @@ test('no event lost while the daemon is down: spooled before start, while runnin
   assert.deepEqual(st.components.reconciler.adapters, []);
 
   appendFileSync(p.spoolFile, spoolLine({ seq: 3 }));                                  // while running (1 s poll)
-  await waitFor(async () => ((await rpcCall(p.socket, 'status')) as typeof st).components.ingest.inserted === 3, 5000, 'live ingest');
+  await waitFor(async () => ((await rpcCall(p.socket, 'status')) as typeof st).components.ingest.inserted === 3, READY_TIMEOUT_MS, 'live ingest');
   a.child.kill('SIGTERM');
   assert.equal(await a.exited, 0);
 
@@ -49,7 +49,7 @@ test('the socket answers during a 100 k-line backlog: first ping soon after star
   const t0 = Date.now();
   const d = spawnDaemon(home);
   try {
-    await waitForPing(p.socket, 10000);
+    await waitForPing(p.socket, READY_TIMEOUT_MS);
     const firstPingMs = Date.now() - t0;
     const latencies: number[] = [];
     let sawBacklog = false;
@@ -66,9 +66,8 @@ test('the socket answers during a 100 k-line backlog: first ping soon after star
     assert.ok(sawBacklog, 'status was observed while the backlog was still being ingested');
     // Default bounds tolerate a loaded parallel suite (1500 ms is still under the client's 2 s timeout, which is what D17
     // protects); AIHUB_STRICT_LATENCY=1 restores the strict plan bounds for a quiet machine.
-    const strict = process.env.AIHUB_STRICT_LATENCY === '1';
-    const firstPingLimit = strict ? 2000 : 4000;
-    const statusLimit = strict ? 500 : 1500;
+    const firstPingLimit = latencyBound(2000, 4000);
+    const statusLimit = latencyBound(500, 1500);
     assert.ok(firstPingMs < firstPingLimit, `first ping took ${firstPingMs} ms`);
     assert.ok(Math.max(...latencies) < statusLimit, `a status call took ${Math.max(...latencies)} ms`);
   } finally {

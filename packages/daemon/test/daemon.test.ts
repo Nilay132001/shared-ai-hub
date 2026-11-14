@@ -7,7 +7,7 @@ import { registerComponentRpc, startDaemon } from '../src/daemon.ts';
 import type { DaemonComponent } from '../src/daemon.ts';
 import { RpcCallError } from '../src/client.ts';
 import { rpcCall } from '../src/client.ts';
-import { spawnDaemon, tempHome, waitForPing } from './helpers.ts';
+import { latencyBound, spawnDaemon, tempHome, waitForPing } from './helpers.ts';
 
 test('daemonPaths: everything under the home; an over-long socket path is refused', () => {
   const p = daemonPaths('/tmp/h');
@@ -202,7 +202,7 @@ import { connect } from 'node:net';
 
 const lastAttempt = (home: string) => (JSON.parse(readFileSync(daemonPaths(home).restartsFile, 'utf8')) as { attempts: { clean: boolean }[] }).attempts.at(-1);
 
-test('F1: an idle RPC client does not block SIGTERM: exit 0 within 2 s and the attempt is recorded clean', async () => {
+test('F1: an idle RPC client does not block SIGTERM: exit 0 within 2 s (10 s without AIHUB_STRICT_LATENCY=1) and the attempt is recorded clean', async () => {
   const home = tempHome();
   const p = daemonPaths(home);
   const d = spawnDaemon(home);
@@ -212,7 +212,10 @@ test('F1: an idle RPC client does not block SIGTERM: exit 0 within 2 s and the a
   idle.on('error', () => {});
   const t0 = Date.now();
   d.child.kill('SIGTERM');
-  const code = await Promise.race([d.exited, new Promise<string>((r) => setTimeout(() => r('still running after 2 s'), 2000))]);
+  // The property is "an idle client cannot hold the exit open" (unfixed, server.close() waits forever); 2 s is the
+  // strict plan bound, the loaded-suite default is 10 s (AIHUB_STRICT_LATENCY, as for every latency bound).
+  const exitLimit = latencyBound(2000, 10_000);
+  const code = await Promise.race([d.exited, new Promise<string>((r) => setTimeout(() => r(`still running after ${exitLimit} ms`), exitLimit))]);
   const ms = Date.now() - t0;
   if (code !== 0) { idle.destroy(); d.child.kill('SIGKILL'); await d.exited; }
   else idle.destroy();
@@ -235,7 +238,8 @@ test('F1: a request in flight at SIGTERM still gets its reply before the socket 
   const stopping = d.stop();
   setTimeout(release, 100);
   assert.deepEqual(await reply, { done: true });
-  const outcome = await Promise.race([stopping.then(() => 'stopped'), new Promise<string>((r) => setTimeout(() => r('stop() still pending after 2 s'), 2000))]);
+  const stopLimit = latencyBound(2000, 10_000);
+  const outcome = await Promise.race([stopping.then(() => 'stopped'), new Promise<string>((r) => setTimeout(() => r(`stop() still pending after ${stopLimit} ms`), stopLimit))]);
   idle.destroy();
   await stopping;
   assert.equal(outcome, 'stopped');

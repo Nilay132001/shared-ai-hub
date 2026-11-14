@@ -25,7 +25,15 @@ export function spawnDaemon(home: string, extraEnv: Record<string, string> = {},
   return { child, stdout: () => out, stderr: () => err, exited };
 }
 
-export async function waitForPing(socket: string, timeoutMs = 5000): Promise<void> {
+/** Wall-clock bounds: a generous default that tolerates a loaded parallel suite, the strict plan bound with
+ *  AIHUB_STRICT_LATENCY=1 (quiet machine, e.g. `node --test --test-concurrency=1 …`). Use for every latency bound. */
+export const STRICT_LATENCY = process.env.AIHUB_STRICT_LATENCY === '1';
+export const latencyBound = (strictMs: number, loadedMs: number): number => (STRICT_LATENCY ? strictMs : loadedMs);
+
+/** Readiness timeout (not a latency claim): long enough for a spawned node process under heavy parallel load. */
+export const READY_TIMEOUT_MS = 20_000;
+
+export async function waitForPing(socket: string, timeoutMs = READY_TIMEOUT_MS): Promise<void> {
   const until = Date.now() + timeoutMs;
   for (;;) {
     try { await rpcCall(socket, 'ping', {}, 500); return; } catch (e) {

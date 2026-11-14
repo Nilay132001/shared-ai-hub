@@ -18,6 +18,7 @@ import { ingestSpool, spoolSource } from '../src/ingest.ts';
 import { nullLogger } from '../src/log.ts';
 import { adapterSource, createReconciler } from '../src/reconciler.ts';
 import { checkSpoolRecord } from '../src/spool-record.ts';
+import { rpcCall } from '../src/client.ts';
 import { MAIN, tempHome } from './helpers.ts';
 import { seedCrashStub, spoolLine } from './spool-fixtures.ts';
 
@@ -64,6 +65,76 @@ function runAndKill(args: string[], env: Record<string, string>, readyMarker: st
   });
 }
 
+// Kill timing. A fixed window (e.g. 0–200 ms after ready) only means "mid-write" on a machine of a given speed: under
+// parallel-suite load the same kill lands before the first commit, and on a fast machine after the last one. Each
+// killed trial is therefore preceded by an unkilled reference run of the same workload on its own temp home, and the
+// kill delay is a uniform fraction [KILL_LO, KILL_HI) of that run's ready→complete time. The ≥ half mid-write gate and
+// every oracle are unchanged; only the timing adapts. Misses are reported as early (nothing committed) or late (done).
+const KILL_LO = 0.1;
+const KILL_HI = 0.5;   // a miss needs the reference to be ≥ 2× slower than its trial (a load spike)
+const killDelay = (refMs: number): number => Math.floor(refMs * (KILL_LO + Math.random() * (KILL_HI - KILL_LO)));
+const REF_TIMEOUT_MS = 120_000;
+
+/** Unkilled reference run of a worker workload: ms from `ready` to `done` on stdout (setup, so retried once). */
+async function workerRefMs(home: () => string, workload: string): Promise<number> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await new Promise<number>((resolve, reject) => {
+        const child = spawn(process.execPath, [WORKER, home(), workload], { stdio: ['ignore', 'pipe', 'inherit'] });
+        let out = '';
+        let tReady = 0;
+        let tDone = 0;
+        const guard = setTimeout(() => child.kill('SIGKILL'), REF_TIMEOUT_MS);
+        child.stdout!.on('data', (b) => {
+          out += b;
+          if (!tReady && out.includes('ready\n')) tReady = performance.now();
+          if (!tDone && out.includes('done\n')) tDone = performance.now();
+        });
+        child.on('error', reject);
+        child.on('exit', (code) => {
+          clearTimeout(guard);
+          if (code === 0 && tReady && tDone) resolve(tDone - tReady);
+          else reject(new Error(`reference ${workload} run did not complete (exit ${code})`));
+        });
+      });
+    } catch (e) { if (attempt >= 1) throw e; }
+  }
+}
+
+/** Unkilled reference run of a real aihubd: ms from `aihubd ready` until the whole spool is ingested (status offset). */
+async function daemonRefMs(): Promise<number> {
+  for (let attempt = 0; ; attempt++) {
+    const { home } = prepSpoolHome();
+    const child = spawn(process.execPath, [MAIN], { env: { ...process.env, AIHUB_HOME: home }, stdio: ['ignore', 'pipe', 'inherit'] });
+    const exited = new Promise<void>((r) => child.on('exit', () => r()));
+    try {
+      let out = '';
+      const tReady = await new Promise<number>((resolve, reject) => {
+        child.stdout!.on('data', (b) => { out += b; if (out.includes('aihubd ready')) resolve(performance.now()); });
+        child.on('exit', () => reject(new Error('reference aihubd exited before ready')));
+      });
+      const sock = join(home, 'run', 'aihubd.sock');
+      const until = Date.now() + REF_TIMEOUT_MS;
+      for (;;) {
+        const st = await rpcCall(sock, 'status', {}, 10_000).catch(() => null) as { components: { ingest: { offset?: number } } } | null;
+        if (st?.components.ingest.offset === SPOOL.length) return performance.now() - tReady;
+        if (Date.now() > until) throw new Error('reference aihubd did not finish ingesting');
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    } catch (e) {
+      if (attempt >= 1) throw e;
+    } finally {
+      child.kill('SIGTERM');
+      await exited;
+    }
+  }
+}
+
+const refSummary = (refs: number[]): string => {
+  const s = [...refs].sort((a, b) => a - b);
+  return `reference ready→complete min ${Math.round(s[0])} / median ${Math.round(s[s.length >> 1])} / max ${Math.round(s[s.length - 1])} ms`;
+};
+
 const check = (db: DatabaseSync) => {
   assert.equal((db.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check, 'ok');
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
@@ -107,36 +178,53 @@ const lastCommit = (out: string): number => {
 
 test(`kill -9 during spool ingest ×${TRIALS}: DB consistent, events == exactly the committed prefix, last reported commit kept, resume exact`, async () => {
   let midWork = 0;
+  let early = 0;
+  let late = 0;
+  const refs: number[] = [];
   const t0 = Date.now();
   for (let trial = 0; trial < TRIALS; trial++) {
+    const ref = await workerRefMs(() => prepSpoolHome().home, 'ingest');
+    refs.push(ref);
     const { home, spoolFile } = prepSpoolHome();
-    const run = await runAndKill([WORKER, home, 'ingest'], {}, 'ready\n', Math.floor(Math.random() * 300));
+    const run = await runAndKill([WORKER, home, 'ingest'], {}, 'ready\n', killDelay(ref));
     const off = verifySpoolDb(home, spoolFile, trial, lastCommit(run.out));
     if (!run.finished && off > 0 && off < SPOOL.length) midWork++;
+    else if (off === 0) early++; else late++;
   }
-  console.log(`# ingest: ${TRIALS} trials, ${midWork} killed mid-ingest, ${Date.now() - t0} ms`);
+  console.log(`# ingest: ${TRIALS} trials, ${midWork} killed mid-ingest, ${Date.now() - t0} ms; misses ${early} early / ${late} late; ${refSummary(refs)}`);
   if (TRIALS >= 5) assert.ok(midWork >= Math.ceil(TRIALS / 2), `only ${midWork}/${TRIALS} kills landed mid-ingest; the harness is not exercising crashes`);
 });
 
 test(`kill -9 of a real aihubd process ingesting a spool ×${TRIALS}: same oracle as ingest`, async () => {
   let midWork = 0;
+  let early = 0;
+  let late = 0;
+  const refs: number[] = [];
   const t0 = Date.now();
   for (let trial = 0; trial < TRIALS; trial++) {
+    const ref = await daemonRefMs();
+    refs.push(ref);
     const { home, spoolFile } = prepSpoolHome();
-    const run = await runAndKill([MAIN], { AIHUB_HOME: home }, 'aihubd ready', Math.floor(Math.random() * 200));
+    const run = await runAndKill([MAIN], { AIHUB_HOME: home }, 'aihubd ready', killDelay(ref));
     const off = verifySpoolDb(home, spoolFile, trial, 0);
     if (!run.finished && off > 0 && off < SPOOL.length) midWork++;
+    else if (off === 0) early++; else late++;
   }
-  console.log(`# daemon: ${TRIALS} trials, ${midWork} killed mid-ingest, ${Date.now() - t0} ms`);
+  console.log(`# daemon: ${TRIALS} trials, ${midWork} killed mid-ingest, ${Date.now() - t0} ms; misses ${early} early / ${late} late; ${refSummary(refs)}`);
   if (TRIALS >= 5) assert.ok(midWork >= Math.ceil(TRIALS / 2), `only ${midWork}/${TRIALS} kills landed mid-ingest`);
 });
 
 test(`kill -9 during reconciler writes ×${TRIALS}: per session, records == exactly the stub records up to the stored offset; resume exact`, async () => {
   let midWork = 0;
+  let early = 0;
+  let late = 0;
+  const refs: number[] = [];
   const t0 = Date.now();
   for (let trial = 0; trial < TRIALS; trial++) {
+    const ref = await workerRefMs(tempHome, 'reconcile');
+    refs.push(ref);
     const home = tempHome();
-    const run = await runAndKill([WORKER, home, 'reconcile'], {}, 'ready\n', Math.floor(Math.random() * 300));
+    const run = await runAndKill([WORKER, home, 'reconcile'], {}, 'ready\n', killDelay(ref));
     const db = openDb(join(home, 'db', 'aihub.sqlite'));
     check(db);
     let total = 0;
@@ -148,13 +236,14 @@ test(`kill -9 during reconciler writes ×${TRIALS}: per session, records == exac
       total += off;
     }
     if (!run.finished && total > 0 && total < 100_000) midWork++;
+    else if (total === 0) early++; else late++;
     const rec = createReconciler({ db, adapters: [seedCrashStub(join(home, 'fake-store'))], log: nullLogger, batchLimit: 500, maxBatchesPerSession: 1000 });
     await rec.tick();
     assert.equal((db.prepare('SELECT count(*) AS n FROM records').get() as { n: number }).n, 100_000, `trial ${trial}: resume completes exactly`);
     check(db);
     db.close();
   }
-  console.log(`# reconcile: ${TRIALS} trials, ${midWork} killed mid-write, ${Date.now() - t0} ms`);
+  console.log(`# reconcile: ${TRIALS} trials, ${midWork} killed mid-write, ${Date.now() - t0} ms; misses ${early} early / ${late} late; ${refSummary(refs)}`);
   if (TRIALS >= 5) assert.ok(midWork >= Math.ceil(TRIALS / 2), `only ${midWork}/${TRIALS} kills landed mid-write`);
 });
 
