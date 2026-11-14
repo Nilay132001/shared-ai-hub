@@ -1,0 +1,181 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, symlinkSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { assertStoreRootAllowed, isLabCwd, overlapsRealStore, StoreRootRefusedError, StubAdapter } from '../src/adapter.ts';
+import { openDb } from '../src/db.ts';
+import { nullLogger } from '../src/log.ts';
+import { adapterSource, createReconciler } from '../src/reconciler.ts';
+import { tempHome } from './helpers.ts';
+
+const MIN = 60_000;
+function setup(now: { t: number }, opts: { batchLimit?: number } = {}) {
+  const home = tempHome();
+  const db = openDb(join(home, 'db', 'aihub.sqlite'));
+  const stub = new StubAdapter('claude', join(home, 'fake-store'));
+  const rec = createReconciler({ db, adapters: [stub], log: nullLogger, now: () => now.t, ...opts });
+  return { db, stub, rec };
+}
+const session = (db: DatabaseSync, id: string) => db.prepare('SELECT state, cwd, last_activity_at, ended_at FROM sessions WHERE session_id = ?').get(id) as Record<string, unknown> | undefined;
+const offset = (db: DatabaseSync, id: string) => (db.prepare('SELECT offset FROM ingest_offsets WHERE source = ?').get(adapterSource('claude', id)) as { offset: number } | undefined)?.offset;
+
+test('new stub records are ingested on the next tick and the offset advances; nothing is re-read', async () => {
+  const now = { t: 10 * MIN };
+  const { db, stub, rec } = setup(now);
+  stub.addSession('fake-a', { cwd: '/Users/fake/dev/lab-repo' });
+  stub.addRecord('fake-a', { recordId: 'r1', at: 10 * MIN, kind: 'user', text: 'synthetic prompt' });
+  assert.deepEqual(await rec.tick(), { sessions: 1, records: 1, idled: 0, interrupted: 0, skipped: false, notLab: 0 });
+  assert.equal(offset(db, 'fake-a'), 1);
+  stub.addRecord('fake-a', { recordId: 'r2', at: 10 * MIN + 1, kind: 'assistant', text: 'synthetic reply' });
+  stub.addRecord('fake-a', { recordId: 'r3', at: 10 * MIN + 2, kind: 'tool_use', text: null });
+  now.t += 30_000;
+  assert.equal((await rec.tick()).records, 2);
+  assert.equal(offset(db, 'fake-a'), 3);
+  assert.ok(stub.calls.includes('read:fake-a:1'), 'second tick read from the stored offset');
+  assert.equal((await rec.tick()).records, 0);
+  assert.equal((db.prepare('SELECT count(*) AS n FROM records').get() as { n: number }).n, 3);
+  assert.deepEqual({ ...session(db, 'fake-a') }, { state: 'active', cwd: '/Users/fake/dev/lab-repo', last_activity_at: 10 * MIN + 2, ended_at: null });
+});
+
+test('records are stored metadata-only: text is NULL and nothing reaches records_fts', async () => {
+  const now = { t: MIN };
+  const { db, stub, rec } = setup(now);
+  stub.addSession('fake-b');
+  stub.addRecord('fake-b', { recordId: 'r1', at: MIN, kind: 'user', text: 'LAB_CANARY_RECONCILER' });
+  await rec.tick();
+  assert.equal((db.prepare('SELECT text FROM records').get() as { text: string | null }).text, null);
+  assert.equal((db.prepare("SELECT count(*) AS n FROM records_fts WHERE records_fts MATCH 'LAB_CANARY_RECONCILER'").get() as { n: number }).n, 0);
+});
+
+test('a backlog larger than one batch is read in several transactions in one tick', async () => {
+  const now = { t: MIN };
+  const { db, stub, rec } = setup(now, { batchLimit: 10 });
+  stub.addSession('fake-c');
+  for (let i = 0; i < 35; i++) stub.addRecord('fake-c', { recordId: `r${i}`, at: MIN, kind: 'user', text: null });
+  assert.equal((await rec.tick()).records, 35);
+  assert.equal(offset(db, 'fake-c'), 35);
+});
+
+test('idle after 5 min, interrupted after 30 min without activity; ended sessions are left alone; activity revives', async () => {
+  const now = { t: 0 };
+  const { db, stub, rec } = setup(now);
+  stub.addSession('fake-quiet');
+  stub.addRecord('fake-quiet', { recordId: 'r1', at: 0, kind: 'user', text: null });
+  stub.addSession('fake-done');
+  stub.addRecord('fake-done', { recordId: 'r1', at: 0, kind: 'user', text: null });
+  stub.endSession('fake-done', 1000);
+  await rec.tick();
+  assert.equal(session(db, 'fake-done')!.state, 'ended');
+  now.t = 6 * MIN;
+  assert.equal((await rec.tick()).idled, 1);
+  assert.equal(session(db, 'fake-quiet')!.state, 'idle');
+  now.t = 31 * MIN;
+  assert.equal((await rec.tick()).interrupted, 1);
+  assert.equal(session(db, 'fake-quiet')!.state, 'interrupted');
+  assert.equal(session(db, 'fake-done')!.state, 'ended');
+  stub.addRecord('fake-quiet', { recordId: 'r2', at: 31 * MIN, kind: 'user', text: null });
+  await rec.tick();
+  assert.equal(session(db, 'fake-quiet')!.state, 'active');
+});
+
+test('concurrent tick calls do not overlap', async () => {
+  const now = { t: MIN };
+  const { stub, rec } = setup(now);
+  stub.addSession('fake-d');
+  stub.addRecord('fake-d', { recordId: 'r1', at: MIN, kind: 'user', text: null });
+  const [a, b] = await Promise.all([rec.tick(), rec.tick()]);
+  assert.equal(a.records, 1);
+  assert.equal(b.skipped, true);
+});
+
+test('canWrite false: tick is skipped and writes nothing', async () => {
+  const home = tempHome();
+  const db = openDb(join(home, 'db', 'aihub.sqlite'));
+  const stub = new StubAdapter('codex', join(home, 'fake-store'));
+  stub.addSession('fake-e');
+  stub.addRecord('fake-e', { recordId: 'r1', at: 1, kind: 'user', text: null });
+  const rec = createReconciler({ db, adapters: [stub], log: nullLogger, canWrite: () => false });
+  assert.equal((await rec.tick()).skipped, true);
+  assert.equal(stub.calls.length, 0);
+});
+
+test('store-root guard: real app store roots (and parents, and symlinks into them) are refused while the gate is closed', () => {
+  const h = homedir();
+  for (const root of [join(h, '.claude', 'projects'), join(h, '.codex', 'sessions'), join(h, '.cursor', 'projects'), h, join(h, '.codex')]) {
+    assert.throws(() => assertStoreRootAllowed(root), StoreRootRefusedError, root);
+  }
+  const fakeHome = tempHome();
+  mkdirSync(join(fakeHome, '.claude'));
+  const link = join(tempHome(), 'innocent');
+  symlinkSync(join(fakeHome, '.claude'), link);
+  assert.throws(() => assertStoreRootAllowed(link, { home: fakeHome }), StoreRootRefusedError);
+  assert.doesNotThrow(() => assertStoreRootAllowed(join(tempHome(), 'fixtures'), { home: fakeHome }));
+  assert.doesNotThrow(() => assertStoreRootAllowed(join(fakeHome, '.claude'), { home: fakeHome, gateOpen: () => true }));
+  assert.throws(() => createReconciler({ db: openDb(join(tempHome(), 'a.sqlite')), adapters: [new StubAdapter('claude', join(h, '.claude', 'projects'))], log: nullLogger }),
+    StoreRootRefusedError, 'the reconciler refuses such an adapter at construction');
+});
+
+test('store-root guard fails closed: a not-yet-existing path under a symlink into a real store, and an unresolvable (ELOOP) path', () => {
+  const fakeHome = tempHome();
+  mkdirSync(join(fakeHome, '.claude'));
+  const other = tempHome();
+  symlinkSync(join(fakeHome, '.claude'), join(other, 'link'));
+  assert.throws(() => assertStoreRootAllowed(join(other, 'link', 'projects', 'not-yet'), { home: fakeHome }), StoreRootRefusedError);
+  const loopDir = tempHome();
+  symlinkSync(join(loopDir, 'loop'), join(loopDir, 'loop'));    // ELOOP: realpath fails with something other than ENOENT
+  assert.match(overlapsRealStore(join(loopDir, 'loop', 'x'), fakeHome) ?? '', /unresolvable/);
+});
+
+test('store-root guard: the lexical check is case-folded (catches ~/.CLAUDE before any file-system call)', () => {
+  const fakeHome = join(tempHome(), 'never-created-home');      // does not exist: only the lexical check can refuse it
+  assert.throws(() => assertStoreRootAllowed(join(fakeHome, '.CLAUDE', 'projects'), { home: fakeHome }), StoreRootRefusedError);
+  assert.throws(() => assertStoreRootAllowed(join(fakeHome, 'Library', 'application support', 'cursor'), { home: fakeHome }), StoreRootRefusedError);
+});
+
+test('isLabCwd: inside the lab (also not yet existing), not outside, not via a symlink from outside, not missing', () => {
+  const lab = tempHome();
+  mkdirSync(join(lab, 'run-1', 'repo'), { recursive: true });
+  const outside = tempHome();
+  symlinkSync(join(lab, 'run-1'), join(outside, 'into-lab'));
+  assert.equal(isLabCwd(join(lab, 'run-1', 'repo'), lab), true);
+  assert.equal(isLabCwd(join(lab, 'run-2', 'not-yet'), lab), true);
+  assert.equal(isLabCwd(outside, lab), false);
+  assert.equal(isLabCwd(join(outside, 'into-lab', 'repo'), lab), false, 'symlink from outside into the lab');
+  assert.equal(isLabCwd(null, lab), false);
+  assert.equal(isLabCwd('relative/path', lab), false);
+});
+
+test('lab-only adapter on a (fake) real store root: constructed; only lab-cwd sessions are opened, others never read', async () => {
+  const fakeHome = tempHome();
+  const lab = tempHome();
+  mkdirSync(join(lab, 'repo'));
+  const outside = tempHome();
+  symlinkSync(lab, join(outside, 'lab-link'));
+  const root = join(fakeHome, '.claude', 'projects');
+  const db = openDb(join(tempHome(), 'db.sqlite'));
+  const normal = new StubAdapter('claude', root);
+  assert.throws(() => createReconciler({ db, adapters: [normal], log: nullLogger, storeRootOpts: { home: fakeHome } }), StoreRootRefusedError);
+  const stub = new StubAdapter('claude', root, 'lab-only');
+  for (const [id, cwd] of [['lab', join(lab, 'repo')], ['outside', outside], ['via-link', join(outside, 'lab-link', 'repo')], ['no-cwd', null]] as const) {
+    stub.addSession(id, { cwd });
+    stub.addRecord(id, { recordId: 'r1', at: 1, kind: 'user', text: null });
+  }
+  const rec = createReconciler({ db, adapters: [stub], log: nullLogger, storeRootOpts: { home: fakeHome }, labRoot: lab });
+  const r = await rec.tick();
+  assert.equal(r.records, 1);
+  assert.equal(r.notLab, 3);
+  assert.deepEqual(stub.calls.filter((c) => c.startsWith('read:')), ['read:lab:0'], 'non-lab sessions are never read');
+  assert.deepEqual((db.prepare('SELECT session_id FROM sessions').all() as { session_id: string }[]).map((x) => x.session_id), ['lab']);
+});
+
+test('a session ended via the spool and revived by newer adapter activity is active with ended_at cleared', async () => {
+  const now = { t: MIN };
+  const { db, stub, rec } = setup(now);
+  db.prepare("INSERT INTO sessions (app, session_id, state, first_seen_at, last_activity_at, ended_at, updated_at) VALUES ('claude', 'fake-r', 'ended', 0, 100, 100, 0)").run();
+  stub.addSession('fake-r');
+  stub.addRecord('fake-r', { recordId: 'r1', at: 200, kind: 'user', text: null });
+  await rec.tick();
+  assert.deepEqual({ ...session(db, 'fake-r') }, { state: 'active', cwd: null, last_activity_at: 200, ended_at: null });
+});
