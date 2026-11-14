@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { openDb } from '../src/db.ts';
+import { createIngestService } from '../src/ingest-service.ts';
 import { createLogger } from '../src/log.ts';
 import { tempHome } from './helpers.ts';
 
@@ -18,6 +20,22 @@ test('an unwritable log never throws: the line is dropped and counted (stand-in 
   mkdirSync(dir, { recursive: true });               // the log path is a directory → EISDIR on every append
   const log = createLogger(dir);
   assert.doesNotThrow(() => log.log('error', 'disk mode', { to: 'read-only' }));
+  assert.equal(log.dropped(), 1);
+});
+
+test('an ingest error while logging is broken does not escape runOnce (no crash-loop)', () => {
+  const home = tempHome();
+  const logDir = join(home, 'logs', 'aihubd.log');
+  mkdirSync(logDir, { recursive: true });
+  const log = createLogger(logDir);
+  const spoolDir = join(home, 'spool', 'events.ndjson');
+  mkdirSync(spoolDir, { recursive: true });           // reading a directory as the spool throws EISDIR
+  const db = openDb(join(home, 'db', 'aihub.sqlite'));
+  let reported = 0;
+  const ing = createIngestService({ db, file: spoolDir, log, onWriteError: () => { reported++; throw new Error('handler bug'); } });
+  assert.doesNotThrow(() => assert.equal(ing.runOnce(), null));
+  assert.equal(reported, 1);
+  assert.equal(ing.status().errors, 1);
   assert.equal(log.dropped(), 1);
 });
 
