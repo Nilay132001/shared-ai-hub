@@ -136,7 +136,7 @@ function hubEventVectors() {
 export function buildVectors(): Record<string, unknown> {
   return {
     'crc32.json': TEXTS.map((text) => ({ text, crc: hex8(text) })),
-    'json-strings.json': [...TEXTS, '"quoted" \\ back/slash', '\u007f\u0080  ', '\b\f\n\r\t', '🌍'].map((s) => ({ s, json: JSON.stringify(s) })),
+    'json-strings.json': [...TEXTS, '"quoted" \\ back/slash', '\u007f\u0080  ', '\b\f\n\r\t', '🌍'].map((s) => ({ s, json: JSON.stringify(s) })),
     'frame.json': frameVectors(),
     'ids.json': idVectors(),
     'ulid.json': ulidVectors(),
