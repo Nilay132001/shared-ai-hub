@@ -52,6 +52,8 @@ Published M3 contract: `contracts/m3-interfaces.md` (draft v2, same folder).
   5.7 gate is closed). Adapters pointing at a real app store root are refused in code (Task 3.4).
 - Zero new dependencies; no `npm install`; no system-setting changes. No TypeScript compiler is installed → typecheck
   skipped (M2 Part A3 proposes one, gated on Nilay).
+- **The daemon stays free of third-party code** (review v6): `--experimental-ffi` lets every module in the process call
+  native code, which is acceptable only while the daemon has no third-party dependencies.
 - TypeScript style: explicit `.ts` import extensions, `import type` for types, no enums, namespaces or parameter
   properties (Node type stripping). Cross-package imports are relative paths (`../../core/src/…`).
 - **launchd (Nilay 2026-11-13: "Do not install the real background daemon or modify launchd yet"):** no `launchctl`
@@ -103,7 +105,7 @@ Published M3 contract: `contracts/m3-interfaces.md` (draft v2, same folder).
 | D22 | **Component RPC registration (m3-interfaces v4, for M6+).** `DaemonComponent.rpc?: Record<string, RpcHandler>`; every method is named `<component name>.<verb>` (component names `^[a-z][a-z0-9-]*$`, verbs `^[a-z][a-zA-Z0-9-]*$`); registered as soon as the factory returns, answering `unavailable` until that component's `start()` has finished; a bad name, a duplicate method or a duplicate component name is a start failure (counted by the restart guard). `ping` and `status` stay reserved (a namespaced name contains a dot, so it can never shadow them) | Requested by the M6 planner (snapshot methods); agreed with the coordinator 2026-11-13 |
 | D23 | **`events` is append-only with a stable cursor.** v1 `events` = `seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, …`; triggers `events_no_update` / `events_no_delete` abort every UPDATE and DELETE, and `PRAGMA recursive_triggers = ON` (set by `openDb`) makes an `INSERT OR REPLACE` conflict fire the DELETE trigger too. Dedupe stays `INSERT OR IGNORE` on the unique `id`. Consumers read `WHERE seq > ? ORDER BY seq` and keep their cursor in `ingest_offsets` (M6: key `snapshots:events`) | An implicit rowid may be renumbered by VACUUM and a deleted maximum rowid can be reused; AUTOINCREMENT never reuses or renumbers. Changing v1 now (M3 not implemented yet) is cheaper than a migration after M6 starts (coordinator 2026-11-13) |
 | D24 | **Migration-append rule.** A released migration is never edited; a later milestone appends `{version: previous + 1, sql}` (the next free number when it is implemented, recorded in its contract), adds `test/fixtures/schema-v<N>.sql` as its golden and a migrate-up test from the previous golden. A test enforces versions 1, 2, 3, … without gaps, each with a golden file | Several milestones (M4, M5, M6) may add migrations; numbering is decided at implementation time, not in plans |
-| D25 | **RPC caller identity (m3-interfaces v6; M10 security re-review finding 2).** Every handler is called as `handler(params, ctx)`. `ctx` = `{peer, connectionId}`, built once per connection at accept and frozen. `peer` = `{uid, gid, groups, pid, startSec, startUsec, identity}` comes from the kernel: `getsockopt(SOL_LOCAL, LOCAL_PEERCRED)` (uid and groups; `gid` = `groups[0]`), `getsockopt(SOL_LOCAL, LOCAL_PEERPID)` (pid), and `proc_pidinfo(PROC_PIDTBSDINFO)` (the process start time). `identity = "<pid>@<startSec>.<startUsec>"`, so a reused pid gets a different identity. The request is never read for any of this: only `v`, `id`, `method` and `params` are read. Built-in `whoami` returns the caller's own `ctx`; `status.peerCredentials` says whether the reader is active. Node has no API for these calls, so they go through the built-in `node:ffi` (no new dependency), which needs `--experimental-ffi`. **Fail closed:** `aihubd` refuses to start without it (exit 1 by hand, 0 under launchd, one stderr line). The plist and every spawn in the tests pass `DAEMON_NODE_FLAGS` | Without caller identity no later milestone (M10 policy, per-app provider rules) can trust who is asking. Alternatives considered: `lsof` (slow, racy) and a compiled Swift helper per connection given the socket fd (stable APIs, but a spawn per connection and a build step in M3). The experimental-API risk is R11 / Q9 |
+| D25 | **RPC caller identity (m3-interfaces v6; M10 security re-review finding 2).** Every handler is called as `handler(params, ctx)`. `ctx` = `{peer, connectionId}`, built once per connection at accept and frozen. `peer` = `{uid, gid, groups, pid, pidversion, auditToken, identity}` comes from the kernel (v7, review G2): `getsockopt(SOL_LOCAL, LOCAL_PEERTOKEN)` returns the `audit_token_t` the kernel **snapshotted at connect** (euid `val[1]`, egid `val[2]`, pid `val[5]`, pidversion `val[7]`); `LOCAL_PEERCRED` (uid and groups; `gid` = `groups[0]`) and `LOCAL_PEERPID` must agree with it (uid = token euid, pid = token pid), else `null`. `identity = "<pid>@v<pidversion>"`: pidversion is the kernel's per-process generation, so a process that reuses the pid has a different identity — no accept-time lookup, no race. Every getsockopt result length is checked (review G3). The raw `auditToken` is exposed for M10 (code-signing checks by audit token). The request is never read for any of this: only `v`, `id`, `method` and `params` are read. Built-in `whoami` returns the caller's own `ctx`. **`peer: null` means unauthenticated** (v7, review G1): component methods reject it with `unauthenticated`; only the read-only built-ins answer it. A startup self-test (`requirePeerIdentity`, set by `main.ts`) calls `whoami` on the daemon's own socket and requires its own pid and uid back, else the start is refused (`IdentityUnavailableError`, a configuration error: exit 1 by hand, 0 under launchd). Connections that later arrive without an identity are counted in `status.peerCredentials = {reader, selfTest, anonymousConnections}` and logged once. Node has no API for these calls, so they go through the built-in `node:ffi` (no new dependency), which needs `--experimental-ffi`. **Fail closed:** `aihubd` refuses to start without it (exit 1 by hand, 0 under launchd, one stderr line). The plist and every spawn in the tests pass `DAEMON_NODE_FLAGS` | Without caller identity no later milestone (M10 policy, per-app provider rules) can trust who is asking. Alternatives considered: `lsof` (slow, racy) and a compiled Swift helper per connection given the socket fd (stable APIs, but a spawn per connection and a build step in M3). The experimental-API risk is R11 / Q9. Review (v6): "Keep `node:ffi` for M3, conditional on G1" — G1 is done |
 | D17 | Ingest runs in passes of ≤ 2000 lines, continuing on the next event-loop turn (`setImmediate`) while a backlog remains; the first pass and the first reconcile tick are not awaited by `start()` | A large backlog (downtime, inode reset, unrotated spool) never blocks `ping`/`status` past the client's 2 s timeout (review I7). Measured: first ping 157–181 ms after spawn, max status latency 140 ms during a 100 k-line backlog |
 
 ## Dependencies
@@ -180,7 +182,8 @@ No existing file is modified. `scripts/check.sh` already discovers every `*.test
     windowMs: 600000, longLimit: 20, longWindowMs: 86400000}`, `CrashLoopError`, `UncountedStartError`,
     `installCrashHandler(write?, exit?)`.
   - `acquireLock(lockFile, pidFile, runDir): DaemonLock` (throws `AlreadyRunningError`).
-  - `PeerCred {uid, gid, groups, pid, startSec, startUsec, identity}`, `type PeerReader = (fd) => PeerCred | null`,
+  - `PeerCred {uid, gid, groups, pid, pidversion, auditToken, identity}` (identity `"<pid>@v<pidversion>"` from the
+    connect-time audit token), `readSockopt(getsockopt, fd, option, size)` (length-checked), `type PeerReader = (fd) => PeerCred | null`,
     `loadPeerReader(): PeerReader | null` (null without `--experimental-ffi` or off macOS), `DAEMON_NODE_FLAGS`
     (`['--experimental-ffi', '--disable-warning=ExperimentalWarning']`).
   - `RpcContext {peer: Readonly<PeerCred> | null, connectionId}` (frozen), `type RpcHandler = (params, ctx) => unknown`,
@@ -190,7 +193,9 @@ No existing file is modified. `scripts/check.sh` already discovers every `*.test
   - `rpcCall(socketPath, method, params?, timeoutMs?): Promise<unknown>` (rejects with `RpcCallError{code}`; codes
     include `timeout`, `bad-reply`, errno names).
   - `startDaemon({home, now?, components?, restartPolicy?, resetRestartGuard?, logMaxBytes?, peerReader?}): Promise<DaemonHandle>`
-    (built-in methods `ping`, `status`, `whoami`; `status.peerCredentials`)
+    (built-in methods `ping`, `status`, `whoami`; `status.peerCredentials = {reader, selfTest, anonymousConnections}`;
+    option `requirePeerIdentity` runs the startup self-test; `IdentityUnavailableError`; component methods reject
+    `peer: null` with the new error code `unauthenticated`)
     (throws `AlreadyRunningError` or `CrashLoopError`); `DaemonComponent {name, start, stop, status, rpc?}`;
     `registerComponentRpc(components, handlers, isStarted)` (D22);
     `DaemonContext {paths, log, now}`; `DAEMON_VERSION`. `status` = `{version, pid, state: starting|running|stopping,
@@ -493,7 +498,8 @@ test('component RPC: `<name>.<verb>` methods are served after start, `unavailabl
   const gate = new Promise<void>((r) => { release = r; });
   const home = tempHome();
   const p = daemonPaths(home);
-  const starting = startDaemon({ home, components: () => [fake('demo', { 'demo.echo': (x) => ({ echo: x }) }, () => gate)] });
+  const fakePeer = { uid: 501, gid: 20, groups: [20], pid: 1234, pidversion: 1, auditToken: [0, 501, 20, 501, 20, 1234, 0, 1], identity: '1234@v1' };
+  const starting = startDaemon({ home, peerReader: () => fakePeer, components: () => [fake('demo', { 'demo.echo': (x) => ({ echo: x }) }, () => gate)] });
   await waitForPing(p.socket);
   await assert.rejects(rpcCall(p.socket, 'demo.echo', { a: 1 }), (e: unknown) => e instanceof RpcCallError && e.code === 'unavailable');
   await assert.rejects(rpcCall(p.socket, 'demo.nope'), (e: unknown) => e instanceof RpcCallError && e.code === 'unknown-method');
@@ -561,9 +567,12 @@ test('A1: an unwritable restarts.json (the guard cannot record the attempt) exit
 ```
 
 - [ ] **Step 4: Write the failing logger tests (incl. the size cap), restart-guard tests and caller-identity tests**
-(the identity tests use real connections: a handler sees this test process's and a child process's uid, pid and start
-time; `ctx`/`peer` in a request, at the top level or in `params`, change nothing; a handler cannot change the frozen
-`ctx`; `aihubd` without the flags refuses to start)
+(the identity tests use real connections: a handler sees this test process's and two child processes' uid, pid and
+audit-token identity `pid@v<pidversion>`, and the two children never share an identity; `ctx`/`peer` in a request, at
+the top level or in `params`, change nothing; a handler cannot change the frozen `ctx`; `aihubd` without the flags
+refuses to start; G1: a reader that identifies nobody or the wrong process fails the self-test and the start (counted);
+identity lost at runtime shows in `status`, is logged once, and component calls get `unauthenticated`; G3: truncated
+getsockopt results are rejected)
 
 **File: `packages/daemon/test/log.test.ts`**
 
@@ -710,12 +719,13 @@ import { connect } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { rpcCall } from '../src/client.ts';
 import { daemonPaths } from '../src/daemon-paths.ts';
-import { startDaemon } from '../src/daemon.ts';
+import { IdentityUnavailableError, startDaemon } from '../src/daemon.ts';
 import type { DaemonComponent } from '../src/daemon.ts';
-import { DAEMON_NODE_FLAGS, loadPeerReader } from '../src/peercred.ts';
+import { DAEMON_NODE_FLAGS, loadPeerReader, readSockopt } from '../src/peercred.ts';
 import type { PeerCred } from '../src/peercred.ts';
 import { handleLine } from '../src/rpc.ts';
 import type { RpcContext } from '../src/rpc.ts';
+import { readFileSync } from 'node:fs';
 import { MAIN, spawnDaemon, tempHome, waitForPing } from './helpers.ts';
 
 type Who = { peer: PeerCred | null; connectionId: number };
@@ -764,7 +774,7 @@ test('aihubd started without the flags refuses to start: exit 1 by hand, exit 0 
   }
 });
 
-test('real connection: whoami reports this test process (uid, gid, pid, start time) with a stable pid@start identity', async () => {
+test('real connection: whoami reports this test process (uid, gid, pid) with the connect-time audit-token identity pid@v<pidversion>', async () => {
   const home = tempHome();
   const p = daemonPaths(home);
   const d = spawnDaemon(home);
@@ -776,34 +786,46 @@ test('real connection: whoami reports this test process (uid, gid, pid, start ti
     assert.equal(a.peer!.uid, process.getuid!());
     assert.equal(a.peer!.gid, process.getgid!());
     assert.equal(a.peer!.pid, process.pid);
-    assert.ok(Math.abs(a.peer!.startSec - (Date.now() / 1000 - process.uptime())) < 3, 'start time matches this process');
-    assert.equal(a.peer!.identity, `${a.peer!.pid}@${a.peer!.startSec}.${a.peer!.startUsec}`);
+    assert.ok(a.peer!.pidversion > 0);
+    assert.equal(a.peer!.identity, `${process.pid}@v${a.peer!.pidversion}`);
+    assert.equal(a.peer!.auditToken.length, 8);
+    assert.equal(a.peer!.auditToken[5], process.pid, 'audit token pid');
+    assert.equal(a.peer!.auditToken[1], process.getuid!(), 'audit token euid');
+    assert.equal(a.peer!.auditToken[7], a.peer!.pidversion);
     assert.equal(b.peer!.identity, a.peer!.identity, 'same process → same identity');
     assert.notEqual(b.connectionId, a.connectionId, 'each connection gets its own id');
-    const st = await rpcCall(p.socket, 'status') as { peerCredentials: boolean };
-    assert.equal(st.peerCredentials, true);
+    const st = await rpcCall(p.socket, 'status') as { peerCredentials: unknown };
+    assert.deepEqual(st.peerCredentials, { reader: true, selfTest: 'ok', anonymousConnections: 0 }, 'self-test passed at start; the self-test connection is not counted');
   } finally {
     d.child.kill('SIGTERM');
   }
   assert.equal(await d.exited, 0);
 });
 
-test('real connection from another process: ctx names that process, not the test runner', async () => {
+test('real connection from other processes: ctx names each process; two processes never share an identity', async () => {
   const home = tempHome();
   const p = daemonPaths(home);
   const d = spawnDaemon(home);
   try {
     await waitForPing(p.socket);
-    const child = spawn(process.execPath, ['--input-type=module', '-e',
-      `import { rpcCall } from ${JSON.stringify(CLIENT)}; const w = await rpcCall(${JSON.stringify(p.socket)}, 'whoami'); console.log(JSON.stringify({ me: process.pid, w }));`],
-      { stdio: ['ignore', 'pipe', 'inherit'] });
-    let out = '';
-    child.stdout!.on('data', (x) => { out += x; });
-    await new Promise((r) => child.on('exit', r));
-    const { me, w } = JSON.parse(out) as { me: number; w: Who };
-    assert.equal(w.peer!.pid, me);
-    assert.notEqual(w.peer!.pid, process.pid);
-    assert.equal(w.peer!.uid, process.getuid!());
+    const ask = async () => {
+      const child = spawn(process.execPath, ['--input-type=module', '-e',
+        `import { rpcCall } from ${JSON.stringify(CLIENT)}; const w = await rpcCall(${JSON.stringify(p.socket)}, 'whoami'); console.log(JSON.stringify({ me: process.pid, w }));`],
+        { stdio: ['ignore', 'pipe', 'inherit'] });
+      let out = '';
+      child.stdout!.on('data', (x) => { out += x; });
+      await new Promise((r) => child.on('exit', r));
+      return JSON.parse(out) as { me: number; w: Who };
+    };
+    const one = await ask();
+    const two = await ask();
+    for (const { me, w } of [one, two]) {
+      assert.equal(w.peer!.pid, me);
+      assert.notEqual(w.peer!.pid, process.pid);
+      assert.equal(w.peer!.uid, process.getuid!());
+      assert.equal(w.peer!.identity, `${me}@v${w.peer!.pidversion}`);
+    }
+    assert.notEqual(one.w.peer!.identity, two.w.peer!.identity);
   } finally {
     d.child.kill('SIGTERM');
   }
@@ -834,7 +856,7 @@ test('a client cannot supply or override ctx: ctx/peer in the request (top level
 });
 
 test('component handlers get the same ctx, frozen: a handler cannot rewrite the caller identity for later calls', async () => {
-  const fakePeer: PeerCred = { uid: 4242, gid: 20, groups: [20], pid: 777, startSec: 1, startUsec: 2, identity: '777@1.2' };
+  const fakePeer: PeerCred = { uid: 4242, gid: 20, groups: [20], pid: 777, pidversion: 3, auditToken: [0, 4242, 20, 4242, 20, 777, 0, 3], identity: '777@v3' };
   const seen: RpcContext[] = [];
   const comp: DaemonComponent = {
     name: 'demo', start() {}, stop() {}, status: () => ({}),
@@ -861,16 +883,58 @@ test('component handlers get the same ctx, frozen: a handler cannot rewrite the 
   }
 });
 
-test('peerReader null (e.g. in-process tests without the flag): ctx.peer is null, never a guess', async () => {
+test('peerReader null (e.g. in-process tests without the flag): ctx.peer is null, never a guess; status says so', async () => {
   const home = tempHome();
   const dmn = await startDaemon({ home, peerReader: null });
   try {
     const w = await rpcCall(daemonPaths(home).socket, 'whoami') as Who;
     assert.equal(w.peer, null);
-    assert.equal((await rpcCall(daemonPaths(home).socket, 'status') as { peerCredentials: boolean }).peerCredentials, false);
+    assert.deepEqual((await rpcCall(daemonPaths(home).socket, 'status') as { peerCredentials: unknown }).peerCredentials,
+      { reader: false, selfTest: 'not-run', anonymousConnections: 0 });
   } finally {
     await dmn.stop();
   }
+});
+
+test('G1: with requirePeerIdentity, a reader that identifies nobody (or the wrong process) makes the start fail; the failed start is counted', async () => {
+  for (const reader of [() => null, () => ({ uid: process.getuid!(), gid: 20, groups: [20], pid: process.pid + 1, pidversion: 1, auditToken: [0, 0, 0, 0, 0, 0, 0, 1], identity: 'x' })]) {
+    const home = tempHome();
+    await assert.rejects(startDaemon({ home, peerReader: reader, requirePeerIdentity: true }), IdentityUnavailableError);
+    const restarts = JSON.parse(readFileSync(daemonPaths(home).restartsFile, 'utf8')) as { attempts: { clean: boolean }[] };
+    assert.deepEqual(restarts.attempts.map((a) => a.clean), [false]);
+  }
+});
+
+test('G1: identity lost at runtime is visible in status, logged once, and component (write) calls fail closed with unauthenticated', async () => {
+  const home = tempHome();
+  const comp: DaemonComponent = { name: 'demo', start() {}, stop() {}, status: () => ({}), rpc: { 'demo.write': () => 'written' } };
+  const dmn = await startDaemon({ home, peerReader: () => null, components: () => [comp] });   // a reader that has stopped working
+  const sock = daemonPaths(home).socket;
+  try {
+    assert.equal((await rpcCall(sock, 'whoami') as Who).peer, null, 'read-only built-ins still answer, with peer null');
+    await assert.rejects(rpcCall(sock, 'demo.write'), (e: unknown) => (e as { code?: string }).code === 'unauthenticated');
+    await assert.rejects(rpcCall(sock, 'demo.write'), (e: unknown) => (e as { code?: string }).code === 'unauthenticated');
+    const st = await rpcCall(sock, 'status') as { peerCredentials: { reader: boolean; selfTest: string; anonymousConnections: number } };
+    assert.equal(st.peerCredentials.reader, true);
+    assert.equal(st.peerCredentials.selfTest, 'not-run');
+    assert.equal(st.peerCredentials.anonymousConnections, 4, 'every connection without an identity is counted');
+  } finally {
+    await dmn.stop();
+  }
+  const log = readFileSync(daemonPaths(home).logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.equal(log.filter((l) => /caller identity unavailable/.test(l.msg)).length, 1, 'logged once, not per connection');
+});
+
+test('G3: a getsockopt result shorter than the struct (silent kernel truncation) is rejected', () => {
+  const fake = (filled: number) => (_fd: unknown, _l: unknown, _o: unknown, buf: unknown, len: unknown) => {
+    (buf as Buffer).fill(1, 0, Math.min(filled, (buf as Buffer).length));
+    (len as Buffer).writeUInt32LE(filled);
+    return 0;
+  };
+  assert.equal(readSockopt(fake(8), 3, 1, 76), null, 'xucred truncated to 8 bytes');
+  assert.equal(readSockopt(fake(16), 3, 6, 32), null, 'audit token truncated');
+  assert.ok(readSockopt(fake(32), 3, 6, 32), 'full length accepted');
+  assert.equal(readSockopt(() => -1, 3, 6, 32), null, 'rc != 0');
 });
 ```
 
@@ -1011,22 +1075,28 @@ export function acquireLock(lockFile: string, pidFile: string, runDir: string): 
 **File: `packages/daemon/src/peercred.ts`**
 
 ```ts
-// packages/daemon/src/peercred.ts — who is on the other end of an RPC connection (m3-interfaces v6, M10 security
-// re-review finding 2). On accept, the daemon reads the peer's credentials from the unix socket with macOS
-// getsockopt(SOL_LOCAL, LOCAL_PEERCRED) (uid, gid, groups) and getsockopt(SOL_LOCAL, LOCAL_PEERPID) (pid), and the
-// peer process's start time with proc_pidinfo(PROC_PIDTBSDINFO). `identity` = "<pid>@<startSec>.<startUsec>" is stable
-// for the life of that process, so a later process that reuses the pid gets a different identity.
+// packages/daemon/src/peercred.ts — who is on the other end of an RPC connection (m3-interfaces v6/v7, M10 security
+// re-review finding 2; v7: review G2/G3). On accept, the daemon reads from the unix socket, via macOS getsockopt:
+//   SOL_LOCAL/LOCAL_PEERTOKEN  → audit_token_t (8 × u32), snapshotted by the kernel AT CONNECT: euid val[1],
+//                                egid val[2], pid val[5], pidversion val[7]
+//   SOL_LOCAL/LOCAL_PEERCRED   → struct xucred: uid and groups (cross-checked against the token's euid)
+//   SOL_LOCAL/LOCAL_PEERPID    → pid (cross-checked against the token's pid)
+// `identity` = "<pid>@v<pidversion>" comes entirely from the connect-time audit token, so a process that later reuses
+// the pid has a different pidversion and can never be mistaken for the original caller (no proc_pidinfo lookup, no
+// accept-time race). Every returned length is checked: a truncated struct (a future kernel change) gives null.
 // Node has no API for these calls, so they go through Node's built-in `node:ffi` (no new dependency). It is still
-// experimental and needs `--experimental-ffi` (see DAEMON_NODE_FLAGS); without it `loadPeerReader()` returns null and
-// main.ts refuses to start (fail closed). The kernel fills these values; nothing in a request can change them.
+// experimental and needs `--experimental-ffi` (DAEMON_NODE_FLAGS); without it `loadPeerReader()` returns null. The
+// daemon then refuses to start, and a startup self-test (daemon.ts) also refuses to start if the reader does not
+// identify the daemon's own test connection correctly. The kernel fills these values; nothing in a request can.
 import { createRequire } from 'node:module';
 
 export interface PeerCred {
   uid: number; gid: number; groups: number[];
-  pid: number; startSec: number; startUsec: number;
-  identity: string;            // "<pid>@<startSec>.<startUsec>"
+  pid: number; pidversion: number;
+  auditToken: number[];        // the raw 8 × u32 audit token (for M10: SecCodeCreateWithAuditToken-style checks)
+  identity: string;            // "<pid>@v<pidversion>"
 }
-/** Returns null when the credentials cannot be read (non-unix socket, peer already gone). */
+/** Returns null when the credentials cannot be read or do not agree (non-unix socket, peer gone, truncated struct). */
 export type PeerReader = (fd: number) => PeerCred | null;
 
 /** Node flags the daemon must run with (plist, tests). The warning flag keeps launchd.err.log at one line per start. */
@@ -1035,12 +1105,21 @@ export const DAEMON_NODE_FLAGS: readonly string[] = Object.freeze(['--experiment
 const SOL_LOCAL = 0;
 const LOCAL_PEERCRED = 1;
 const LOCAL_PEERPID = 2;
-const PROC_PIDTBSDINFO = 3;
+const LOCAL_PEERTOKEN = 6;
 const XUCRED_SIZE = 76;        // struct xucred: u_int cr_version; uid_t cr_uid; short cr_ngroups; gid_t cr_groups[16]
-const BSDINFO_SIZE = 136;      // struct proc_bsdinfo; pbi_start_tvsec at 120, pbi_start_tvusec at 128
+const TOKEN_SIZE = 32;         // audit_token_t: unsigned int val[8]
 
 type FfiFn = (...args: unknown[]) => number;
 interface FfiModule { dlopen(path: string, defs: Record<string, { arguments: string[]; return: string }>): { functions: Record<string, FfiFn> } }
+
+/** getsockopt into a fresh buffer of exactly `size` bytes; null unless rc == 0 AND the kernel filled exactly `size`. */
+export function readSockopt(getsockopt: (...args: unknown[]) => number, fd: number, option: number, size: number): Buffer | null {
+  const buf = Buffer.alloc(size);
+  const len = Buffer.alloc(4);
+  len.writeUInt32LE(size);
+  if (getsockopt(fd, SOL_LOCAL, option, buf, len) !== 0) return null;
+  return len.readUInt32LE(0) === size ? buf : null;
+}
 
 export function loadPeerReader(): PeerReader | null {
   if (process.platform !== 'darwin') return null;
@@ -1049,35 +1128,28 @@ export function loadPeerReader(): PeerReader | null {
   if (!ffi) {
     try { ffi = createRequire(import.meta.url)('node:ffi') as FfiModule; } catch { return null; }
   }
-  let fns: Record<string, FfiFn>;
+  let getsockopt: FfiFn;
   try {
-    fns = ffi.dlopen('/usr/lib/libSystem.B.dylib', {
+    getsockopt = ffi.dlopen('/usr/lib/libSystem.B.dylib', {
       getsockopt: { arguments: ['int32', 'int32', 'int32', 'buffer', 'buffer'], return: 'int32' },
-      proc_pidinfo: { arguments: ['int32', 'int32', 'uint64', 'buffer', 'int32'], return: 'int32' },
-    }).functions;
+    }).functions.getsockopt;
   } catch {
     return null;
   }
   return (fd: number): PeerCred | null => {
     if (!Number.isInteger(fd) || fd < 0) return null;
-    const cred = Buffer.alloc(XUCRED_SIZE);
-    const credLen = Buffer.alloc(4);
-    credLen.writeUInt32LE(XUCRED_SIZE);
-    if (fns.getsockopt(fd, SOL_LOCAL, LOCAL_PEERCRED, cred, credLen) !== 0) return null;
+    const token = readSockopt(getsockopt, fd, LOCAL_PEERTOKEN, TOKEN_SIZE);
+    const cred = readSockopt(getsockopt, fd, LOCAL_PEERCRED, XUCRED_SIZE);
+    const pidBuf = readSockopt(getsockopt, fd, LOCAL_PEERPID, 4);
+    if (!token || !cred || !pidBuf) return null;
+    const val = Array.from({ length: 8 }, (_, i) => token.readUInt32LE(4 * i));
     if (cred.readUInt32LE(0) !== 0) return null;                    // XUCRED_VERSION
+    const uid = cred.readUInt32LE(4);
     const ngroups = Math.max(0, Math.min(16, cred.readInt16LE(8)));
     const groups = Array.from({ length: ngroups }, (_, i) => cred.readUInt32LE(12 + 4 * i));
-    const pidBuf = Buffer.alloc(4);
-    const pidLen = Buffer.alloc(4);
-    pidLen.writeUInt32LE(4);
-    if (fns.getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, pidBuf, pidLen) !== 0) return null;
-    const pid = pidBuf.readInt32LE(0);
-    if (pid <= 0) return null;
-    const info = Buffer.alloc(BSDINFO_SIZE);
-    if (fns.proc_pidinfo(pid, PROC_PIDTBSDINFO, 0n, info, BSDINFO_SIZE) !== BSDINFO_SIZE) return null;   // peer already gone
-    const startSec = Number(info.readBigUInt64LE(120));
-    const startUsec = Number(info.readBigUInt64LE(128));
-    return { uid: cred.readUInt32LE(4), gid: groups[0] ?? -1, groups, pid, startSec, startUsec, identity: `${pid}@${startSec}.${startUsec}` };
+    const pid = val[5];
+    if (pid <= 0 || pidBuf.readInt32LE(0) !== pid || val[1] !== uid) return null;   // all three views must agree
+    return { uid, gid: groups[0] ?? val[2], groups, pid, pidversion: val[7], auditToken: val, identity: `${pid}@v${val[7]}` };
   };
 }
 ```
@@ -1102,7 +1174,7 @@ import type { PeerCred, PeerReader } from './peercred.ts';
 
 export const RPC_VERSION = 1;
 export const MAX_REQUEST_BYTES = 1024 * 1024;
-export type RpcErrorCode = 'bad-request' | 'unknown-method' | 'too-large' | 'internal' | 'unavailable';
+export type RpcErrorCode = 'bad-request' | 'unknown-method' | 'too-large' | 'internal' | 'unavailable' | 'unauthenticated';
 export type RpcId = number | string | null;
 /** Per-connection context, built by the daemon from the socket at accept time (v6). A request cannot set or change it:
  *  handleLine reads only v, id, method and params from the request, and the context object is frozen. */
@@ -1150,11 +1222,17 @@ export function contextFor(sock: Socket, reader: PeerReader | null): RpcContext 
     const fd = (sock as unknown as { _handle?: { fd?: number } })._handle?.fd ?? -1;
     peer = reader ? reader(fd) : null;
   } catch { peer = null; }
-  return Object.freeze({ peer: peer ? Object.freeze({ ...peer, groups: Object.freeze([...peer.groups]) as number[] }) : null, connectionId: ++connectionCounter });
+  return Object.freeze({
+    peer: peer ? Object.freeze({ ...peer, groups: Object.freeze([...peer.groups]) as number[], auditToken: Object.freeze([...peer.auditToken]) as number[] }) : null,
+    connectionId: ++connectionCounter,
+  });
 }
 
-function serveConnection(sock: Socket, handlers: Record<string, RpcHandler>, reader: PeerReader | null): void {
+export interface ListenHooks { onContext?: (ctx: RpcContext) => void }
+
+function serveConnection(sock: Socket, handlers: Record<string, RpcHandler>, reader: PeerReader | null, hooks: ListenHooks): void {
   const ctx = contextFor(sock, reader);
+  try { hooks.onContext?.(ctx); } catch { /* a hook can never break a connection */ }
   let buf = '';
   let chain = Promise.resolve();
   let closed = false;
@@ -1187,11 +1265,11 @@ function serveConnection(sock: Socket, handlers: Record<string, RpcHandler>, rea
   });
 }
 
-export async function listenRpc(socketPath: string, runDir: string, handlers: Record<string, RpcHandler>, reader: PeerReader | null = null): Promise<Server> {
+export async function listenRpc(socketPath: string, runDir: string, handlers: Record<string, RpcHandler>, reader: PeerReader | null = null, hooks: ListenHooks = {}): Promise<Server> {
   mkdirSync(runDir, { recursive: true, mode: 0o700 });
   chmodSync(runDir, 0o700);
   const tmp = join(runDir, `aihubd.${process.pid}.${Date.now()}.sock`);
-  const server = createServer((s) => serveConnection(s, handlers, reader));
+  const server = createServer((s) => serveConnection(s, handlers, reader, hooks));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(tmp, () => { server.off('error', reject); resolve(); });
@@ -1342,6 +1420,11 @@ export function installCrashHandler(write: (s: string) => void = (s) => { proces
 // returns; until that component's start() has finished they answer `unavailable`. A bad or duplicate name is a start
 // failure. `ping`, `status` and `whoami` are reserved (they contain no dot, so a namespaced name can never shadow them).
 // v6: every handler receives `ctx` with the caller's kernel-reported credentials; `whoami` returns the caller's own ctx.
+// v7 (review G1): `peer: null` means unauthenticated. Component methods (anything that may write) reject it with
+// `unauthenticated`; only the read-only built-ins answer it. With `requirePeerIdentity` (set by main.ts) the daemon
+// runs a startup self-test — it calls `whoami` on its own socket and requires its own pid and uid back — and refuses to
+// start otherwise (IdentityUnavailableError). Connections that arrive without an identity later are counted in
+// `status.peerCredentials.anonymousConnections` and logged once.
 import type { Server } from 'node:net';
 import { acquireLock } from './lock.ts';
 import type { DaemonLock } from './lock.ts';
@@ -1355,7 +1438,8 @@ import type { GuardDecision, RestartPolicy } from './restart-guard.ts';
 import { loadPeerReader } from './peercred.ts';
 import type { PeerReader } from './peercred.ts';
 import { listenRpc, RpcError } from './rpc.ts';
-import type { RpcHandler } from './rpc.ts';
+import type { RpcContext, RpcHandler } from './rpc.ts';
+import { rpcCall } from './client.ts';
 
 export const DAEMON_VERSION = '0.3.0';
 
@@ -1386,6 +1470,7 @@ export function registerComponentRpc(components: DaemonComponent[], handlers: Re
       if (Object.hasOwn(handlers, method)) throw new Error(`RPC method ${method} is already registered`);
       handlers[method] = (params, ctx) => {
         if (!isStarted(c)) throw new RpcError('unavailable', `${c.name} is not started yet`);
+        if (!ctx.peer) throw new RpcError('unauthenticated', 'caller identity unavailable; refusing a component call');
         return fn(params, ctx);
       };
     }
@@ -1401,7 +1486,12 @@ export interface DaemonOptions {
   logMaxBytes?: number;
   /** Reads peer credentials for each connection (v6). Default: loadPeerReader(); null = no credentials (ctx.peer null). */
   peerReader?: PeerReader | null;
+  /** Run the identity self-test at start and refuse to start if it fails (main.ts: true; in-process tests: false). */
+  requirePeerIdentity?: boolean;
 }
+
+/** The peer-credential reader is missing or did not identify the daemon's own test connection. */
+export class IdentityUnavailableError extends Error {}
 export interface DaemonHandle { paths: DaemonPaths; status(): Record<string, unknown>; stop(): Promise<void> }
 
 export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
@@ -1435,6 +1525,14 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     throw new CrashLoopError(`restart guard tripped (${guard.uncleanInWindow} unclean exits in ${policy.windowMs} ms, ${guard.uncleanInLongWindow} in ${policy.longWindowMs} ms); run aihubd --reset-restart-guard after fixing the cause`);
   }
   const peerReader = opts.peerReader === undefined ? loadPeerReader() : opts.peerReader;
+  let selfTest: 'ok' | 'failed' | 'not-run' = 'not-run';
+  let anonymousConnections = 0;
+  const onContext = (ctx: RpcContext) => {
+    if (peerReader && !ctx.peer) {
+      anonymousConnections++;
+      if (anonymousConnections === 1) log.log('warn', 'caller identity unavailable for a connection; component calls are refused', { connectionId: ctx.connectionId });
+    }
+  };
   const startedAt = now();
   let planned: DaemonComponent[] = [];
   const started = new Set<DaemonComponent>();
@@ -1445,7 +1543,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     const components: Record<string, unknown> = {};
     for (const c of planned) components[c.name] = started.has(c) ? c.status() : { state: 'starting' };
     return { version: DAEMON_VERSION, pid: process.pid, state, startedAt, uptimeMs: now() - startedAt, home: paths.home,
-      logDropped: log.dropped(), logCapped: log.capped(), peerCredentials: peerReader !== null,
+      logDropped: log.dropped(), logCapped: log.capped(),
+      peerCredentials: { reader: peerReader !== null, selfTest, anonymousConnections },
       restartGuard: { uncleanInWindow: guard.uncleanInWindow, limit: policy.limit, windowMs: policy.windowMs,
         uncleanInLongWindow: guard.uncleanInLongWindow, longLimit: policy.longLimit, longWindowMs: policy.longWindowMs }, components };
   };
@@ -1472,7 +1571,17 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   };
 
   try {
-    server = await listenRpc(paths.socket, paths.run, handlers, peerReader);
+    server = await listenRpc(paths.socket, paths.run, handlers, peerReader, { onContext });
+    if (opts.requirePeerIdentity) {
+      let me: { peer?: { pid?: number; uid?: number } | null } | null = null;
+      try { me = await rpcCall(paths.socket, 'whoami', {}, 2000) as typeof me; } catch { me = null; }
+      selfTest = me?.peer?.pid === process.pid && me.peer.uid === process.getuid!() ? 'ok' : 'failed';
+      if (selfTest !== 'ok') {
+        anonymousConnections = 0;
+        throw new IdentityUnavailableError('peer-credential self-test failed: the daemon could not identify its own test connection');
+      }
+      anonymousConnections = 0;                       // the self-test connection itself is not a caller
+    }
     planned = opts.components?.({ paths, log, now }) ?? [];
     registerComponentRpc(planned, handlers, (c) => started.has(c));
     for (const c of planned) {
@@ -1502,7 +1611,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
 // a crash writes one stderr line, not a stack trace. `--reset-restart-guard` clears a tripped guard (manual recovery).
 // Task 3.3 starts the components (DB, ingest); Task 3.5 adds configurable disk thresholds.
 import { hubHome } from '../../core/src/paths.ts';
-import { startDaemon } from './daemon.ts';
+import { IdentityUnavailableError, startDaemon } from './daemon.ts';
 import { daemonPaths } from './daemon-paths.ts';
 import { AlreadyRunningError } from './lock.ts';
 import { CrashLoopError, installCrashHandler, UncountedStartError } from './restart-guard.ts';
@@ -1528,7 +1637,7 @@ if (!peerReader) {
 }
 
 try {
-  const d = await startDaemon({ home, resetRestartGuard: reset, peerReader });
+  const d = await startDaemon({ home, resetRestartGuard: reset, peerReader, requirePeerIdentity: true });
   const shutdown = () => { void d.stop().then(() => process.exit(0)); };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
@@ -1542,6 +1651,10 @@ try {
     process.stderr.write(`aihubd: ${e.message}\n`);
     process.exit(underLaunchd ? 0 : 4);
   }
+  if (e instanceof IdentityUnavailableError) {
+    process.stderr.write(`aihubd: configuration error: ${e.message}\n`);
+    process.exit(underLaunchd ? 0 : 1);
+  }
   if (e instanceof UncountedStartError) {
     process.stderr.write(`aihubd: start failed and could not be counted (not respawning under launchd): ${e.message}\n`);
     process.exit(underLaunchd ? 0 : 5);
@@ -1554,12 +1667,12 @@ try {
 - [ ] **Step 9: Run the tests to verify they pass**
 
 Run: `node --test packages/daemon/test/rpc.test.ts packages/daemon/test/daemon.test.ts packages/daemon/test/log.test.ts packages/daemon/test/restart-guard.test.ts packages/daemon/test/peercred.test.ts`
-Expected: `ℹ pass 37`, `ℹ fail 0`.
+Expected: `ℹ pass 40`, `ℹ fail 0`.
 
 - [ ] **Step 10: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 37 Node tests.
+Expected: exit 0; M1 baseline + 40 Node tests.
 
 - [ ] **Step 11: Commit**
 
@@ -2216,7 +2329,7 @@ Expected: `ℹ pass 14`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 51.
+Expected: exit 0; M1 baseline + 54.
 
 - [ ] **Step 8: Commit**
 
@@ -2996,7 +3109,7 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
 // a crash writes one stderr line, not a stack trace. `--reset-restart-guard` clears a tripped guard (manual recovery).
 // Task 3.5 adds configurable disk thresholds.
 import { hubHome } from '../../core/src/paths.ts';
-import { startDaemon } from './daemon.ts';
+import { IdentityUnavailableError, startDaemon } from './daemon.ts';
 import { daemonPaths } from './daemon-paths.ts';
 import { AlreadyRunningError } from './lock.ts';
 import { CrashLoopError, installCrashHandler, UncountedStartError } from './restart-guard.ts';
@@ -3023,7 +3136,7 @@ if (!peerReader) {
 }
 
 try {
-  const d = await startDaemon({ home, resetRestartGuard: reset, peerReader, components: hubComponents() });
+  const d = await startDaemon({ home, resetRestartGuard: reset, peerReader, requirePeerIdentity: true, components: hubComponents() });
   const shutdown = () => { void d.stop().then(() => process.exit(0)); };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
@@ -3036,6 +3149,10 @@ try {
   if (e instanceof CrashLoopError) {
     process.stderr.write(`aihubd: ${e.message}\n`);
     process.exit(underLaunchd ? 0 : 4);
+  }
+  if (e instanceof IdentityUnavailableError) {
+    process.stderr.write(`aihubd: configuration error: ${e.message}\n`);
+    process.exit(underLaunchd ? 0 : 1);
   }
   if (e instanceof UncountedStartError) {
     process.stderr.write(`aihubd: start failed and could not be counted (not respawning under launchd): ${e.message}\n`);
@@ -3054,7 +3171,7 @@ Expected: `ℹ pass 17`, `ℹ fail 0`, and a line `# first ping <n> ms after spa
 - [ ] **Step 10: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 67.
+Expected: exit 0; M1 baseline + 70.
 
 - [ ] **Step 11: Commit**
 
@@ -3643,7 +3760,7 @@ Expected: `ℹ pass 14`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm run test:node`
-Expected: exit 0; M1 baseline + 79.
+Expected: exit 0; M1 baseline + 82.
 
 - [ ] **Step 8: Commit**
 
@@ -4066,7 +4183,7 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
 // a crash writes one stderr line, not a stack trace. `--reset-restart-guard` clears a tripped guard (manual recovery).
 // Disk thresholds: config/daemon.json `diskThresholds`, overridden by AIHUB_DISK_THRESHOLDS.
 import { hubHome } from '../../core/src/paths.ts';
-import { startDaemon } from './daemon.ts';
+import { IdentityUnavailableError, startDaemon } from './daemon.ts';
 import { daemonPaths } from './daemon-paths.ts';
 import { resolveThresholds } from './disk.ts';
 import { AlreadyRunningError } from './lock.ts';
@@ -4095,7 +4212,7 @@ if (!peerReader) {
 
 try {
   const d = await startDaemon({
-    home, resetRestartGuard: reset, peerReader,
+    home, resetRestartGuard: reset, peerReader, requirePeerIdentity: true,
     components: (ctx) => hubComponents({ thresholds: resolveThresholds(ctx.paths.configFile, process.env.AIHUB_DISK_THRESHOLDS).thresholds })(ctx),
   });
   const shutdown = () => { void d.stop().then(() => process.exit(0)); };
@@ -4110,6 +4227,10 @@ try {
   if (e instanceof CrashLoopError) {
     process.stderr.write(`aihubd: ${e.message}\n`);
     process.exit(underLaunchd ? 0 : 4);
+  }
+  if (e instanceof IdentityUnavailableError) {
+    process.stderr.write(`aihubd: configuration error: ${e.message}\n`);
+    process.exit(underLaunchd ? 0 : 1);
   }
   if (e instanceof UncountedStartError) {
     process.stderr.write(`aihubd: start failed and could not be counted (not respawning under launchd): ${e.message}\n`);
@@ -4207,7 +4328,7 @@ Expected: `ℹ pass 14`, `ℹ fail 0`.
 
 - [ ] **Step 7: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0; M1 baseline + 91.
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 94.
 
 ```bash
 git add packages/daemon/src/disk.ts packages/daemon/src/services.ts packages/daemon/src/main.ts packages/daemon/test/disk.test.ts packages/daemon/test/daemon-ingest.test.ts
@@ -4567,7 +4688,7 @@ Expected: `ℹ pass 5`, `ℹ fail 0`, and for each workload `200 trials, ≥ 100
 
 - [ ] **Step 6: Run the whole check, then commit**
 
-Run: `npm run test:node` — Expected: exit 0; M1 baseline + 96 (adds ≈ 11 s for the 5-trial version).
+Run: `npm run test:node` — Expected: exit 0; M1 baseline + 99 (adds ≈ 11 s for the 5-trial version).
 
 ```bash
 git add packages/daemon/test/spool-fixtures.ts packages/daemon/test/crash-worker.ts packages/daemon/test/crash.test.ts
@@ -5049,7 +5170,7 @@ Expected: `ℹ pass 13`, `ℹ fail 0`.
 - [ ] **Step 7: Run the whole check**
 
 Run: `npm test` (Node + Swift)
-Expected: exit 0; M1 baseline + 109 Node tests; Swift test passes; typecheck reported as skipped (or green, if M2 A3 landed).
+Expected: exit 0; M1 baseline + 112 Node tests; Swift test passes; typecheck reported as skipped (or green, if M2 A3 landed).
 
 - [ ] **Step 8: Commit**
 
@@ -5068,6 +5189,11 @@ any `launchctl` command against `gui/<uid>`. The dry run (`node packages/cli/src
 nothing and may be shown to Nilay. The real install waits for a separate go; when it comes, it uses the installed-copy
 architecture (D21) already implemented here.
 
+**Identity self-test refusal (review G4; nothing to run now):** if a Node upgrade breaks `node:ffi`, the agent stays
+down after one stderr line in `launchd.err.log` (`aihubd: configuration error: peer-credential self-test failed…` or
+`…peer credentials unavailable…`). The runbook and a future `aihub doctor` must check that the daemon is actually running
+and show that line.
+
 **Recovery after a trip, for the eventual real-install runbook (review A4; nothing to run now):** a tripped guard (or
 an uncounted start failure) leaves the agent loaded but not running. After fixing the cause: run the installed copy
 once by hand with `node <hub>/app/<hash>/packages/daemon/src/main.ts --reset-restart-guard` (it clears the guard and
@@ -5079,9 +5205,11 @@ go like the install itself.
 
 ## M3 acceptance (master plan)
 
-- [ ] `npm test` green (M1 baseline + 109 Node tests + Swift).
-- [ ] **Caller identity (v6):** `peercred.test.ts` green — real connections carry the caller's uid, pid and start
-  time; a request cannot supply or override `ctx`; `aihubd` without `--experimental-ffi` refuses to start.
+- [ ] `npm test` green (M1 baseline + 112 Node tests + Swift).
+- [ ] **Caller identity (v6/v7):** `peercred.test.ts` green — real connections carry the caller's uid, pid and
+  audit-token identity; a request cannot supply or override `ctx`; `aihubd` without `--experimental-ffi`, or with a
+  reader that fails the self-test, refuses to start; identity lost at runtime is visible in `status` and component calls
+  fail closed.
 - [ ] **No launchd loop on uncountable start failures (A1):** the two `daemon.test.ts` tests (`run` is a file;
   unwritable `restarts.json`) exit 0 under launchd on six consecutive starts.
 - [ ] **Append-only `events`:** `db.test.ts` proves UPDATE, DELETE and INSERT OR REPLACE are rejected and the dedupe
@@ -5116,7 +5244,7 @@ go like the install itself.
 | R7 | Socket path limit (104 bytes). The default home gives ≈ 64 bytes; a long `AIHUB_HOME` fails fast with a clear error | Tested; acceptable |
 | R8 | The plist pins the `node` binary that ran the install; a node upgrade that removes that path breaks the agent (the repo checkout no longer matters: installed copy, D21) | Reinstall after a node upgrade; the restart guard stops a broken agent from looping |
 | R9 | A persistent start failure (schema too new, bad threshold config) | Exits 1 and is counted; the restart guard stops respawning after 5 in 10 min (D18); configuration errors exit 0 under launchd at once |
-| R11 | `node:ffi` is experimental: its API or flag may change in a later Node release, and the raw `getsockopt` / `proc_pidinfo` struct offsets are macOS ABI facts (stable for years). Separately, the pid → start-time read happens at accept: if the peer exits and its pid is reused within that microsecond window, the identity is wrong. The kernel's uid is still right | Node is pinned at 26.7; `peercred.test.ts` fails loudly on any change, and the daemon then refuses to start (fail closed). Fallback if `node:ffi` changes: a small Swift helper given the socket fd (Q9). The pid-reuse window is documented; M10 may additionally check `proc_pidinfo` again before acting on a privileged call |
+| R11 | `node:ffi` is experimental: its API or flag may change in a later Node release; the fd comes from the undocumented `socket._handle.fd`; the `getsockopt` struct sizes are macOS ABI facts (checked against the SDK). (v6's accept-time pid → start-time race is gone in v7: identity comes from the connect-time audit token) | Node is pinned by the plist (the exact `node` binary at install). Any of these breaking makes the reader return `null`; the startup self-test (G1) then refuses the start, and a reader that breaks at runtime shows up in `status.peerCredentials.anonymousConnections` while component calls fail closed with `unauthenticated`. Every getsockopt length is checked (G3). Fallback if `node:ffi` changes: a Swift helper given the socket fd (Q9). Operator visibility after such a refusal under launchd (one stderr line, agent down) belongs in the real-install runbook and a future `aihub doctor` check (review G4) |
 | R10 | A crash between `listen()` on the temp socket name and `rename()` leaves one inert `run/aihubd.<pid>.<ms>.sock` (never removed, no-deletion rule) (review Minor 13) | Accepted and documented; at most one per crash at that instant |
 
 ## Self-review
@@ -5180,10 +5308,12 @@ from this document task by task and run there.
 | Item | Verified? |
 |---|---|
 | `node:sqlite` present in Node 26.7.0 (no flag, no warning), SQLite 3.53.4, FTS5 | yes |
-| Each task's tests at that task's state, code extracted from this document (3.1: 37, 3.2: 14, 3.3: 13 + 17, 3.4: 14, 3.5: 14, 3.6: 5, 3.7: 13 — all pass, 0 fail) | yes (v6.1) |
-| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 53 files, **422 tests, 422 pass** (M1 313 + 109) | yes (v6.1) |
+| Each task's tests at that task's state, code extracted from this document (3.1: 40, 3.2: 14, 3.3: 13 + 17, 3.4: 14, 3.5: 14, 3.6: 5, 3.7: 13 — all pass, 0 fail) | yes (v7) |
+| Full Node suite after all tasks (`sh scripts/check.sh --node-only`): 53 files, **425 tests, 425 pass** (M1 313 + 112) | yes (v7) |
 | v1-shaped tests survive a tightening migration: with a simulated migration 2 that rebuilds `items` with `body TEXT NOT NULL` and adds columns to `records` and `events` (plus its golden), `db`, `daemon-ingest` and `ingest` pass; the old current-version constraints test fails there with `NOT NULL constraint failed: items.body` | yes (v6.1) |
-| Peer credentials through `node:ffi` on this Mac: a real connection reports uid 501, the client's pid and its start time; `ps -o lstart` agrees with `startSec` | yes (v6) |
+| Peer credentials through `node:ffi` on this Mac: a real connection reports uid 501, the client's pid, its pidversion and an 8-word audit token whose pid and euid match (v7); `LOCAL_PEERTOKEN = 6` and `audit_token_t = 8 × u32` checked in the SDK headers | yes (v7) |
+| A spawned `aihubd` passes its startup self-test (`status.peerCredentials = {reader: true, selfTest: 'ok', anonymousConnections: 0}`) | yes (v7) |
+| pid reuse itself (a new process getting a pid the old caller had) | not reproduced: it cannot be forced in a test. Covered by the kernel's pidversion semantics and the test that two processes never share an identity |
 | A1: `run` is a file / `restarts.json` unwritable → six launchd-mode starts each exit `0,0,0,0,0,0` with one stderr line each (by hand: exit 5) | yes |
 | V2: a placeholder `schema-v2.sql` with a simulated migration 2 fails the golden test; the generated golden passes | yes |
 | Reduced crash run on the merge-blocker code (`AIHUB_CRASH_TRIALS=20`): ingest 20/20 killed mid-ingest, aihubd 18/20, reconcile 20/20, ledger 20/20 — all consistent | yes |
@@ -5351,3 +5481,26 @@ version, would fail. No schema, code or contract change; contract stays `m3-inte
 | constraints (bad enum, orphan item, tx rollback) | opens with `V1_ONLY` (the requested one-line fix) |
 | records_fts, WAL second connection, events append-only, seq/VACUUM/reopen, raw-connection append-only | also open with `V1_ONLY`: they insert v1-shaped rows too, so a later migration that tightens `records`, `events` or `ingest_offsets` would break them in the same way |
 | new: triggers survive every migration | at the current version, the six triggers (`events_no_replace/update/delete`, `records_ai/ad/au`) exist with exactly their v1 SQL, so moving the behaviour tests to v1 does not let a later migration silently drop the append-only rule |
+
+## v7 amendment (2026-11-13) — review G1–G4 on the v6 caller identity
+
+The M3 v6 review held approval for G1 and G2 (Important). Both are fixed with tests, as are G3 and G4. Contract
+`m3-interfaces.md` draft v7. S3 implemented Tasks 3.1–3.7 against v5, so the **v6+v7 delta S3 applies** is listed
+here in one place:
+
+| Delta for S3 | Files |
+|---|---|
+| `handler(params, ctx)`, `RpcContext`, `contextFor`, frozen per connection; `handleLine` ignores any request `ctx` | `rpc.ts`, `daemon.ts` (built-ins and component wrapper), `rpc.test.ts`-compatible |
+| Peer credentials from the connect-time audit token (`LOCAL_PEERTOKEN`) cross-checked with `LOCAL_PEERCRED` and `LOCAL_PEERPID`; identity `pid@v<pidversion>`; raw `auditToken`; length-checked `readSockopt` | new `peercred.ts` |
+| Built-in `whoami`; `status.peerCredentials = {reader, selfTest, anonymousConnections}`; startup self-test with `requirePeerIdentity`; `IdentityUnavailableError`; component calls with `peer: null` → `unauthenticated` | `daemon.ts`, `rpc.ts` (error code) |
+| `aihubd` needs `DAEMON_NODE_FLAGS`; refuses to start without `node:ffi` or when the self-test fails (exit 1 by hand, 0 under launchd) | `main.ts`, plist in `launchd.ts`, `test/helpers.ts`, `crash.test.ts`, `launchd.test.ts` |
+| v1-shaped db tests open with `V1_ONLY`; trigger-survival test | `db.test.ts` (v6.1) |
+| New tests | `peercred.test.ts` (11), `daemon.test.ts` component test uses a fake reader |
+
+| Finding | Status | Where |
+|---|---|---|
+| G1 (Important) identity lost silently while status says active | fixed | startup self-test (`requirePeerIdentity`) refuses the start; `status.peerCredentials` reports `selfTest` and `anonymousConnections`; first anonymous connection logged once; contract rule "`peer: null` means unauthenticated"; component calls reject it (`unauthenticated`). Tests: null / wrong-pid reader → start refused and counted; runtime loss → status, one log line, `unauthenticated` |
+| G2 (Important) pid-reuse window | fixed | identity from `LOCAL_PEERTOKEN` (`pid@v<pidversion>`, snapshotted at connect), cross-checked with `LOCAL_PEERCRED`/`LOCAL_PEERPID`; no `proc_pidinfo`; raw audit token exposed; R11 corrected. Tests: audit-token pid/euid match the caller; two processes never share an identity |
+| G3 (Minor) unchecked getsockopt lengths | fixed | `readSockopt` requires the full struct length; test with a fake truncating getsockopt |
+| G4 (Minor) operator visibility | documented | Task 3.7 Step 9 runbook note; `aihub doctor` follow-up |
+| Review note: keep the daemon free of third-party code | done | Global Constraints |
