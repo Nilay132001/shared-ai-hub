@@ -5,7 +5,14 @@
 // their first pass). After the lock, the restart guard decides whether this start may proceed (crash-loop bound).
 // Components may expose RPC methods (`rpc`), named `<component name>.<verb>`. They are registered as soon as the factory
 // returns; until that component's start() has finished they answer `unavailable`. A bad or duplicate name is a start
-// failure. `ping` and `status` are reserved (they contain no dot, so a namespaced name can never shadow them).
+// failure. `ping`, `status` and `whoami` are reserved (they contain no dot, so a namespaced name can never shadow them).
+// v6: every handler receives `ctx` with the caller's kernel-reported credentials; `whoami` returns the caller's own ctx.
+// v7 (review G1): `peer: null` means unauthenticated. Component methods (anything that may write) reject it with
+// `unauthenticated`; only the read-only built-ins answer it. With `requirePeerIdentity` (set by main.ts) the daemon
+// runs a startup self-test — it calls `whoami` on its own socket and requires its own pid and uid back — and refuses to
+// start otherwise (IdentityUnavailableError). Connections that arrive without an identity later are counted in
+// `status.peerCredentials.anonymousConnections` and logged once.
+import { rpcCall } from './client.ts';
 import { acquireLock } from './lock.ts';
 import type { DaemonLock } from './lock.ts';
 import { createLogger } from './log.ts';
@@ -15,8 +22,10 @@ import type { DaemonPaths } from './daemon-paths.ts';
 import { AlreadyRunningError } from './lock.ts';
 import { CrashLoopError, DEFAULT_RESTART_POLICY, guardStart, markCleanStop, UncountedStartError } from './restart-guard.ts';
 import type { GuardDecision, RestartPolicy } from './restart-guard.ts';
+import { loadPeerReader } from './peercred.ts';
+import type { PeerReader } from './peercred.ts';
 import { listenRpc, RpcError } from './rpc.ts';
-import type { RpcHandler, RpcServer } from './rpc.ts';
+import type { RpcContext, RpcHandler, RpcServer } from './rpc.ts';
 
 export const DAEMON_VERSION = '0.3.0';
 
@@ -25,7 +34,9 @@ export interface DaemonComponent {
   start(): void | Promise<void>;
   stop(): void | Promise<void>;
   status(): Record<string, unknown>;
-  /** RPC methods this component serves, each named `<name>.<verb>` (e.g. `snapshots.create`). */
+  /** RPC methods this component serves, each named `<name>.<verb>` (e.g. `snapshots.create`). On stop the daemon waits
+   *  up to RPC_HANDLER_WAIT_MS for running handlers, then stops components anyway: handlers still running 5 s after stop
+   *  begins may find their component stopped (review m5), so write handlers must tolerate that. */
   rpc?: Record<string, RpcHandler>;
 }
 
@@ -45,9 +56,10 @@ export function registerComponentRpc(components: DaemonComponent[], handlers: Re
       const verb = method.startsWith(`${c.name}.`) ? method.slice(c.name.length + 1) : '';
       if (!RPC_VERB.test(verb)) throw new Error(`component ${c.name}: RPC method ${JSON.stringify(method)} must be named ${c.name}.<verb>`);
       if (Object.hasOwn(handlers, method)) throw new Error(`RPC method ${method} is already registered`);
-      handlers[method] = (params) => {
+      handlers[method] = (params, ctx) => {
         if (!isStarted(c)) throw new RpcError('unavailable', `${c.name} is not started yet`);
-        return fn(params);
+        if (!ctx.peer) throw new RpcError('unauthenticated', 'caller identity unavailable; refusing a component call');
+        return fn(params, ctx);
       };
     }
   }
@@ -60,7 +72,14 @@ export interface DaemonOptions {
   restartPolicy?: RestartPolicy;
   resetRestartGuard?: boolean;
   logMaxBytes?: number;
+  /** Reads peer credentials for each connection (v6). Default: loadPeerReader(); null = no credentials (ctx.peer null). */
+  peerReader?: PeerReader | null;
+  /** Run the identity self-test at start and refuse to start if it fails (main.ts: true; in-process tests: false). */
+  requirePeerIdentity?: boolean;
 }
+
+/** The peer-credential reader is missing or did not identify the daemon's own test connection. */
+export class IdentityUnavailableError extends Error {}
 export interface DaemonHandle { paths: DaemonPaths; status(): Record<string, unknown>; stop(): Promise<void> }
 
 export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
@@ -93,6 +112,19 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     lock.release();
     throw new CrashLoopError(`restart guard tripped (${guard.uncleanInWindow} unclean exits in ${policy.windowMs} ms, ${guard.uncleanInLongWindow} in ${policy.longWindowMs} ms); run aihubd --reset-restart-guard after fixing the cause`);
   }
+  const peerReader = opts.peerReader === undefined ? loadPeerReader() : opts.peerReader;
+  let selfTest: 'ok' | 'failed' | 'not-run' = 'not-run';
+  let anonymousConnections = 0;
+  let anonymousLogged = false;
+  const onContext = (ctx: RpcContext) => {
+    if (peerReader && !ctx.peer) {
+      anonymousConnections++;
+      if (!anonymousLogged && selfTest !== 'failed') {
+        anonymousLogged = true;
+        log.log('warn', 'caller identity unavailable for a connection; component calls are refused', { connectionId: ctx.connectionId });
+      }
+    }
+  };
   const startedAt = now();
   let planned: DaemonComponent[] = [];
   const started = new Set<DaemonComponent>();
@@ -104,12 +136,14 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     for (const c of planned) components[c.name] = started.has(c) ? c.status() : { state: 'starting' };
     return { version: DAEMON_VERSION, pid: process.pid, state, startedAt, uptimeMs: now() - startedAt, home: paths.home,
       logDropped: log.dropped(), logCapped: log.capped(),
+      peerCredentials: { reader: peerReader !== null, selfTest, anonymousConnections },
       restartGuard: { uncleanInWindow: guard.uncleanInWindow, limit: policy.limit, windowMs: policy.windowMs,
         uncleanInLongWindow: guard.uncleanInLongWindow, longLimit: policy.longLimit, longWindowMs: policy.longWindowMs }, components };
   };
   const handlers: Record<string, RpcHandler> = {
     ping: () => ({ pong: true, pid: process.pid, at: now() }),
     status,
+    whoami: (_params, ctx) => ({ peer: ctx.peer, connectionId: ctx.connectionId }),
   };
 
   let stopping: Promise<void> | null = null;
@@ -132,7 +166,17 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   };
 
   try {
-    server = await listenRpc(paths.socket, paths.run, handlers);
+    server = await listenRpc(paths.socket, paths.run, handlers, peerReader, { onContext });
+    if (opts.requirePeerIdentity) {
+      type Me = { peer?: { pid?: number; uid?: number } | null } | null;
+      const before = anonymousConnections;
+      const me = await (rpcCall(paths.socket, 'whoami', {}, 2000) as Promise<Me>).catch((): Me => null);
+      selfTest = me?.peer?.pid === process.pid && me.peer.uid === process.getuid!() ? 'ok' : 'failed';
+      // The self-test connection itself is not a caller: drop only its own count (if it was anonymous), so connections
+      // from real clients that raced in meanwhile stay counted.
+      if (me !== null && me.peer == null && anonymousConnections > before) anonymousConnections--;
+      if (selfTest !== 'ok') throw new IdentityUnavailableError('peer-credential self-test failed: the daemon could not identify its own test connection');
+    }
     planned = opts.components?.({ paths, log, now }) ?? [];
     registerComponentRpc(planned, handlers, (c) => started.has(c));
     for (const c of planned) {

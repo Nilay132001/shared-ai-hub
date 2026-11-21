@@ -18,6 +18,7 @@ import { ingestSpool, spoolSource } from '../src/ingest.ts';
 import { nullLogger } from '../src/log.ts';
 import { adapterSource, createReconciler } from '../src/reconciler.ts';
 import { checkSpoolRecord } from '../src/spool-record.ts';
+import { DAEMON_NODE_FLAGS } from '../src/peercred.ts';
 import { rpcCall } from '../src/client.ts';
 import { MAIN, tempHome } from './helpers.ts';
 import { seedCrashStub, spoolLine } from './spool-fixtures.ts';
@@ -105,7 +106,7 @@ async function workerRefMs(home: () => string, workload: string): Promise<number
 async function daemonRefMs(): Promise<number> {
   for (let attempt = 0; ; attempt++) {
     const { home } = prepSpoolHome();
-    const child = spawn(process.execPath, [MAIN], { env: { ...process.env, AIHUB_HOME: home }, stdio: ['ignore', 'pipe', 'inherit'] });
+    const child = spawn(process.execPath, [...DAEMON_NODE_FLAGS, MAIN], { env: { ...process.env, AIHUB_HOME: home }, stdio: ['ignore', 'pipe', 'inherit'] });
     const exited = new Promise<void>((r) => child.on('exit', () => r()));
     try {
       let out = '';
@@ -205,7 +206,7 @@ test(`kill -9 of a real aihubd process ingesting a spool ×${TRIALS}: same oracl
     const ref = await daemonRefMs();
     refs.push(ref);
     const { home, spoolFile } = prepSpoolHome();
-    const run = await runAndKill([MAIN], { AIHUB_HOME: home }, 'aihubd ready', killDelay(ref));
+    const run = await runAndKill([...DAEMON_NODE_FLAGS, MAIN], { AIHUB_HOME: home }, 'aihubd ready', killDelay(ref));
     const off = verifySpoolDb(home, spoolFile, trial, 0);
     if (!run.finished && off > 0 && off < SPOOL.length) midWork++;
     else if (off === 0) early++; else late++;

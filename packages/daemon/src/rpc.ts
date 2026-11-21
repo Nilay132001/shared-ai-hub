@@ -5,16 +5,42 @@
 // path, so a stale socket left by a crash is replaced atomically (never unlinked) and no client ever sees a 0755 socket.
 // Known leftover: a crash between listen() and rename() leaves one `aihubd.<pid>.<ms>.sock` in run/ (never removed,
 // no-deletion rule); it is inert.
+// v6/v7: every handler gets `ctx` (RpcContext) with the peer's kernel-reported credentials (peercred.ts), read once per
+// connection at accept and kept, frozen, in that connection's ConnState; a request can never supply or override it.
 import { chmodSync, mkdirSync, renameSync } from 'node:fs';
 import { createServer } from 'node:net';
 import type { Server, Socket } from 'node:net';
 import { join } from 'node:path';
+import type { PeerCred, PeerReader } from './peercred.ts';
 
 export const RPC_VERSION = 1;
 export const MAX_REQUEST_BYTES = 1024 * 1024;
-export type RpcErrorCode = 'bad-request' | 'unknown-method' | 'too-large' | 'internal' | 'unavailable';
+export type RpcErrorCode = 'bad-request' | 'unknown-method' | 'too-large' | 'internal' | 'unavailable' | 'unauthenticated';
 export type RpcId = number | string | null;
-export type RpcHandler = (params: Record<string, unknown>) => unknown | Promise<unknown>;
+/** Per-connection context, built by the daemon from the socket at accept time (v6). A request cannot set or change it:
+ *  handleLine reads only v, id, method and params from the request, and the context object is frozen. */
+export interface RpcContext { readonly peer: Readonly<PeerCred> | null; readonly connectionId: number }
+export type RpcHandler = (params: Record<string, unknown>, ctx: RpcContext) => unknown | Promise<unknown>;
+export const NO_PEER_CONTEXT: RpcContext = Object.freeze({ peer: null, connectionId: 0 });
+
+let connectionCounter = 0;
+
+/** The peer's credentials for this connection, read once at accept; null if unavailable (never throws).
+ *  The fd comes from Node's private `socket._handle.fd` (R11). If a Node change breaks it, the reader gets -1 and
+ *  returns null; the startup self-test (requirePeerIdentity) then refuses the start, so this fails closed. */
+export function contextFor(sock: Socket, reader: PeerReader | null): RpcContext {
+  let peer: PeerCred | null = null;
+  try {
+    const fd = (sock as unknown as { _handle?: { fd?: number } })._handle?.fd ?? -1;
+    peer = reader ? reader(fd) : null;
+  } catch { peer = null; }
+  return Object.freeze({
+    peer: peer ? Object.freeze({ ...peer, groups: Object.freeze([...peer.groups]) as number[], auditToken: Object.freeze([...peer.auditToken]) as number[] }) : null,
+    connectionId: ++connectionCounter,
+  });
+}
+
+export interface ListenHooks { onContext?: (ctx: RpcContext) => void }
 
 export class RpcError extends Error {
   code: RpcErrorCode;
@@ -25,7 +51,7 @@ export function errorResponse(id: RpcId, code: RpcErrorCode, message: string): s
   return JSON.stringify({ v: RPC_VERSION, id, error: { code, message } }) + '\n';
 }
 
-export async function handleLine(line: string, handlers: Record<string, RpcHandler>): Promise<string> {
+export async function handleLine(line: string, handlers: Record<string, RpcHandler>, ctx: RpcContext = NO_PEER_CONTEXT): Promise<string> {
   let req: unknown;
   try { req = JSON.parse(line); } catch { return errorResponse(null, 'bad-request', 'request is not JSON'); }
   if (req === null || typeof req !== 'object' || Array.isArray(req)) return errorResponse(null, 'bad-request', 'request must be an object');
@@ -39,7 +65,7 @@ export async function handleLine(line: string, handlers: Record<string, RpcHandl
   const h = Object.hasOwn(handlers, r.method) ? handlers[r.method] : undefined;
   if (!h) return errorResponse(id, 'unknown-method', `unknown method ${r.method}`);
   try {
-    const result = await h(params as Record<string, unknown>);
+    const result = await h(params as Record<string, unknown>, ctx);
     return JSON.stringify({ v: RPC_VERSION, id, result }) + '\n';
   } catch (e) {
     if (e instanceof RpcError) return errorResponse(id, e.code, e.message);
@@ -47,7 +73,8 @@ export async function handleLine(line: string, handlers: Record<string, RpcHandl
   }
 }
 
-interface ConnState { inFlight: number; draining: boolean; begin: () => void; settled: () => void }
+/** Per-connection state; `ctx` is built once at accept (contextFor) and frozen. */
+interface ConnState { ctx: RpcContext; inFlight: number; draining: boolean; begin: () => void; settled: () => void }
 
 function serveConnection(sock: Socket, handlers: Record<string, RpcHandler>, st: ConnState): void {
   let buf = '';
@@ -78,7 +105,7 @@ function serveConnection(sock: Socket, handlers: Record<string, RpcHandler>, st:
       if (line.trim() === '') continue;
       st.inFlight++;
       st.begin();
-      chain = chain.then(async () => { if (!sock.destroyed) sock.write(await handleLine(line, handlers)); })
+      chain = chain.then(async () => { if (!sock.destroyed) sock.write(await handleLine(line, handlers, st.ctx)); })
         .finally(() => {
           st.settled();
           if (--st.inFlight === 0 && st.draining && !sock.destroyed) sock.end();
@@ -99,7 +126,8 @@ export interface RpcServer {
 export const RPC_CLOSE_GRACE_MS = 500;
 export const RPC_HANDLER_WAIT_MS = 5000;
 
-export async function listenRpc(socketPath: string, runDir: string, handlers: Record<string, RpcHandler>): Promise<RpcServer> {
+export async function listenRpc(socketPath: string, runDir: string, handlers: Record<string, RpcHandler>,
+  reader: PeerReader | null = null, hooks: ListenHooks = {}): Promise<RpcServer> {
   mkdirSync(runDir, { recursive: true, mode: 0o700 });
   chmodSync(runDir, 0o700);
   const tmp = join(runDir, `aihubd.${process.pid}.${Date.now()}.sock`);
@@ -111,7 +139,9 @@ export async function listenRpc(socketPath: string, runDir: string, handlers: Re
   const begin = () => { running++; };
   const settled = () => { if (--running === 0 && idleWaiter) idleWaiter(); };
   const server = createServer((s) => {
-    const st: ConnState = { inFlight: 0, draining: false, begin, settled };
+    const ctx = contextFor(s, reader);
+    try { hooks.onContext?.(ctx); } catch { /* a hook can never break a connection */ }
+    const st: ConnState = { ctx, inFlight: 0, draining: false, begin, settled };
     conns.set(s, st);
     s.on('close', () => conns.delete(s));
     serveConnection(s, handlers, st);
