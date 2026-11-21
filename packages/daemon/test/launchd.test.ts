@@ -209,3 +209,44 @@ test('M1: a symlink to the fake real LaunchAgents dir counts as the real domain'
   assert.equal(r.done, true);
   assert.equal(calls[0][1], 'bootstrap');
 });
+
+test('review m3: an approved target that is a parent or child of a home\'s Library/LaunchAgents (but not equal) is refused; nothing written or run', () => {
+  const homeB = tempHome();
+  for (const over of [
+    (o: AgentOptions) => join(o.userHome, 'Library'),
+    (o: AgentOptions) => join(o.userHome, 'Library', 'LaunchAgents', 'x'),
+    () => join(homeB, 'LIBRARY'),
+    () => join(homeB, 'Library', 'LaunchAgents', 'sub', 'deeper'),
+  ]) {
+    const { o, calls } = opts({ approve: true, extraUserHomes: [homeB] });
+    const dir = over(o);
+    const r = installAgent({ ...o, launchAgentsDir: dir });
+    assert.equal(r.done, false, dir);
+    assert.match(r.message, /overlaps .*Library\/LaunchAgents.*refused/);
+    assert.equal(existsSync(join(dir, `${LAUNCHD_LABEL}.plist`)), false);
+    assert.equal(existsSync(r.appDir), false, 'no installed copy either');
+    const u = uninstallAgent({ ...o, launchAgentsDir: dir });
+    assert.equal(u.done, false);
+    assert.match(u.message, /refused/);
+    assert.deepEqual(calls, []);
+    assert.equal(installAgent({ ...o, approve: false, launchAgentsDir: dir }).done, false, 'dry run still allowed');
+  }
+  const { o } = opts({ approve: true });
+  assert.equal(installAgent({ ...o, launchAgentsDir: join(tempHome(), 'Library', 'LaunchAgents') }).done, true, 'an unrelated temp dir is fine');
+});
+
+test('review m3: a real-domain --approve is refused when the process home differs from the account home (faked $HOME)', () => {
+  const { o, calls } = opts({ approve: true });
+  const r = installAgent({ ...o, homes: { process: o.userHome, account: tempHome() } });
+  assert.equal(r.done, false);
+  assert.match(r.message, /home .* differs from the account home .*refused/);
+  assert.deepEqual(calls, []);
+  assert.equal(existsSync(r.plistPath), false);
+  const u = uninstallAgent({ ...o, homes: { process: o.userHome, account: tempHome() } });
+  assert.equal(u.done, false);
+  assert.deepEqual(calls, []);
+  const ok = installAgent({ ...o, homes: { process: o.userHome, account: o.userHome } });
+  assert.equal(ok.done, true, 'equal homes: allowed');
+  const notReal = installAgent({ ...o, launchAgentsDir: join(tempHome(), 'agents'), homes: { process: o.userHome, account: tempHome() } });
+  assert.equal(notReal.done, true, 'a non-real target is not affected');
+});

@@ -34,7 +34,9 @@ export interface DaemonComponent {
   start(): void | Promise<void>;
   stop(): void | Promise<void>;
   status(): Record<string, unknown>;
-  /** RPC methods this component serves, each named `<name>.<verb>` (e.g. `snapshots.create`). */
+  /** RPC methods this component serves, each named `<name>.<verb>` (e.g. `snapshots.create`). On stop the daemon waits
+   *  up to RPC_HANDLER_WAIT_MS for running handlers, then stops components anyway: handlers still running 5 s after stop
+   *  begins may find their component stopped (review m5), so write handlers must tolerate that. */
   rpc?: Record<string, RpcHandler>;
 }
 

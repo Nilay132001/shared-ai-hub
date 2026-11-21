@@ -5228,6 +5228,8 @@ go like the install itself.
 - [ ] Reconciler: stub records on the next tick, offsets advance, idle/interrupted marking; real roots refused for
   `normal` adapters; `lab-only` adapters read lab-cwd sessions only.
 - [ ] launchd: plist lints; install/uninstall only into a temp LaunchAgents dir; real install not done (STOP).
+- [ ] Strict latency (quiet machine, review m2): `AIHUB_STRICT_LATENCY=1 node --test --test-concurrency=1
+  packages/daemon/test/daemon-ingest.test.ts packages/daemon/test/daemon.test.ts` green.
 - [ ] Write `docs/m3-report.md` (what was built, test counts, crash numbers and runtime, not-run items, open items) and
   commit it: `git add docs/m3-report.md && git commit -m "docs: M3 report"` (message ends with the Co-Authored-By line).
 
@@ -5504,3 +5506,14 @@ here in one place:
 | G3 (Minor) unchecked getsockopt lengths | fixed | `readSockopt` requires the full struct length; test with a fake truncating getsockopt |
 | G4 (Minor) operator visibility | documented | Task 3.7 Step 9 runbook note; `aihub doctor` follow-up |
 | Review note: keep the daemon free of third-party code | done | Global Constraints |
+
+**As implemented (S3 review m1).** The RPC code on the branch differs from the code blocks above in four places; the
+code blocks are not rewritten, this note is authoritative where they disagree:
+- `listenRpc(socketPath, runDir, handlers, reader?, hooks?)` returns `Promise<RpcServer>` (`{server, close(graceMs?,
+  handlerWaitMs?)}`), not a bare `Server`.
+- Each connection has a `ConnState`; the frozen per-connection `ctx` (from `contextFor`) lives in it and is passed to
+  `handleLine` for every request on that connection.
+- `daemon.stop()` calls `RpcServer.close()` (stop accepting, drain in-flight requests, end idle connections), not
+  `server.close()`.
+- `main.ts` resolves disk thresholds before the lock (a bad value is a configuration error, never a counted crash),
+  then checks `node:ffi`, then starts the daemon.

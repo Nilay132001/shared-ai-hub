@@ -9,6 +9,7 @@
 // give the same directory (idempotent). Nothing is ever deleted: uninstall moves the plist into <hub>/backups/launchd/
 // and leaves installed copies in place. "Real domain" is decided on canonical, case-folded paths (fails closed).
 import { createHash } from 'node:crypto';
+import { homedir, userInfo } from 'node:os';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ulid } from '../../core/src/ids.ts';
@@ -66,6 +67,9 @@ export interface AgentOptions {
   exec: Exec;
   nodePath: string;
   sourceRoot: string;          // the checkout containing packages/core/src and packages/daemon/src
+  /** Process home vs account home (default os.homedir() / userInfo().homedir). A real-domain --approve is refused when
+   *  they differ (a faked $HOME), review m3. Injectable for tests only. */
+  homes?: { process: string; account: string };
 }
 export interface AgentResult { done: boolean; plistPath: string; appDir: string; actions: string[]; message: string }
 
@@ -103,22 +107,43 @@ function materialise(sourceRoot: string, files: string[], appDir: string): void 
 
 /** `realDomain` is true when the target is `<home>/Library/LaunchAgents` of ANY user home. If any path cannot be
  *  canonicalised the domain is undetermined: callers refuse (no write, no exec) instead of guessing either way. */
-const target = (o: { userHome: string; extraUserHomes?: string[]; launchAgentsDir?: string }) => {
+/*  Review m3: `overlap` names a home's Library/LaunchAgents that the target is a parent or child of without being equal
+ *  to it (e.g. ~/Library, ~/Library/LaunchAgents/x); an approved run is refused for it. `homeMismatch` is set when the
+ *  process home and the account home differ (faked $HOME); an approved real-domain run is refused for it. */
+const isUnder = (p: string, root: string) => p.startsWith(root.endsWith('/') ? root : `${root}/`);
+const target = (o: { userHome: string; extraUserHomes?: string[]; launchAgentsDir?: string; homes?: { process: string; account: string } }) => {
   const homes = [o.userHome, ...(o.extraUserHomes ?? [])];
   const real = join(o.userHome, 'Library', 'LaunchAgents');
   const dir = o.launchAgentsDir ?? real;
   let realDomain = false;
   let determined = true;
+  let overlap: string | null = null;
+  let homeMismatch: string | null = null;
   try {
     const d = canonicalPath(dir).toLowerCase();
-    for (const h of homes) if (canonicalPath(join(h, 'Library', 'LaunchAgents')).toLowerCase() === d) realDomain = true;
+    for (const h of homes) {
+      const la = canonicalPath(join(h, 'Library', 'LaunchAgents')).toLowerCase();
+      if (la === d) realDomain = true;
+      else if (isUnder(d, la) || isUnder(la, d)) overlap ??= join(h, 'Library', 'LaunchAgents');
+    }
+    const hs = o.homes ?? { process: homedir(), account: userInfo().homedir };
+    if (canonicalPath(hs.process).toLowerCase() !== canonicalPath(hs.account).toLowerCase()) {
+      homeMismatch = `home ${hs.process} differs from the account home ${hs.account}`;
+    }
   } catch { determined = false; }
-  return { dir, plistPath: join(dir, `${LAUNCHD_LABEL}.plist`), realDomain, determined };
+  return { dir, plistPath: join(dir, `${LAUNCHD_LABEL}.plist`), realDomain, determined, overlap, homeMismatch };
 };
 const undeterminedMessage = (dir: string) => `cannot determine whether ${dir} is ~/Library/LaunchAgents; refused`;
+/** Why an approved run must be refused (review m3), or null. */
+const approvedRefusal = (t: ReturnType<typeof target>): string | null => {
+  if (t.overlap) return `${t.dir} overlaps ${t.overlap} without being equal to it; refused`;
+  if (t.realDomain && t.homeMismatch) return `${t.homeMismatch}; refused for the real LaunchAgents domain`;
+  return null;
+};
 
 export function installAgent(o: AgentOptions): AgentResult {
-  const { dir, plistPath, realDomain, determined } = target(o);
+  const t = target(o);
+  const { dir, plistPath, realDomain, determined } = t;
   const { files, appDir, mainPath } = installedCopy(o.sourceRoot, o.hubHome);
   const plist = renderPlist({ nodePath: o.nodePath, mainPath, hubHome: o.hubHome });
   const actions = [`copy ${files.length} files from ${o.sourceRoot} -> ${appDir}`, `write ${plistPath}`];
@@ -127,6 +152,8 @@ export function installAgent(o: AgentOptions): AgentResult {
   const res = (done: boolean, message: string): AgentResult => ({ done, plistPath, appDir, actions, message });
   if (!o.approve) return res(false, 'dry run: nothing written; re-run with --approve after review');
   if (!determined) return res(false, undeterminedMessage(dir));
+  const refusal = approvedRefusal(t);
+  if (refusal) return res(false, refusal);
   // Check for a conflicting plist BEFORE copying anything, so a refused install leaves no unused app dir behind.
   const existing = existsSync(plistPath);
   if (existing && readFileSync(plistPath, 'utf8') !== plist) {
@@ -153,7 +180,8 @@ export function installAgent(o: AgentOptions): AgentResult {
 }
 
 export function uninstallAgent(o: Omit<AgentOptions, 'sourceRoot' | 'nodePath'>): Omit<AgentResult, 'appDir'> {
-  const { dir, plistPath, realDomain, determined } = target(o);
+  const t = target(o);
+  const { dir, plistPath, realDomain, determined } = t;
   const backupDir = join(o.hubHome, 'backups', 'launchd');
   const backup = join(backupDir, `${LAUNCHD_LABEL}.${ulid()}.plist`);
   const actions: string[] = [];
@@ -162,6 +190,8 @@ export function uninstallAgent(o: Omit<AgentOptions, 'sourceRoot' | 'nodePath'>)
   if (!determined) {
     return { done: false, plistPath, actions: [...actions, `undetermined: ${dir} could not be resolved; an approved run would be refused`], message: o.approve ? undeterminedMessage(dir) : 'dry run: nothing changed; domain undetermined, an approved run would be refused' };
   }
+  const refusal = o.approve ? approvedRefusal(t) : null;
+  if (refusal) return { done: false, plistPath, actions, message: refusal };
   if (!existsSync(plistPath)) return { done: true, plistPath, actions: [], message: 'not installed: nothing to do' };
   if (!o.approve) return { done: false, plistPath, actions, message: 'dry run: nothing changed; re-run with --approve after review' };
   if (realDomain) o.exec('launchctl', ['bootout', `gui/${o.uid}/${LAUNCHD_LABEL}`]);   // "not loaded" is fine: the move still happens

@@ -45,6 +45,9 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
   for (const a of o.adapters) if ((a.mode ?? 'normal') === 'normal') assertStoreRootAllowed(a.storeRoot, o.storeRootOpts);   // refuse before any read
 
   const lastListAt = new Map<Adapter, number>();
+  // Failure state (failures, dropped) is in memory only: a restart forgets strikes and retries dropped sessions. Any
+  // error counts as a strike today, including SQLITE_FULL / read-only; M4 should decide whether disk-full and read-only
+  // errors are excluded from the strike count (review m6).
   const failures = new Map<string, number>();         // consecutive failures per session (reset by a success)
   const MAX_SESSION_FAILURES = 5;
   const dropped = new Map<string, number>();          // sessions given up on → their updatedAt then; retried on newer activity

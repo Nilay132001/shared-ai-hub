@@ -31,7 +31,9 @@ Plan: `docs/superpowers/plans/2026-11-13-m3-daemon-core.md` (on main at d3f740e)
   Limit: kill -9 keeps the OS page cache, so this proves atomicity and offset consistency, not power-loss durability.
 - Wall-clock tests under load: 10/10 full Node runs pass with 54 CPU burners; crash ×20 passes under 108 burners.
   Strict latency benchmark: `AIHUB_STRICT_LATENCY=1 node --test --test-concurrency=1
-  packages/daemon/test/daemon-ingest.test.ts` (first ping 141–149 ms, max status 131–150 ms, unloaded).
+  packages/daemon/test/daemon-ingest.test.ts` (first ping 141–149 ms, max status 131–150 ms, unloaded). Acceptance
+  form (review m2): `AIHUB_STRICT_LATENCY=1 node --test --test-concurrency=1 packages/daemon/test/daemon-ingest.test.ts
+  packages/daemon/test/daemon.test.ts`.
 
 ## Changes beyond the plan text (all reviewed)
 
