@@ -1,0 +1,17 @@
+{
+  "cwd": "/Users/fake/dev/lab-repo",
+  "effort": {
+    "level": "fake-level"
+  },
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "fake-permission_mode",
+  "prompt_id": "fake-prompt_id",
+  "session_id": "0199a1b2-0000-7000-8000-00000000c1a0",
+  "tool_input": {
+    "command": "git status",
+    "description": "fake-description"
+  },
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_fake_PreToolUse_Bash",
+  "transcript_path": "/Users/fake/transcripts/0199a1b2-0000-7000-8000-00000000c1a0.jsonl"
+}

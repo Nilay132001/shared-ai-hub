@@ -1,0 +1,19 @@
+{
+  "cwd": "/Users/fake/dev/lab-repo",
+  "effort": {
+    "level": "fake-level"
+  },
+  "hook_event_name": "PreToolUse",
+  "permission_mode": "fake-permission_mode",
+  "prompt_id": "fake-prompt_id",
+  "session_id": "0199a1b2-0000-7000-8000-00000000c1a0",
+  "tool_input": {
+    "file_path": "/Users/fake/dev/lab-repo/src/app.ts",
+    "new_string": "fake-new_string",
+    "old_string": "fake-old_string",
+    "replace_all": false
+  },
+  "tool_name": "Edit",
+  "tool_use_id": "toolu_fake_PreToolUse_Edit",
+  "transcript_path": "/Users/fake/transcripts/0199a1b2-0000-7000-8000-00000000c1a0.jsonl"
+}

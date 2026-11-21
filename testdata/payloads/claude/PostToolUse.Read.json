@@ -1,0 +1,27 @@
+{
+  "cwd": "/Users/fake/dev/lab-repo",
+  "duration_ms": 1,
+  "effort": {
+    "level": "fake-level"
+  },
+  "hook_event_name": "PostToolUse",
+  "permission_mode": "fake-permission_mode",
+  "prompt_id": "fake-prompt_id",
+  "session_id": "0199a1b2-0000-7000-8000-00000000c1a0",
+  "tool_input": {
+    "file_path": "/Users/fake/dev/lab-repo/src/app.ts"
+  },
+  "tool_name": "Read",
+  "tool_response": {
+    "file": {
+      "content": "fake-content",
+      "filePath": "/Users/fake/dev/lab-repo/src/app.ts",
+      "numLines": 1,
+      "startLine": 1,
+      "totalLines": 1
+    },
+    "type": "fake-type"
+  },
+  "tool_use_id": "toolu_fake_PostToolUse_Read",
+  "transcript_path": "/Users/fake/transcripts/0199a1b2-0000-7000-8000-00000000c1a0.jsonl"
+}

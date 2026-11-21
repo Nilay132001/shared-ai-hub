@@ -1,0 +1,23 @@
+{
+  "attachments": [],
+  "composer_mode": "fake-composer_mode",
+  "conversation_id": "0199a1b2-0000-7000-8000-0000000c0503",
+  "cursor_version": "fake-cursor_version",
+  "generation_id": "fake-generation_id",
+  "hook_event_name": "beforeSubmitPrompt",
+  "model": "fake-model",
+  "model_id": "fake-model_id",
+  "model_params": [
+    {
+      "id": "fake-id",
+      "value": "fake-value"
+    }
+  ],
+  "prompt": "fake prompt",
+  "session_id": "0199a1b2-0000-7000-8000-0000000c0503",
+  "transcript_path": null,
+  "user_email": "user@example.invalid",
+  "workspace_roots": [
+    "/Users/fake/dev/lab-repo"
+  ]
+}

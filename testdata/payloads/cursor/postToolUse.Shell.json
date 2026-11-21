@@ -1,0 +1,23 @@
+{
+  "conversation_id": "0199a1b2-0000-7000-8000-0000000c0503",
+  "cursor_version": "fake-cursor_version",
+  "cwd": "/Users/fake/dev/lab-repo",
+  "duration": 1,
+  "generation_id": "fake-generation_id",
+  "hook_event_name": "postToolUse",
+  "model": "fake-model",
+  "session_id": "0199a1b2-0000-7000-8000-0000000c0503",
+  "tool_input": {
+    "command": "git status",
+    "cwd": "/Users/fake/dev/lab-repo",
+    "timeout": 1
+  },
+  "tool_name": "Shell",
+  "tool_output": "fake-tool_output",
+  "tool_use_id": "toolu_fake_postToolUse_Shell",
+  "transcript_path": null,
+  "user_email": "user@example.invalid",
+  "workspace_roots": [
+    "/Users/fake/dev/lab-repo"
+  ]
+}

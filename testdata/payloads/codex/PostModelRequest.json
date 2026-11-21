@@ -1,0 +1,18 @@
+{
+  "cwd": "/Users/fake/dev/lab-repo",
+  "error": "fake-error",
+  "hook_event_name": "PostModelRequest",
+  "model": "fake-model",
+  "session_id": "0199a1b2-0000-7000-8000-00000000c0de",
+  "status": "fake-status",
+  "token_usage": {
+    "cache_write_input_tokens": 1,
+    "cached_input_tokens": 1,
+    "input_tokens": 1,
+    "output_tokens": 1,
+    "reasoning_output_tokens": 1,
+    "total_tokens": 1
+  },
+  "transcript_path": "/Users/fake/transcripts/0199a1b2-0000-7000-8000-00000000c0de.jsonl",
+  "turn_id": "fake-turn_id"
+}
