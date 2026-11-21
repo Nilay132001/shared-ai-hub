@@ -169,10 +169,12 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     server = await listenRpc(paths.socket, paths.run, handlers, peerReader, { onContext });
     if (opts.requirePeerIdentity) {
       type Me = { peer?: { pid?: number; uid?: number } | null } | null;
+      const before = anonymousConnections;
       const me = await (rpcCall(paths.socket, 'whoami', {}, 2000) as Promise<Me>).catch((): Me => null);
       selfTest = me?.peer?.pid === process.pid && me.peer.uid === process.getuid!() ? 'ok' : 'failed';
-      anonymousConnections = 0;                       // the self-test connection itself is not a caller
-      anonymousLogged = false;
+      // The self-test connection itself is not a caller: drop only its own count (if it was anonymous), so connections
+      // from real clients that raced in meanwhile stay counted.
+      if (me !== null && me.peer == null && anonymousConnections > before) anonymousConnections--;
       if (selfTest !== 'ok') throw new IdentityUnavailableError('peer-credential self-test failed: the daemon could not identify its own test connection');
     }
     planned = opts.components?.({ paths, log, now }) ?? [];

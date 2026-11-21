@@ -9,7 +9,7 @@ import { rpcCall } from '../src/client.ts';
 import { daemonPaths } from '../src/daemon-paths.ts';
 import { IdentityUnavailableError, startDaemon } from '../src/daemon.ts';
 import type { DaemonComponent } from '../src/daemon.ts';
-import { DAEMON_NODE_FLAGS, loadPeerReader, readSockopt } from '../src/peercred.ts';
+import { DAEMON_NODE_FLAGS, loadPeerReader, makePeerReader, readSockopt } from '../src/peercred.ts';
 import type { PeerCred } from '../src/peercred.ts';
 import { handleLine } from '../src/rpc.ts';
 import type { RpcContext } from '../src/rpc.ts';
@@ -227,4 +227,19 @@ test('G3: a getsockopt result shorter than the struct (silent kernel truncation)
   assert.equal(readSockopt(fake(16), 3, 6, 32), null, 'audit token truncated');
   assert.ok(readSockopt(fake(32), 3, 6, 32), 'full length accepted');
   assert.equal(readSockopt(() => -1, 3, 6, 32), null, 'rc != 0');
+});
+
+test('G2: the three kernel views must agree: token euid ≠ xucred uid → null; token pid ≠ LOCAL_PEERPID → null', () => {
+  const fake = (tokenUid: number, credUid: number, tokenPid: number, peerPid: number) =>
+    (_fd: unknown, _l: unknown, opt: unknown, buf: unknown, len: unknown) => {
+      const b = buf as Buffer;
+      if (opt === 6) { b.writeUInt32LE(tokenUid, 4); b.writeUInt32LE(20, 8); b.writeUInt32LE(tokenPid, 20); b.writeUInt32LE(9, 28); }
+      if (opt === 1) { b.writeUInt32LE(0, 0); b.writeUInt32LE(credUid, 4); b.writeInt16LE(1, 8); b.writeUInt32LE(20, 12); }
+      if (opt === 2) b.writeInt32LE(peerPid, 0);
+      (len as Buffer).writeUInt32LE(b.length);
+      return 0;
+    };
+  assert.equal(makePeerReader(fake(501, 501, 4000, 4000))(3)?.identity, '4000@v9', 'agreeing views accepted');
+  assert.equal(makePeerReader(fake(0, 501, 4000, 4000))(3), null, 'euid mismatch');
+  assert.equal(makePeerReader(fake(501, 501, 4000, 4001))(3), null, 'pid mismatch');
 });

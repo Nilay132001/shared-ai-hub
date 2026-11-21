@@ -60,6 +60,11 @@ export function loadPeerReader(): PeerReader | null {
     return null;
   }
   if (typeof getsockopt !== 'function') return null;
+  return makePeerReader(getsockopt);
+}
+
+/** The reader over a given getsockopt (the real one from libSystem, or a fake in tests). */
+export function makePeerReader(getsockopt: (...args: unknown[]) => number): PeerReader {
   return (fd: number): PeerCred | null => {
     if (!Number.isInteger(fd) || fd < 0) return null;
     const token = readSockopt(getsockopt, fd, LOCAL_PEERTOKEN, TOKEN_SIZE);

@@ -25,7 +25,9 @@ export const NO_PEER_CONTEXT: RpcContext = Object.freeze({ peer: null, connectio
 
 let connectionCounter = 0;
 
-/** The peer's credentials for this connection, read once at accept; null if unavailable (never throws). */
+/** The peer's credentials for this connection, read once at accept; null if unavailable (never throws).
+ *  The fd comes from Node's private `socket._handle.fd` (R11). If a Node change breaks it, the reader gets -1 and
+ *  returns null; the startup self-test (requirePeerIdentity) then refuses the start, so this fails closed. */
 export function contextFor(sock: Socket, reader: PeerReader | null): RpcContext {
   let peer: PeerCred | null = null;
   try {
