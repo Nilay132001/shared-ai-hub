@@ -276,7 +276,22 @@ public enum Stale {
                     add(w); k += 1
                 }
             case "cp", "mv", "install", "ln":
-                if let t = rest.firstIndex(of: "-t").map({ $0 + 1 }), t < rest.count { add(rest[t]) } else if positional.count >= 2 { add(positional.last!) }
+                var dest: String?, srcs: [String] = []
+                if let t = rest.firstIndex(of: "-t").map({ $0 + 1 }), t < rest.count {
+                    dest = rest[t]; srcs = positional.filter { $0 != rest[t] }
+                } else if positional.count >= 2 { dest = positional.last; srcs = Array(positional.dropLast()) }
+                guard let d = dest else { break }
+                // a directory destination receives `<dir>/<basename src>` for each source (review S2 C1)
+                let literal = !(d.contains("$") || d.contains("*") || d.contains("?") || d.contains("`"))
+                let e = PathClass.expandTilde(d, home: home)
+                if literal && !(cwd == Guard.unknownCwd && !e.hasPrefix("/")) && FS.isDirectory(PathClass.normalize(e, cwd: cwd)) {
+                    if srcs.isEmpty { unnamed = true }
+                    let base = d.hasSuffix("/") ? String(d.dropLast()) : d
+                    for s in srcs {
+                        let name = PathClass.basename(s.hasSuffix("/") ? String(s.dropLast()) : s)
+                        if name.isEmpty || name == "." || name == ".." { unnamed = true } else { add(base + "/" + name) }
+                    }
+                } else { add(d) }
             case "truncate":
                 var k = 0
                 while k < rest.count { if rest[k] == "-s" { k += 2; continue }; if !rest[k].hasPrefix("-") { add(rest[k]) }; k += 1 }

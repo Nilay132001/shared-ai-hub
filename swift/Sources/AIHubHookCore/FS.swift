@@ -24,9 +24,12 @@ public enum FS {
 
     public static func exists(_ path: String) -> Bool { access(path, F_OK) == 0 }
 
-    public static func fileSize(_ path: String) -> Int? {
+    /// Size of a regular file (following symlinks); nil for anything else, directories included (review S2 M3).
+    public static func fileSize(_ path: String) -> Int? { fileStat(path)?.size }
+
+    public static func isDirectory(_ path: String) -> Bool {
         var st = stat()
-        return stat(path, &st) == 0 ? Int(st.st_size) : nil
+        return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR
     }
 
     /// Size and modification time (ns since the epoch) of a regular file, following symlinks; nil otherwise.

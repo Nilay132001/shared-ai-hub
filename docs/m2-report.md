@@ -28,7 +28,7 @@ Status: implemented and tested locally. Gated or unavailable items are listed un
 | TS and Swift vectors agree | pass | `VectorTests`, `SpoolTests`, TS vector tests |
 | Typecheck green | **not run** | `node_modules` absent |
 | Redaction coverage test green | pass | included in the Node run |
-| Six decisions implemented | pass | policy, guard, stale, runner, edit gate, taint tests |
+| Six decisions implemented | pass after review fix | policy, guard, stale, runner, edit gate, taint tests. Independent review finding C1 (a shell write into a directory cloned the whole directory tree, secret files included) was found and fixed: only regular files are cloned or hashed, and `cp`/`mv`/`install`/`ln` into a directory target the files written inside it. Tests: `DirectoryTargetTests` |
 | Cursor listed as BLOCKED | pass | below; `cursorIsBlockedAndAllowed` |
 | Companion untouched, no app config changed | pass | Step 3 outputs above; no step touched `~/.claude`, `~/.codex`, `~/.cursor` |
 
@@ -37,8 +37,10 @@ Status: implemented and tested locally. Gated or unavailable items are listed un
 This run used `--quick`, so the 50 MB stale-hash and the 100 MB and 1 GB clone cells were skipped. The plan's full run is still open.
 
 Cells over 50 ms p99 (2):
-- guard decide: 4 KB of distinct words, warm, concurrency 10: p99 57.391 ms. Fallback: deny (fail closed for deny/risky classes) and log.
-- guard decide: 4 KB of distinct words, warm, concurrency 50: p99 72.299 ms. Fallback: deny (fail closed for deny/risky classes) and log.
+- guard decide: 4 KB of distinct words, warm, concurrency 10: p99 57.391 ms.
+- guard decide: 4 KB of distinct words, warm, concurrency 50: p99 72.299 ms.
+
+Fallback: none in the hook. The hook has no deadline or timeout logic; what happens past the budget depends on each app's hook timeout, which is unmeasured until 2.9L (risk 20). It must not be read as fail-closed. Both cells need Nilay's sign-off on that basis.
 
 An earlier smoke run (n = 100) also showed `claude SessionStart` cold at concurrency 1 at p99 71.6 ms. That cell was not over 50 ms in the n = 1000 run, so cold start is noisy on this machine (risk 7).
 
@@ -49,7 +51,7 @@ Not run:
 
 ## Decisions as implemented
 
-Decisions 1 to 6 and the agent-identity amendment are implemented as written in the plan: risky commands denied by default; edit gate built with enforcement off; stale-file check with a recorded view and the `staleCheck` switch; production tools flagged and tainted, never denied; spool privacy (no command text, shape keys only from an allow-list); packet files <= 64 KB with a 16 KB default briefing; every spool line carries `agent {pid, startMs}`.
+Decisions 1 to 6 and the agent-identity amendment are implemented as written in the plan, with the review fix for C1 (see the acceptance table): risky commands denied by default; edit gate built with enforcement off; stale-file check with a recorded view and the `staleCheck` switch; production tools flagged and tainted, never denied; spool privacy (no command text, shape keys only from an allow-list); packet files <= 64 KB with a 16 KB default briefing; every spool line carries `agent {pid, startMs}`.
 
 ## BLOCKED (Cursor, M0 Cursor phases not run)
 
@@ -66,6 +68,12 @@ Cursor decisions and denies; the Cursor packet path; Cursor hook command lines (
 
 - The Task Z benchmark was run with `--quick` at the coordinator's instruction, not the full `--n 1000` run in the plan.
 - Within Task 2.8, the new `types.test.ts` already passed before `types.ts` changed, so only the Swift side showed the expected failure.
+
+## Open items from the independent review (follow-ups, not fixed here)
+
+- M1: a command name held in a shell variable (`g=git; $g push origin main`) is allowed; add an `expectedMiss` corpus row and a risk entry.
+- M2: a production-tool command that is denied for another reason leaves no `production-tool:*` flag or taint marker; document it or flag deny lines too (M5 must not rely on hook flags alone).
+- M4: the report's Node count (462) is not M2-specific; the plan's scratch figure was 329. State the M2-owned count before sign-off.
 
 ## Unresolved risks
 

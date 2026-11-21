@@ -27,6 +27,12 @@ public enum Clone {
             let real = FS.realpath(lexical)
             let path = real ?? lexical
             let secret = PathClass.isSecret(lexical, patterns: secretPatterns) || PathClass.isSecret(path, patterns: secretPatterns)
+            if real != nil, FS.fileSize(path) == nil {
+                // exists but is not a regular file (a directory, FIFO, device): never cloned; clonefile(2) would copy a whole
+                // directory tree, secret files included (review S2 C1)
+                entries.append(CloneEntry(path: secret ? Privacy.secretRef(path) : path, clone: nil, size: nil, secret: secret, absent: false, skipped: "not-regular"))
+                continue
+            }
             guard real != nil, let size = FS.fileSize(path) else {
                 entries.append(CloneEntry(path: secret ? Privacy.secretRef(path) : path, clone: nil, size: nil, secret: secret, absent: true, skipped: nil))
                 continue
