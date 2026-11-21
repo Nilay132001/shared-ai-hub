@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { installAgent, installedCopy, LAUNCHD_LABEL, renderPlist, uninstallAgent } from '../src/launchd.ts';
 import type { AgentOptions } from '../src/launchd.ts';
 import { rpcCall } from '../src/client.ts';
+import { DAEMON_NODE_FLAGS } from '../src/peercred.ts';
 import { tempHome, waitForPing } from './helpers.ts';
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
@@ -30,6 +31,7 @@ test('renderPlist: label, program, AIHUB_HOME, AIHUB_LAUNCHD, throttle, logs; XM
   assert.match(xml, /<key>AIHUB_HOME<\/key><string>\/h<\/string>/);
   assert.match(xml, /<key>AIHUB_LAUNCHD<\/key><string>1<\/string>/);
   assert.match(xml, /<key>ThrottleInterval<\/key><integer>10<\/integer>/);
+  assert.match(xml, /<string>\/n<\/string>\s*<string>--experimental-ffi<\/string>\s*<string>--disable-warning=ExperimentalWarning<\/string>\s*<string>\/a &amp; b/, 'the daemon runs with the peer-credential flags (v6)');
   assert.match(xml, /<key>SuccessfulExit<\/key><false\/>/);
   assert.match(xml, /<string>\/h\/logs\/launchd\.err\.log<\/string>/);
   const f = join(tempHome(), 'x.plist');
@@ -75,7 +77,7 @@ test('the installed copy runs on its own: aihubd from <hub>/app answers ping', a
   const { o } = opts({ launchAgentsDir: join(tempHome(), 'LaunchAgents'), approve: true });
   const r = installAgent(o);
   const home = tempHome();
-  const child = spawn(process.execPath, [join(r.appDir, 'packages', 'daemon', 'src', 'main.ts')], { env: { ...process.env, AIHUB_HOME: home }, stdio: 'ignore' });
+  const child = spawn(process.execPath, [...DAEMON_NODE_FLAGS, join(r.appDir, 'packages', 'daemon', 'src', 'main.ts')], { env: { ...process.env, AIHUB_HOME: home }, stdio: 'ignore' });
   const exited = new Promise<number | null>((res) => child.on('exit', res));
   try {
     await waitForPing(join(home, 'run', 'aihubd.sock'));

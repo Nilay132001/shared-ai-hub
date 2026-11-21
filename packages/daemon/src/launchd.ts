@@ -13,6 +13,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, w
 import { dirname, join } from 'node:path';
 import { ulid } from '../../core/src/ids.ts';
 import { canonicalPath } from './canonical.ts';
+import { DAEMON_NODE_FLAGS } from './peercred.ts';
 
 export const LAUNCHD_LABEL = 'local.aihub.aihubd';
 
@@ -30,7 +31,7 @@ export function renderPlist(p: PlistInput): string {
   <key>ProgramArguments</key>
   <array>
     <string>${esc(p.nodePath)}</string>
-    <string>${esc(p.mainPath)}</string>
+${DAEMON_NODE_FLAGS.map((f) => `    <string>${esc(f)}</string>\n`).join('')}    <string>${esc(p.mainPath)}</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>

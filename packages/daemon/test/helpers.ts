@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { rpcCall } from '../src/client.ts';
+import { DAEMON_NODE_FLAGS } from '../src/peercred.ts';
 
 export const MAIN = fileURLToPath(new URL('../src/main.ts', import.meta.url));
 
@@ -16,7 +17,7 @@ export const tempHome = (): string => realpathSync(mkdtempSync(join(tmpdir(), 'a
 export interface Spawned { child: ChildProcess; stdout: () => string; stderr: () => string; exited: Promise<number | null> }
 
 export function spawnDaemon(home: string, extraEnv: Record<string, string> = {}, args: string[] = []): Spawned {
-  const child = spawn(process.execPath, [MAIN, ...args], { env: { ...process.env, AIHUB_HOME: home, ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [...DAEMON_NODE_FLAGS, MAIN, ...args], { env: { ...process.env, AIHUB_HOME: home, ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   let err = '';
   child.stdout!.on('data', (b) => { out += b; });

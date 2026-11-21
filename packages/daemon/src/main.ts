@@ -8,8 +8,11 @@
 // Disk thresholds: config/daemon.json `diskThresholds`, overridden by AIHUB_DISK_THRESHOLDS. They are resolved before
 // the lock and the restart guard, so a bad value is a configuration error (one stderr line naming its source, exit 0
 // under launchd / 1 by hand) and never counts as a crash.
+// v6/v7 fail closed: without `node:ffi` (DAEMON_NODE_FLAGS) or when the peer-credential self-test fails, aihubd refuses
+// to start: one stderr line, exit 1 by hand, 0 under launchd.
 import { hubHome } from '../../core/src/paths.ts';
-import { startDaemon } from './daemon.ts';
+import { IdentityUnavailableError, startDaemon } from './daemon.ts';
+import { DAEMON_NODE_FLAGS, loadPeerReader } from './peercred.ts';
 import { daemonPaths } from './daemon-paths.ts';
 import { resolveThresholds } from './disk.ts';
 import type { DiskThresholds } from './disk.ts';
@@ -31,10 +34,16 @@ try {
   process.stderr.write(`aihubd: configuration error: ${(e as Error).message}\n`);
   process.exit(underLaunchd ? 0 : 1);
 }
+// v6 fail closed: without peer credentials no caller could be identified, so the daemon does not start.
+const peerReader = loadPeerReader();
+if (!peerReader) {
+  process.stderr.write(`aihubd: configuration error: peer credentials unavailable; run node with ${DAEMON_NODE_FLAGS.join(' ')}\n`);
+  process.exit(underLaunchd ? 0 : 1);
+}
 
 try {
   const d = await startDaemon({
-    home, resetRestartGuard: reset,
+    home, resetRestartGuard: reset, peerReader, requirePeerIdentity: true,
     components: hubComponents({ thresholds }),
   });
   const shutdown = () => { void d.stop().then(() => process.exit(0)); };
@@ -49,6 +58,10 @@ try {
   if (e instanceof CrashLoopError) {
     process.stderr.write(`aihubd: ${e.message}\n`);
     process.exit(underLaunchd ? 0 : 4);
+  }
+  if (e instanceof IdentityUnavailableError) {
+    process.stderr.write(`aihubd: configuration error: ${e.message}\n`);
+    process.exit(underLaunchd ? 0 : 1);
   }
   if (e instanceof UncountedStartError) {
     process.stderr.write(`aihubd: start failed and could not be counted (not respawning under launchd): ${e.message}\n`);

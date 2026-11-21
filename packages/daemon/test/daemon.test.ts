@@ -125,13 +125,16 @@ test('a configuration error under launchd exits 0 (no respawn loop); without lau
 
 const fake = (name: string, rpc: DaemonComponent['rpc'], start: () => Promise<void> = async () => {}): DaemonComponent =>
   ({ name, start, stop() {}, status: () => ({}), rpc });
+/** In-process daemons run without --experimental-ffi; component calls need an identity (v7), so tests inject one. */
+const fakeReader = () => ({ uid: process.getuid!(), gid: process.getgid!(), groups: [process.getgid!()], pid: process.pid, pidversion: 1,
+  auditToken: [0, process.getuid!(), process.getgid!(), 0, 0, process.pid, 0, 1], identity: `${process.pid}@v1` });
 
 test('component RPC: `<name>.<verb>` methods are served after start, `unavailable` before, `unknown-method` otherwise', async () => {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   const home = tempHome();
   const p = daemonPaths(home);
-  const starting = startDaemon({ home, components: () => [fake('demo', { 'demo.echo': (x) => ({ echo: x }) }, () => gate)] });
+  const starting = startDaemon({ home, peerReader: fakeReader, components: () => [fake('demo', { 'demo.echo': (x) => ({ echo: x }) }, () => gate)] });
   await waitForPing(p.socket);
   await assert.rejects(rpcCall(p.socket, 'demo.echo', { a: 1 }), (e: unknown) => e instanceof RpcCallError && e.code === 'unavailable');
   await assert.rejects(rpcCall(p.socket, 'demo.nope'), (e: unknown) => e instanceof RpcCallError && e.code === 'unknown-method');
@@ -229,7 +232,7 @@ test('F1: a request in flight at SIGTERM still gets its reply before the socket 
   const home = tempHome();
   const p = daemonPaths(home);
   const slow = fake('slow', { 'slow.wait': async () => { await gate; return { done: true }; } });
-  const d = await startDaemon({ home, components: () => [slow] });
+  const d = await startDaemon({ home, peerReader: fakeReader, components: () => [slow] });
   const idle = connect(p.socket);
   await new Promise<void>((r) => idle.once('connect', () => r()));
   idle.on('error', () => {});
