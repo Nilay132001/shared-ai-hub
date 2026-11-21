@@ -8,11 +8,13 @@ let package = Package(
     products: [
         .library(name: "AIHubHook", targets: ["AIHubHook"]),
         .library(name: "AIHubHookCore", targets: ["AIHubHookCore"]),
+        .executable(name: "aihub-spool-stress", targets: ["aihub-spool-stress"]),
     ],
     targets: [
         .target(name: "AIHubHook"),
         .target(name: "AIHubHookCore"),
+        .executableTarget(name: "aihub-spool-stress", dependencies: ["AIHubHookCore"]),
         .testTarget(name: "AIHubHookTests", dependencies: ["AIHubHook"]),
-        .testTarget(name: "AIHubHookCoreTests", dependencies: ["AIHubHookCore"]),
+        .testTarget(name: "AIHubHookCoreTests", dependencies: ["AIHubHookCore", "aihub-spool-stress"]),
     ]
 )

@@ -48,4 +48,8 @@ export interface HubEvent {
   flags: string[];             // e.g. 'production-tool:aws', 'tainted', 'stale-stat-only', 'clone-skipped', 'note:<code>'
                                // (full vocabulary: contracts/m2-formats.md §1, mirrored in the M2 plan)
   hook: { pid: number; durMs: number };
+  // the agent process this hook call belongs to: its nearest non-shell ancestor (contract m2-formats draft v7, requested
+  // by M10 for session binding). Process metadata only — pid and kernel start time in epoch ms — never a command line,
+  // executable path, environment or output (decision 5). null when the hook could not determine it.
+  agent: { pid: number; startMs: number } | null;
 }

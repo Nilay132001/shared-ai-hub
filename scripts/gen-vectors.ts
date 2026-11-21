@@ -122,12 +122,13 @@ function hubEventVectors() {
       worktree: wt, cwd: '/Users/fake/dev/lab-repo', tool: 'Edit', shape: ['tool_input.file_path:string', 'tool_name:string'],
       decision: 'allow', reason: null, paths: ['/Users/fake/dev/lab-repo/src/ünïcode "q".ts'],
       clone: `clones/${sessionKey('claude', 's-1')}/01ARZ3NDEKTSV4RRFFQ69G5FAV`, flags: ['stale-stat-only'], hook: { pid: 4242, durMs: 7 },
+      agent: { pid: 4100, startMs: 1_699_999_990_456 },
     },
     {
       v: 1, id: eventId('codex', 's-2', 'SessionStart', { recordId: 'ulid:01ARZ3NDEKTSV4RRFFQ69G5FAV' }) as EventId, at: 1_700_000_000_999,
       app: 'codex', session: { app: 'codex', sessionId: 's-2', transcriptPath: null }, event: 'SessionStart', worktree: null,
       cwd: '/tmp/x\ty', tool: null, shape: [], decision: 'deny', reason: 'git-push-protected', paths: [], clone: null, flags: [],
-      hook: { pid: 1, durMs: 0 },
+      hook: { pid: 1, durMs: 0 }, agent: null,
     },
   ];
   return events.map((event) => ({ event, line: encodeFrame(event) }));
