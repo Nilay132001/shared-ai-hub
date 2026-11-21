@@ -30,9 +30,13 @@
       "hook": {
         "pid": 4242,
         "durMs": 7
+      },
+      "agent": {
+        "pid": 4100,
+        "startMs": 1699999990456
       }
     },
-    "line": "{\"v\":1,\"id\":\"ac24c7c0fd4ba4af35c1f4a6e2c06f472fb1eb2e9861dc549e91398d3e270d08\",\"at\":1700000000123,\"app\":\"claude\",\"session\":{\"app\":\"claude\",\"sessionId\":\"s-1\",\"transcriptPath\":\"/Users/fake/transcripts/s-1.jsonl\"},\"event\":\"PreToolUse\",\"worktree\":\"990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad\",\"cwd\":\"/Users/fake/dev/lab-repo\",\"tool\":\"Edit\",\"shape\":[\"tool_input.file_path:string\",\"tool_name:string\"],\"decision\":\"allow\",\"reason\":null,\"paths\":[\"/Users/fake/dev/lab-repo/src/ünïcode \\\"q\\\".ts\"],\"clone\":\"clones/0a0884c0cc0310db286cf608e2dcdd0a163123104f1978dda0e6cd7e390efdd3/01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"flags\":[\"stale-stat-only\"],\"hook\":{\"pid\":4242,\"durMs\":7}}\t08269494\n"
+    "line": "{\"v\":1,\"id\":\"ac24c7c0fd4ba4af35c1f4a6e2c06f472fb1eb2e9861dc549e91398d3e270d08\",\"at\":1700000000123,\"app\":\"claude\",\"session\":{\"app\":\"claude\",\"sessionId\":\"s-1\",\"transcriptPath\":\"/Users/fake/transcripts/s-1.jsonl\"},\"event\":\"PreToolUse\",\"worktree\":\"990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad\",\"cwd\":\"/Users/fake/dev/lab-repo\",\"tool\":\"Edit\",\"shape\":[\"tool_input.file_path:string\",\"tool_name:string\"],\"decision\":\"allow\",\"reason\":null,\"paths\":[\"/Users/fake/dev/lab-repo/src/ünïcode \\\"q\\\".ts\"],\"clone\":\"clones/0a0884c0cc0310db286cf608e2dcdd0a163123104f1978dda0e6cd7e390efdd3/01ARZ3NDEKTSV4RRFFQ69G5FAV\",\"flags\":[\"stale-stat-only\"],\"hook\":{\"pid\":4242,\"durMs\":7},\"agent\":{\"pid\":4100,\"startMs\":1699999990456}}\t8401d569\n"
   },
   {
     "event": {
@@ -58,8 +62,9 @@
       "hook": {
         "pid": 1,
         "durMs": 0
-      }
+      },
+      "agent": null
     },
-    "line": "{\"v\":1,\"id\":\"e83f373b00acec6d9bb9869b34c59c2b5196f43101dc416fd5df42d1a11869db\",\"at\":1700000000999,\"app\":\"codex\",\"session\":{\"app\":\"codex\",\"sessionId\":\"s-2\",\"transcriptPath\":null},\"event\":\"SessionStart\",\"worktree\":null,\"cwd\":\"/tmp/x\\ty\",\"tool\":null,\"shape\":[],\"decision\":\"deny\",\"reason\":\"git-push-protected\",\"paths\":[],\"clone\":null,\"flags\":[],\"hook\":{\"pid\":1,\"durMs\":0}}\t84a960d4\n"
+    "line": "{\"v\":1,\"id\":\"e83f373b00acec6d9bb9869b34c59c2b5196f43101dc416fd5df42d1a11869db\",\"at\":1700000000999,\"app\":\"codex\",\"session\":{\"app\":\"codex\",\"sessionId\":\"s-2\",\"transcriptPath\":null},\"event\":\"SessionStart\",\"worktree\":null,\"cwd\":\"/tmp/x\\ty\",\"tool\":null,\"shape\":[],\"decision\":\"deny\",\"reason\":\"git-push-protected\",\"paths\":[],\"clone\":null,\"flags\":[],\"hook\":{\"pid\":1,\"durMs\":0},\"agent\":null}\t22fb8cbf\n"
   }
 ]

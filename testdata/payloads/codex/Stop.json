@@ -1,0 +1,11 @@
+{
+  "cwd": "/Users/fake/dev/lab-repo",
+  "hook_event_name": "Stop",
+  "last_assistant_message": "fake-last_assistant_message",
+  "model": "fake-model",
+  "permission_mode": "fake-permission_mode",
+  "session_id": "0199a1b2-0000-7000-8000-00000000c0de",
+  "stop_hook_active": false,
+  "transcript_path": "/Users/fake/transcripts/0199a1b2-0000-7000-8000-00000000c0de.jsonl",
+  "turn_id": "fake-turn_id"
+}

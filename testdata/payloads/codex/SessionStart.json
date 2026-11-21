@@ -1,0 +1,9 @@
+{
+  "cwd": "/Users/fake/dev/lab-repo",
+  "hook_event_name": "SessionStart",
+  "model": "fake-model",
+  "permission_mode": "fake-permission_mode",
+  "session_id": "0199a1b2-0000-7000-8000-00000000c0de",
+  "source": "fake-source",
+  "transcript_path": "/Users/fake/transcripts/0199a1b2-0000-7000-8000-00000000c0de.jsonl"
+}

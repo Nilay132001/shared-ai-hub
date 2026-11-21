@@ -1,0 +1,15 @@
+{
+  "background_tasks": [],
+  "cwd": "/Users/fake/dev/lab-repo",
+  "effort": {
+    "level": "fake-level"
+  },
+  "hook_event_name": "Stop",
+  "last_assistant_message": "fake-last_assistant_message",
+  "permission_mode": "fake-permission_mode",
+  "prompt_id": "fake-prompt_id",
+  "session_crons": [],
+  "session_id": "0199a1b2-0000-7000-8000-00000000c1a0",
+  "stop_hook_active": false,
+  "transcript_path": "/Users/fake/transcripts/0199a1b2-0000-7000-8000-00000000c1a0.jsonl"
+}

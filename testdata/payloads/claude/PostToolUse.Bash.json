@@ -1,0 +1,25 @@
+{
+  "cwd": "/Users/fake/dev/lab-repo",
+  "duration_ms": 1,
+  "effort": {
+    "level": "fake-level"
+  },
+  "hook_event_name": "PostToolUse",
+  "permission_mode": "fake-permission_mode",
+  "prompt_id": "fake-prompt_id",
+  "session_id": "0199a1b2-0000-7000-8000-00000000c1a0",
+  "tool_input": {
+    "command": "git status",
+    "description": "fake-description"
+  },
+  "tool_name": "Bash",
+  "tool_response": {
+    "interrupted": false,
+    "isImage": false,
+    "noOutputExpected": false,
+    "stderr": "fake-stderr",
+    "stdout": "fake-stdout"
+  },
+  "tool_use_id": "toolu_fake_PostToolUse_Bash",
+  "transcript_path": "/Users/fake/transcripts/0199a1b2-0000-7000-8000-00000000c1a0.jsonl"
+}

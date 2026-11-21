@@ -32,6 +32,7 @@ test('a HubEvent with provenance is constructible from the exported types', () =
   const prov: Provenance = { kind: 'recorded', source: session, recordId: 'r-1', verified: true };
   const ev: HubEvent = { v: 1, id: 'e' as EventId, at: 1, app: 'claude', session, event: 'PreToolUse',
     worktree: 'w' as WorktreeId, cwd: '/tmp/x', tool: 'Bash', shape: ['tool_name:string'],
-    decision: 'deny', reason: 'git-push-protected', paths: [], clone: null, flags: [], hook: { pid: 1, durMs: 3 } };
+    decision: 'deny', reason: 'git-push-protected', paths: [], clone: null, flags: [], hook: { pid: 1, durMs: 3 },
+    agent: { pid: 4321, startMs: 1_700_000_000_000 } };
   assert.equal(ev.session.sessionId, prov.source.sessionId);
 });

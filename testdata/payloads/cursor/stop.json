@@ -1,0 +1,26 @@
+{
+  "cache_read_tokens": 1,
+  "cache_write_tokens": 1,
+  "conversation_id": "0199a1b2-0000-7000-8000-0000000c0503",
+  "cursor_version": "fake-cursor_version",
+  "generation_id": "fake-generation_id",
+  "hook_event_name": "stop",
+  "input_tokens": 1,
+  "loop_count": 1,
+  "model": "fake-model",
+  "model_id": "fake-model_id",
+  "model_params": [
+    {
+      "id": "fake-id",
+      "value": "fake-value"
+    }
+  ],
+  "output_tokens": 1,
+  "session_id": "0199a1b2-0000-7000-8000-0000000c0503",
+  "status": "fake-status",
+  "transcript_path": "/Users/fake/transcripts/0199a1b2-0000-7000-8000-0000000c0503.jsonl",
+  "user_email": "user@example.invalid",
+  "workspace_roots": [
+    "/Users/fake/dev/lab-repo"
+  ]
+}

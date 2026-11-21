@@ -1,0 +1,8 @@
+{
+  "cwd": "/Users/fake/dev/lab-repo",
+  "hook_event_name": "PreModelRequest",
+  "model": "fake-model",
+  "session_id": "0199a1b2-0000-7000-8000-00000000c0de",
+  "transcript_path": "/Users/fake/transcripts/0199a1b2-0000-7000-8000-00000000c0de.jsonl",
+  "turn_id": "fake-turn_id"
+}
