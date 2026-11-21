@@ -81,7 +81,7 @@ Hook processes do only what must happen *before* the app continues, inside a **5
 | Guard decision from a pre-compiled policy file (no daemon call) | Full-tree snapshots |
 | Restricted-path read/command deny | Transcript ingestion, indexing, FTS |
 | Lease check (reads one small state file) | Classification, taint propagation |
-| Stale-view check for the one file being edited (hash compare, skipped above 5 MB) | Attribution, conflict reports |
+| Stale-file check for the files being edited: allowed only with a recorded read of the current version (SHA-256 ≤ 5 MB; size + mtime above) | Attribution, conflict reports |
 | Pre-edit **APFS clone** of the file(s) about to be edited (`clonefile`, O(1)) | Ledger updates, handoff packet |
 | Append one CRC-framed event line to the spool | Retention, quotas, integrity checks |
 | SessionStart: read the latest pre-built Take Over packet from disk and emit it | Building that packet |
@@ -90,8 +90,8 @@ Rules: the hook never opens SQLite, never waits on the daemon, never does networ
 daemon is down, the fast path still works from files. For shell commands classified *risky*
 (git history-rewriting, mass delete, migrations), the hook may ask the daemon for a synchronous
 snapshot with a hard 1.5 s timeout; on timeout it proceeds (or denies, per policy) and logs the gap. This is the **one named
-exception** to the 50 ms budget: it applies only to commands on the risky list and is benchmarked as its own row against 1.5 s.
-Pre-edit clones skip files matching the secret patterns of §5.1 (hash and size recorded only), so no secret content lands in
+exception** to the 50 ms budget: it applies only to commands on the risky list and is benchmarked as its own row against 1.5 s. Until the M6 snapshot engine exists, commands on the risky list are denied (policy riskyAction = deny; Nilay, 2026-11-13).
+Pre-edit clones skip files matching the secret patterns of §5.1 (only their size is recorded, never a content hash), so no secret content lands in
 `clones/`.
 
 **Benchmark and reporting rule.** The 50 ms p99 target stays. M0 measured the hook *process* baseline (Node vs compiled Swift,
@@ -108,7 +108,7 @@ total, and the target is not relaxed to make it pass.
 ## 5. Data and storage
 
 - Hub home: `~/Library/Application Support/AIHub/` — `config/`, `spool/`, `db/aihub.sqlite`, `snapshots/<repo-id>.git`,
-  `clones/` (pre-edit APFS clones), `packets/` (pre-built Take Over packets), `audit/`, `logs/`.
+  `clones/` (pre-edit APFS clones), `packets/` (pre-built Take Over packets, ≤ 64 KB each), `audit/`, `logs/`, `state/` (`leases/`, `seen/`, `verified/`, `taint/`: small per-worktree and per-session files the fast path reads and writes), `config/policy.compiled.json` (the policy cache the fast path reads; written by the daemon/CLI), `spool/events.ndjson`. Spool lines hold ids, classes, hashes, decisions, reason codes and paths, never command text, prompts, secret values or tool output. Exact formats: the M2 plan's "Formats" section.
 - Project registry: `config/projects.toml` — per repo: `access = "restricted" | "internal" | "open"`, allowed providers,
   cross-project reads (default false). Unknown repos → `restricted`.
 - Snapshot store: standalone git repository per source repo, **no alternates**; each snapshot is a parentless commit with its
@@ -121,7 +121,7 @@ total, and the target is not relaxed to make it pass.
 | Class | Files | What a restore gives you |
 |---|---|---|
 | **Protected** | Tracked and untracked, non-ignored files ≤ 50 MB inside the worktree, as of each capture point (session start, Take Over, pre-risky-command, after each agent turn, periodic). Plus pre-edit APFS clones of files an agent edit tool is about to change (Claude `Edit`/`Write`, Codex `apply_patch`, Cursor edits seen by `preToolUse`). | exact content and exec bit, as of that capture point |
-| **Excluded** | Gitignored files; `.env*`, `*.pem`, `*.key` and other secret patterns from policy — never in snapshots or pre-edit clones; a *tracked* file matching a secret pattern (e.g. `.env.example`) is "excluded but tracked": not stored by the hub, listed in the restore report with the note that git still has it; `.git` internals (refs, index, stash, hooks, config); files outside the worktree; other worktrees; Docker volumes, databases, caches, `node_modules`-style ignored trees. | nothing — never captured |
+| **Excluded** | Gitignored files; `.env*`, `*.pem`, `*.key`, `.git-credentials`, `~/.docker/config.json`, `~/.kube/config`, `terraform.tfstate*`, `*.keystore`, `*.jks`, `*.ppk`, `.htpasswd`, `~/.config/gh/hosts.yml`, `service-account*.json` and other secret patterns from policy — never in snapshots or pre-edit clones; a *tracked* file matching a secret pattern (e.g. `.env.example`) is "excluded but tracked": not stored by the hub, listed in the restore report with the note that git still has it; `.git` internals (refs, index, stash, hooks, config); files outside the worktree; other worktrees; Docker volumes, databases, caches, `node_modules`-style ignored trees. | nothing — never captured |
 | **Partially recoverable** | Files > 50 MB (hash and size only: change is detected, content cannot be restored); files changing during capture (stored, marked `unstable`); symbolic links (link target text only, not what it points to); permissions (exec bit only, not owner/mode/ACLs); empty directories (not stored); extended attributes, ACLs, resource forks (not stored); case-only renames on case-insensitive APFS (content restored, case may not be); submodules (gitlink commit only, not the submodule's working tree); Git LFS files (pointer only); changes made and undone between two capture points (lost); edits by shell commands, formatters, Cursor Tab or the user (only as of the next capture point — no pre-edit clone). | what the class says, and the restore report lists each such file |
 
 Every restore shows the class of each affected file before it runs. The M6 tests assert each row.
@@ -134,7 +134,7 @@ messages or prompts. A worktree has at most one *active* task.
 **Flow when an agent starts a session in a worktree:**
 
 1. `SessionStart` fast path reads `packets/<worktree-id>.json` (kept current by the daemon after every event) and emits it as
-   the app's additional context, marked with the time and commit it was verified against. M0 confirmed this reaches the model
+   the app's additional context, marked with the time and commit it was verified against. The packet file is at most 64 KB; the emitted briefing is shorter (policy packetMaxBytes, default 16 KB) and lists refs for details on demand. M0 confirmed this reaches the model
    in Claude and Codex. In Cursor `sessionStart` did not fire, so the Cursor packet is delivered through `takeover_task` /
    `aihub takeover` (or a verified `beforeSubmitPrompt` path).
    Every takeover first runs the **Connection Health Check** (hook availability, MCP connectivity, context freshness); if a
@@ -144,7 +144,7 @@ messages or prompts. A worktree has at most one *active* task.
 3. `takeover_task` runs the **freshness check** live (§6.1) and the **recovery classification** (§6.2), applies the provider
    policy for the calling app (§7), transfers the write lease, pins a snapshot, and returns the briefing.
 4. Edit gate: the first edit of a session is denied by the fast path until `takeover_task` (or `verify_context`) has succeeded in
-   that session and every *uncertain* item has been resolved or explicitly deferred.
+   that session and every *uncertain* item has been resolved or explicitly deferred. Implemented in M2; enforcement is off (policy editGate = false) until M9 Take Over is working and verified (Nilay, 2026-11-13).
 
 **Briefing contents** (each item carries provenance and verification status): your last request verbatim; the plan; done /
 probably done / uncertain / remaining items; decisions (recorded / declared / inferred); uncommitted changes since the last
@@ -178,7 +178,7 @@ the commit and time it was verified against.
 1. **Project policy** (first): `restricted` projects share **metadata only** with any agent; transcript content leaves the hub only
    for sessions you release one by one after review (logged). Cross-project reads are off by default.
 2. **Session taint**: a session is tainted from its first production-tool run (`rds-connect`, `cw-logs`, `cp-read`, `psql`, `aws`,
-   `chamber`), secret-file read (`.env*`, `*.pem`, `*.key`) or secret-pattern output; every later record is tainted. Detection
+   `chamber`), secret-file read (`.env*`, `*.pem`, `*.key`) or secret-pattern output; every later record is tainted. The fast path flags each production-tool run (spool flag production-tool:<tool>), writes the session taint marker state/taint/<session-key>.json and marks every later spool line of the session tainted; it does not deny production tools for that reason (Nilay, 2026-11-13). Detection
    covers structured tool calls **and** text-form tool calls (Codex imports).
 3. **Redaction** of tokens, keys, hostnames and connection strings inside content that is allowed through.
 
@@ -204,10 +204,10 @@ import runs through the supported CLI `/import` selection. Never-import list inc
 ### 7.4 Through the original apps (A4)
 
 MCP access rules only govern what the hub returns. Every agent can still read any file your user account can read through its
-own tools. The hub adds fast-path denies for restricted paths (`~/.claude/projects`, `~/.codex/sessions`,
+own tools. The hub adds fast-path denies for restricted paths (`~/.claude/projects`, `~/.claude/history.jsonl`, `~/.claude.json`, `~/.codex/sessions`, `~/.codex/archived_sessions`, `~/.codex/history.jsonl`, `~/.codex/*.sqlite*` incl. WAL/SHM, `~/.cursor/projects/*/terminals`, `~/.cursor/plans`, Cursor `state.vscdb*`,
 `~/.cursor/projects/*/agent-transcripts`, secret files, the hub's own store) on: Claude `Read`/`Grep`/`Glob`/`Bash`; Codex `Bash`
 (shell readers) and `apply_patch`; Cursor `beforeReadFile`/`beforeShellExecution`/`preToolUse`. Indirect reads (an interpreter
-opening a file) can bypass pattern checks: this is **best effort**, measured by canary tests (M14), and reported honestly.
+opening a file) can bypass pattern checks: this is **best effort**, measured by canary tests (M14), and reported honestly. M2 also denies recursive readers and search tools that walk into ~/.claude, ~/.codex, ~/.cursor or the hub home, and checks the path-like inputs of MCP tools. Hub-home files are not integrity-protected against the agent's own account: taint markers, seen views and verified records are advisory.
 A denial is counted as working only when the tool call was actually attempted, the hook denied it, and the canary did not
 reach any agent-visible result (tool result or reply). An agent that declines to try proves nothing (`not-attempted`).
 M0 measured both sides: direct reads and commands were denied with no canary reaching the agent (Claude and Codex), and an
@@ -241,7 +241,7 @@ threads are on the never-ingest list permanently.
 | Condition | Behaviour | Guarantee level |
 |---|---|---|
 | Daemon down | fast path works from files; events wait in spool; briefings say "hub offline, packet from <time>" | guaranteed: no app blocked, spooled events not lost |
-| Hook times out / crashes | app continues (context hooks fail open); guard fails closed only for the risky-command list | measured in M0: a crashing hook fails open in Claude and Codex; Claude's default hook timeout is ≈ 600 s, then the action proceeds |
+| Hook times out / crashes | app continues (context hooks fail open); guard fails closed only for the risky-command list, and only for errors the hook catches: a crash or an app-side timeout fails open even for risky commands; an unparseable payload fails closed only on PreToolUse with a risky marker, never on UserPromptSubmit or Stop; a command too long (over 8 000 words) or a brace expansion too large (over 64 words) to analyse is denied (guard-limit) | measured in M0: a crashing hook fails open in Claude and Codex; Claude's default hook timeout is ≈ 600 s, then the action proceeds |
 | Partial spool line | CRC framing; partial/garbled line → quarantined, counted, never parsed as an event | guaranteed |
 | Duplicate event | idempotent event id `(app, session, source-record-id or hook-seq)`; duplicates dropped | guaranteed for ids we can derive; best effort otherwise |
 | Missed event | reconciler sweeps transcripts and git every 30 s and at start; fills gaps from the source of truth | best effort, measured (target: 100 % of transcript-visible events within 60 s) |
