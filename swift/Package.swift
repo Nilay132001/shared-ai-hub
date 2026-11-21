@@ -1,12 +1,18 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+// M2: the M1 placeholder `AIHubHook` stays (nothing is deleted); all fast-path logic lives in `AIHubHookCore`.
 let package = Package(
     name: "AIHub",
     platforms: [.macOS(.v14)],
-    products: [.library(name: "AIHubHook", targets: ["AIHubHook"])],
+    products: [
+        .library(name: "AIHubHook", targets: ["AIHubHook"]),
+        .library(name: "AIHubHookCore", targets: ["AIHubHookCore"]),
+    ],
     targets: [
         .target(name: "AIHubHook"),
+        .target(name: "AIHubHookCore"),
         .testTarget(name: "AIHubHookTests", dependencies: ["AIHubHook"]),
+        .testTarget(name: "AIHubHookCoreTests", dependencies: ["AIHubHookCore"]),
     ]
 )
