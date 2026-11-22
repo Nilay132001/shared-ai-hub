@@ -19,6 +19,9 @@ public struct CloneResult: Equatable, Sendable {
 }
 
 public enum Clone {
+    /// Test seam only: runs after the regular-file check and before the clone, to simulate a swap race.
+    @TaskLocal static var afterCheckForTesting: (@Sendable (String) -> Void)?
+
     public static func before(files: [String], cwd: String, dir: String, secretPatterns: [String]) throws -> CloneResult {
         try FS.mkdirs(dir)
         var entries: [CloneEntry] = []
@@ -42,12 +45,31 @@ public enum Clone {
                 entries.append(CloneEntry(path: Privacy.secretRef(path), clone: nil, size: size, secret: true, absent: false, skipped: nil))
                 continue
             }
+            afterCheckForTesting?(path)
             let name = String(i)
-            if clonefile(path, dir + "/" + name, UInt32(CLONE_NOFOLLOW)) == 0 {
-                entries.append(CloneEntry(path: path, clone: name, size: size, secret: false, absent: false, skipped: nil))
-            } else {
+            // clone through a descriptor opened without following a final symlink and re-checked as a regular file, so a
+            // path swapped for a directory or symlink after the check above is never cloned (coordinator re-review TOCTOU)
+            let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            if fd < 0 {
                 let e = errno
                 entries.append(CloneEntry(path: path, clone: nil, size: size, secret: false, absent: false,
+                                          skipped: e == ELOOP ? "not-regular" : errnoName(e)))
+                continue
+            }
+            defer { close(fd) }
+            var st = stat()
+            guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+                entries.append(CloneEntry(path: path, clone: nil, size: nil, secret: false, absent: false, skipped: "not-regular"))
+                continue
+            }
+            if fclonefileat(fd, AT_FDCWD, dir + "/" + name, 0) == 0 {
+                // post-clone check: the clone must itself be a regular file
+                let ok = FS.isRegularFile(dir + "/" + name)
+                entries.append(CloneEntry(path: path, clone: ok ? name : nil, size: Int(st.st_size), secret: false, absent: false,
+                                          skipped: ok ? nil : "not-regular"))
+            } else {
+                let e = errno
+                entries.append(CloneEntry(path: path, clone: nil, size: Int(st.st_size), secret: false, absent: false,
                                           skipped: errnoName(e)))
             }
         }

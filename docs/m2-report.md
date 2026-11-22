@@ -69,12 +69,13 @@ Cursor decisions and denies; the Cursor packet path; Cursor hook command lines (
 - The Task Z benchmark was run with `--quick` at the coordinator's instruction, not the full `--n 1000` run in the plan.
 - Within Task 2.8, the new `types.test.ts` already passed before `types.ts` changed, so only the Swift side showed the expected failure.
 
-## Open items from the independent review (follow-ups, not fixed here)
+## Items from the independent review (fixed in the S4 follow-up, 2026-11-21)
 
-- M1: a command name held in a shell variable (`g=git; $g push origin main`) is allowed; add an `expectedMiss` corpus row and a risk entry.
-- M2: a production-tool command that is denied for another reason leaves no `production-tool:*` flag or taint marker; document it or flag deny lines too (M5 must not rely on hook flags alone).
-- M4: the report's Node count (462) is not M2-specific; the plan's scratch figure was 329. State the M2-owned count before sign-off.
+- M1: `g=git; $g push origin main` stays allowed (a known gap); it is now the `expectedMiss` corpus row `var-command-name` in `testdata/guard-corpus.json`, and risk 29 below.
+- M2: the taint marker is now written before the deny decision returns, so a production-tool command denied by another rule (for example `psql -f .env`) still taints the session. The deny spool line still carries no `production-tool:*` flag; M5 should read the taint marker, not only hook flags. Test: `aDeniedProductionToolCommandStillTaintsTheSession`.
+- M4: M2-owned Node tests are 6 (`packages/core/test/payload-fixtures.test.ts` and `policy-fixture.test.ts`, both new), plus one changed assertion in the existing `types.test.ts`. The other Node tests in 462 belong to other streams.
+- Coordinator re-review TOCTOU: `Clone.before` now opens the file with `O_NOFOLLOW`, re-checks the descriptor is a regular file with `fstat`, clones from it with `fclonefileat`, and checks the clone is a regular file. A path swapped for a directory after the first check is skipped as `not-regular`. Tests: `aFileSwappedForADirectoryAfterTheCheckIsNotCloned` (fails without the fix), plus explicit `aRedirectIntoADirectoryClonesNothing` and `aSymlinkedDirectoryTargetIsNotCloned` (coverage; these already passed through the Clone-level guard).
 
 ## Unresolved risks
 
-Unchanged from the plan's "Unresolved technical risks" (1 to 28). Measured additions: the distinct-words guard cell (about 23 ms at one thread) goes over 50 ms under 10 or more concurrent callers, so a command with about a thousand distinct words can miss the budget (risk 20); cold-start cells are noisy (risk 7). Live behaviour (hook timeout per app, `agent` naming a helper process, Codex `apply_patch`) is unmeasured until 2.9L.
+Unchanged from the plan's "Unresolved technical risks" (1 to 28). Measured additions: the distinct-words guard cell (about 23 ms at one thread) goes over 50 ms under 10 or more concurrent callers, so a command with about a thousand distinct words can miss the budget (risk 20); cold-start cells are noisy (risk 7). Risk 29: command names held in shell variables (`$g push`) are not expanded, so the guard misses them (review S2 M1). Live behaviour (hook timeout per app, `agent` naming a helper process, Codex `apply_patch`) is unmeasured until 2.9L.
