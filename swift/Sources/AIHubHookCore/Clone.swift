@@ -20,7 +20,7 @@ public struct CloneResult: Equatable, Sendable {
 
 public enum Clone {
     /// Test seam only: runs after the regular-file check and before the clone, to simulate a swap race.
-    @TaskLocal public static var afterCheckForTesting: (@Sendable (String) -> Void)?
+    @TaskLocal static var afterCheckForTesting: (@Sendable (String) -> Void)?
 
     public static func before(files: [String], cwd: String, dir: String, secretPatterns: [String]) throws -> CloneResult {
         try FS.mkdirs(dir)
