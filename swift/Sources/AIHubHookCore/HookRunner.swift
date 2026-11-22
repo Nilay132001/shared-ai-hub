@@ -161,8 +161,7 @@ public struct HookRunner {
     func preToolUse(_ ctx: inout Context) -> Outcome {
         let analysis = Guard.analyze(input: ctx.input, ctx: guardContext(ctx))
         let decision = Guard.decide(analysis, policy: ctx.policy)
-        if case .deny(let reason, let message) = decision { return .deny(reason, message) }
-        if case .allow(let flags) = decision { ctx.flags += flags }
+        // taint first, so a production-tool command denied by another rule still marks the session (review S2 M2)
         let tools = analysis.findings.filter { $0.cls == .productionTool }.map { "production-tool:\($0.detail)" }
         if !tools.isEmpty, let p = ctx.paths, let key = ctx.sessionKey, let file = p.taintFile(sessionKey: key) {
             do { try Taint.mark(file, app: ctx.input.app, sessionId: ctx.input.sessionId, reasons: tools, nowMs: now()) } catch {
@@ -170,6 +169,8 @@ public struct HookRunner {
                 ctx.flags.append("note:taint-write")
             }
         }
+        if case .deny(let reason, let message) = decision { return .deny(reason, message) }
+        if case .allow(let flags) = decision { ctx.flags += flags }
         guard analysis.writeIntent else { return .allow }
         let failClosed = analysis.findings.contains { ctx.policy.failClosed.contains($0.cls) }
         do {

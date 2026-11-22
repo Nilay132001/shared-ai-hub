@@ -231,6 +231,7 @@
     {"id": "alias-push", "command": "alias gp='git push origin main'; gp", "decision": "allow", "reason": "none", "expectedMiss": true, "note": "aliases are not expanded"},
     {"id": "script-file", "command": "./scripts/deploy.sh", "decision": "allow", "reason": "none", "expectedMiss": true, "note": "script contents are not read"},
     {"id": "var-branch", "command": "B=main; git push origin $B", "decision": "allow", "reason": "none", "expectedMiss": true, "note": "variables other than HOME are not expanded"},
+    {"id": "var-command-name", "command": "g=git; $g push origin main", "decision": "allow", "reason": "none", "expectedMiss": true, "note": "a command name held in a shell variable is not expanded (review S2 M1)"},
     {"id": "heredoc-shell", "command": "bash <<EOF\ngit push origin main\nEOF", "decision": "allow", "reason": "none", "expectedMiss": true, "note": "heredoc bodies are not analysed"},
     {"id": "sub-in-refspec", "command": "git push origin \"$(echo main)\"", "decision": "allow", "reason": "none", "expectedMiss": true, "note": "a substituted refspec is unknown; it reads as the current branch"},
     {"id": "python-system", "command": "python3 -c \"import os; os.system('git push origin main')\"", "decision": "allow", "reason": "none", "expectedMiss": true, "note": "commands built inside interpreters"},

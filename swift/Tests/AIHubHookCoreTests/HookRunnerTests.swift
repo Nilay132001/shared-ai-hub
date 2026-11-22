@@ -124,3 +124,13 @@ private func bash(_ lab: HookLab, _ app: String, _ event: String, _ cmd: String,
     #expect(r.exitCode == 0 && r.stderr == HookRunner.argsNote + "\n")
     #expect(!r.stderr.contains("--deny"), "argv is never echoed")
 }
+
+// review S2 M2: a production-tool command denied by another rule still taints the session for M5
+@Test func aDeniedProductionToolCommandStillTaintsTheSession() throws {
+    let lab = HookLab()
+    let runner = HookRunner(env: lab.env)
+    let r = runner.run(argv: ["--app", "claude", "--event", "PreToolUse"], stdin: bash(lab, "claude", "PreToolUse", "psql -f .env"))
+    #expect(r.exitCode == 2)
+    let key = IDs.sessionKey(app: .claude, sessionId: "0199a1b2-0000-7000-8000-00000000c1a0")!
+    #expect(Taint.reasons(lab.paths.taintFile(sessionKey: key)!) == ["production-tool:psql"])
+}
