@@ -19,7 +19,7 @@ public final class Watcher: @unchecked Sendable {
     private let latency: CFTimeInterval
     private let maxFlushPaths: Int
 
-    final class Box { weak var watcher: Watcher?; let worktree: String; init(_ w: Watcher, _ wt: String) { watcher = w; worktree = wt } }
+    final class Box { weak var watcher: Watcher?; let worktree: String; let since: UInt64?; init(_ w: Watcher, _ wt: String, _ s: UInt64?) { watcher = w; worktree = wt; since = s } }
 
     public init(flushMs: Int = 500, heartbeatMs: Int = 10_000, latency: Double = 0.3, maxFlushPaths: Int = FSWatchLimits.maxFlushPaths,
                 now: @escaping @Sendable () -> Int = { Int(Date().timeIntervalSince1970 * 1000) },
@@ -90,12 +90,15 @@ public final class Watcher: @unchecked Sendable {
         guard canonical == root, worktreeIdOf(canonicalRoot: canonical) == worktree else {
             send(.error(worktree: worktree, code: "bad-command", message: "root is not canonical or does not match the worktree id")); return
         }
+        // Review M5: a re-watch flushes the old stream (its seq continues) and the new coalescer carries that seq on,
+        // so the daemon, which keeps its seq for a re-watch, sees no false gap.
+        let old = coalescers[worktree]
         unwatch(worktree, flush: true)
-        let c = Coalescer(worktree: worktree, root: canonical, maxFlushPaths: maxFlushPaths)
+        let c = Coalescer(worktree: worktree, root: canonical, maxFlushPaths: maxFlushPaths, startSeq: old?.seq ?? 0)
         coalescers[worktree] = c
         // FSEvents owns the box through retain/release callbacks, so a callback already queued on `queue` after
         // unwatch still finds a live box (it then sees no coalescer and returns).
-        let box = Box(self, worktree)
+        let box = Box(self, worktree, since)
         var ctx = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(box).toOpaque(),
                                        retain: { info in _ = Unmanaged<Watcher.Box>.fromOpaque(info!).retain(); return info },
                                        release: { info in Unmanaged<Watcher.Box>.fromOpaque(info!).release() },
@@ -106,7 +109,10 @@ public final class Watcher: @unchecked Sendable {
             let box = Unmanaged<Watcher.Box>.fromOpaque(info).takeUnretainedValue()
             guard let w = box.watcher, let c = w.coalescers[box.worktree] else { return }
             let cpaths = paths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
-            for i in 0..<n { c.add(path: String(cString: cpaths[i]), rawFlags: flagsPtr[i], eventId: ids[i]) }
+            for i in 0..<n {
+                if let s = box.since, ids[i] <= s { continue }   // review M5: never re-deliver the resume boundary
+                c.add(path: String(cString: cpaths[i]), rawFlags: flagsPtr[i], eventId: ids[i])
+            }
         }
         guard let stream = FSEventStreamCreate(nil, cb, &ctx, [canonical] as CFArray,
                                                since ?? FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, flags) else {

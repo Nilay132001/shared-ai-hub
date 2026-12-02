@@ -31,6 +31,21 @@ Branch `claude/impl-m7-m8-f05c85`, base `main` @ c84625d. Plan: `docs/superpower
   `notifyFsChange` only logs; the gap is still persisted as `fswatch_state.rescan_needed` (what M9 reads). `rescanDone`
   and `onAttributed` have no caller yet (M6 scheduler / M5 exfil scan). No RPC methods (M10).
 
+## Review fixes (reviews/m7-impl-review.md)
+
+- I1: gaps from a read-only spell are persisted before the next write (`drainPending`), not only by `afterReadOnly()`.
+- I2: a crash-loop trip flags every watched worktree (`helper-restart`); `stop()` after a trip never records a clean stop.
+- M1: `fileState` opens once with `O_NOFOLLOW|O_NONBLOCK`, `fstat`s the fd and reads with a byte cap.
+- M2: `git check-ignore` runs without the daemon's `GIT_*` env and with `core.fsmonitor=false`; a non-repo root = nothing ignored.
+- M3: component test: an unreadable policy makes every path `secret:` with no hash.
+- M4: no schema change (v4 is frozen; M8 builds on it). Attribution rows: UPDATE is blocked by trigger; DELETE is allowed
+  only for a future retention job (nothing deletes today). A DELETE guard, if wanted, is a later migration.
+- M5: a re-watch continues the helper's seq (no false seq-gap rescans); events at or before `sinceEventId` are dropped on resume.
+- M7: `WatcherService.unwatch()` is used by the 24 h idle unwatch.
+- **M6, for the contract owner (no code change):** the secret path token `secret:<sha256(abs path)>` is unsalted, so
+  common names (`~/proj/.env`) are guessable from the token. It must equal the hook's token, so a change belongs in
+  m2-formats / m7-attribution together.
+
 ## Not done / gated
 
 - **G-M7-LAB** (labelled lab run, ≥ 95 % acceptance on real agent edits, Claude rewind / Codex undo): not run, no model

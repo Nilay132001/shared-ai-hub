@@ -16,8 +16,9 @@ public final class Coalescer {
     public private(set) var dropped = 0
 
     private let maxFlushPaths: Int
-    public init(worktree: String, root: String, maxFlushPaths: Int = FSWatchLimits.maxFlushPaths) {
-        self.worktree = worktree; self.root = root; self.maxFlushPaths = maxFlushPaths
+    /// `startSeq`: the last seq already sent for this worktree (a re-watch continues it; review M5).
+    public init(worktree: String, root: String, maxFlushPaths: Int = FSWatchLimits.maxFlushPaths, startSeq: Int = 0) {
+        self.worktree = worktree; self.root = root; self.maxFlushPaths = maxFlushPaths; self.seq = startSeq
     }
 
     public var isEmpty: Bool { pending.isEmpty && rescans.isEmpty && !overflowed }

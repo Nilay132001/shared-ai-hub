@@ -171,3 +171,31 @@ private final class Sink: @unchecked Sendable {
     h.send("{\"v\":1,\"t\":\"shutdown\"}")
     h.p.waitUntilExit()
 }
+
+// Review M5: a re-watch continues the seq (no false seq gap); a resume never re-delivers events at or before sinceEventId.
+@Test(.timeLimit(.minutes(1))) func reWatchContinuesTheSeqAndResumeDropsTheBoundaryEvent() throws {
+    let root = tempRoot(), wid = worktreeIdOf(canonicalRoot: root), sink = Sink()
+    let w = Watcher(flushMs: 200, emit: { sink.add($0) })
+    w.start()
+    func watch(_ since: String?) {
+        let s = since.map { "\"\($0)\"" } ?? "null"
+        w.handle(line: Frame.encode(json: Array("{\"v\":1,\"t\":\"watch\",\"worktree\":\"\(wid)\",\"root\":\"\(root)\",\"sinceEventId\":\(s)}".utf8)))
+    }
+    func batches() -> [[String: Any]] { sink.all.filter { $0["t"] as? String == "batch" } }
+    func has(_ p: String, in bs: [[String: Any]]) -> Bool { bs.contains { (($0["changes"] as? [[String: Any]]) ?? []).contains { $0["path"] as? String == p } } }
+    watch(nil)
+    usleep(300_000)
+    FileManager.default.createFile(atPath: root + "/one", contents: Data("1".utf8))
+    #expect(sink.waitFor(10) { _ in has("one", in: batches()) })
+    let first = batches().last!
+    let to = first["eventIdTo"] as! String
+    let n = batches().count
+    watch(to)                                         // re-watch of a watched worktree, resuming from the last batch
+    usleep(1_500_000)
+    #expect(!has("one", in: Array(batches().dropFirst(n))), "the boundary event is not re-delivered")
+    FileManager.default.createFile(atPath: root + "/two", contents: Data("2".utf8))
+    #expect(sink.waitFor(10) { _ in has("two", in: batches()) })
+    let seqs = sink.all.compactMap { m -> Int? in ["batch", "must-rescan"].contains(m["t"] as? String ?? "") ? (m["seq"] as? Int) : nil }
+    #expect(seqs == Array(1...seqs.count), "seq continues across the re-watch: \(seqs)")
+    w.shutdown()
+}
