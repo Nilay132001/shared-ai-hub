@@ -183,7 +183,16 @@ export class LedgerStore {
       const r = this.db.prepare('SELECT id, body FROM items WHERE task_id = ? AND dedupe_key = ?').get(item.task, key) as { id: string; body: string } | undefined;
       if (r) return { item: this.hydrate(r), inserted: false };
     }
-    return { item: this.insert(item), inserted: true };
+    try {
+      return { item: this.insert(item), inserted: true };
+    } catch (e) {
+      // another writer inserted the same item between the check and the insert (review M5)
+      if (key !== null && e instanceof LedgerError && e.code === 'duplicate') {
+        const r = this.db.prepare('SELECT id, body FROM items WHERE task_id = ? AND dedupe_key = ?').get(item.task, key) as { id: string; body: string };
+        return { item: this.hydrate(r), inserted: false };
+      }
+      throw e;
+    }
   }
 
   /** Acceptance check: items without a source row (must be 0). */

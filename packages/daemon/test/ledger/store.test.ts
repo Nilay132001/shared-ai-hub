@@ -174,3 +174,21 @@ test('the purge byte scan is meaningful: without secure_delete+VACUUM the marker
     d.close();
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
+
+test('review M5: insertOnce turns a concurrent duplicate into inserted:false', () => {
+  const t = db();
+  try {
+    t.store.openTask(T, { repoId: R, worktree: W, branch: 'b' }, null, 1);
+    const [first] = extractFromRecords(claudeRecords, ctx(T));
+    const [dup] = extractFromRecords(claudeRecords, ctx(T));
+    const store = t.store as unknown as { db: { prepare(sql: string): unknown } };
+    const real = store.db.prepare.bind(store.db);
+    let raced = false;
+    store.db.prepare = (sql: string) => {   // the check-read misses once, as if another writer raced it
+      if (!raced && sql.startsWith('SELECT id, body FROM items WHERE task_id = ? AND dedupe_key')) { raced = true; t.store.insert(first); return { get: () => undefined }; }
+      return real(sql);
+    };
+    const r = t.store.insertOnce(dup);
+    assert.deepEqual([r.inserted, r.item.id], [false, first.id]);
+  } finally { t.done(); }
+});
