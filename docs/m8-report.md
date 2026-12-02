@@ -63,4 +63,21 @@ Contract: `m8-ledger.md` draft v8. Nilay approved M8 implementation on 2026-12-0
 - **M8-Q3** (reject an inferred item): not implemented, as recommended ("later").
 - **BLOCKED**: Cursor paths depending on unrun Cursor M0 phases (fixtures only).
 
+## Review fixes (`reviews/m8-impl-review.md`)
+
+- I1 `gitCommitsSince`: `since` must be a hex commit id; `--no-ext-diff --no-textconv` and `--end-of-options` before the
+  range (test: `since = '--output=<tmp>'` throws and writes no file).
+- M2 Cursor terminal commands are redacted with the same `redactForRelease` context before matching.
+- M3 a task's ticket keeps its source: the prompt `record` or the `commit` it came from (branch: none).
+  `onRecords` now takes commits as `{ sha, subject, at }`.
+- M4 no ticket keys are read from prompt text when the session's content is not allowed.
+- M5 `insertOnce` turns a concurrent duplicate (unique violation) into `{ inserted: false }`.
+
+## Follow-ups (from the review, not fixed)
+
+- M1: `commit` items have no session scope (their source is a `commit` link with no app/session), so a per-session
+  `ledgerPurgeText` / retro taint does not reach commit subjects; only a purge of `'all'` does.
+- M6: the M3 crash test's `ledger` workload now runs at v1; no crash workload exercises the v5 ledger tables
+  (`items` + `item_sources` + `item_text` in one transaction).
+
 Spec §11: inferred is never shown as recorded (structural); confirmation is a best-effort pre-check (m5-policy §7.4).
