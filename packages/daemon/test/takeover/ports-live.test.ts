@@ -113,3 +113,19 @@ test('review I3: the packet never carries metadata of a session M5 limits to met
   assert.match(pk.packet.summary, /claude session/);              // an unrestricted session's metadata stays
   assert.doesNotMatch(pk.packet.summary, /codex session/);
 });
+
+test('M9 review M1 (M10 Task 8): a user caller cannot widen its view with `to` — decided over every provider and the target', async () => {
+  const s = setup({ releasedToClaude: true });
+  s.event('claude', 's-1', 'UserPromptSubmit', s.getNow() - 20_000);
+  s.event('claude', 's-1', 'Stop', s.getNow() - 15_000);
+  await refreshPacket(s.ports, s.w);
+  s.setNow(s.getNow() + 1_000);
+  const user = { ...s.agent(), kind: 'user' as const };
+  const seen: boolean[] = [];
+  for (const [to, sessionId] of [['claude', 's-1'], ['codex', 's-9']] as const) {
+    const r = await takeoverTask(s.ports, { worktreePath: s.w.worktree, to: { app: to, sessionId }, surface: 'cli', identity: user });
+    seen.push(/released-only note/.test(r.briefing?.text ?? ''));
+  }
+  // the released-only note is content for claude alone: a user never sees it, whichever `to` it names
+  assert.deepEqual(seen, [false, false]);
+});

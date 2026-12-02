@@ -8,6 +8,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { worktreeIdOfCanonical, worktreeRoot, sessionKey } from '../../../core/src/ids.ts';
 import { leaseFile, packetFile, verifiedFile, type HubPaths } from '../../../core/src/paths.ts';
+import { APPS } from '../../../core/src/types.ts';
 import type { AccessLevel, App, ProvenanceKind, WorkItemState } from '../../../core/src/types.ts';
 import type { ChangeSource, FreshnessResultV1, IsolationLabel, RecoveryReportV1 } from '../../../core/src/contracts/takeover.ts';
 import { readRegularFile } from './atomic.ts';
@@ -108,8 +109,16 @@ export function createLivePorts<E>(up: Upstream<E>, config: { leaseTtlMs: number
     if (v.kind === 'packet') return all(up.policy.project(w.worktree).root ?? w.worktree) ? 'content' : 'none';
     const c = v.caller;
     if (c.trust !== 'agent' && c.trust !== 'user') return all(c.projectRoot ?? null) ? 'content' : ['metadata', 'identity-unproven'];
-    const d = up.decideAccess({ app: c.app, surface: c.surface === 'auto' ? 'briefing' : c.surface, projectRoot: c.projectRoot ?? null,
-      proven: c.trust === 'agent' || c.trust === 'user' }, w.worktree, s);
+    const surface = c.surface === 'auto' ? 'briefing' : c.surface;
+    const decideAs = (app: App) => up.decideAccess({ app, surface, projectRoot: c.projectRoot ?? null, proven: true }, w.worktree, s);
+    // M9 impl review M1 (m10-functions v6 §1): a user's view is the intersection over every provider of the project AND
+    // the `to` target (most restrictive decision wins), so `to` can only narrow, never pick the most permissive app.
+    const RANK = { none: 0, 'metadata-only': 1, content: 2 } as const;
+    const providers = up.policy.project(w.worktree).providers;
+    const d = c.trust === 'user'
+      ? [...new Set([...(providers.length > 0 ? providers : APPS), c.app])]
+        .map(decideAs).reduce((a, b) => (RANK[b.allow] < RANK[a.allow] ? b : a))
+      : decideAs(c.app);
     if (s.kind === 'metadata') return d.allow === 'none' ? 'none' : 'content';
     return d.allow === 'content' ? 'content' : d.allow === 'metadata-only' ? ['metadata', d.reason] : 'none';
   }

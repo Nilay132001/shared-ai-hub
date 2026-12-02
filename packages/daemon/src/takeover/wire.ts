@@ -23,7 +23,7 @@ import { classifyWorkItem, type WorkItemEvidence } from '../../../core/src/contr
 import type { DaemonComponent } from '../daemon.ts';
 import type { DaemonPaths } from '../daemon-paths.ts';
 import { rpcCall } from '../client.ts';
-import { RpcError } from '../rpc.ts';
+import { RpcError, type RpcHandler } from '../rpc.ts';
 import { readFileSync } from 'node:fs';
 import { LedgerStore } from '../ledger/store.ts';
 import { loadTaint, storeKindOf } from '../security/store.ts';
@@ -31,7 +31,7 @@ import { gitText, GitError, SOURCE_FLAGS, STORE_ENV } from '../snapshots/git.ts'
 import type { SnapshotEngine } from '../snapshots/engine.ts';
 import { createTakeoverComponent } from './component.ts';
 import { createLivePorts, type LedgerEntryView, type LedgerView, type Subject, type Upstream, type WorkItemView } from './ports-live.ts';
-import type { FnErrorCode } from './rpc-handlers.ts';
+import type { FnErrorCode, M9FnContext, WrappedCaller } from './rpc-handlers.ts';
 
 /** Upstream pieces M9 needs that are not merged (or have no binding contract yet); each fails closed as described. */
 export const UPSTREAM_GAPS: readonly { piece: string; failsClosedAs: string }[] = Object.freeze([
@@ -121,6 +121,10 @@ export interface TakeoverWiringOptions {
   pollMs?: number;
   /** Loads M5's release redactor (tests inject a failing loader). Default: dynamic import of core/src/redact.ts. */
   loadRedactor?: () => Promise<{ redactForRelease(t: string, ctx: { homeDir: string; extraHosts: readonly string[] }): { text: string } }>;
+  /** M10: maps the wrapper's caller to M9FnContext (fn/bind-takeover.ts toM9Context). Absent → UNKNOWN (fail safe). */
+  toContext?: (ctx: unknown, caller: WrappedCaller) => M9FnContext;
+  /** M10 §4.4 aihub-mcp ping; null until M12 registers aihub-mcp (mcp-connectivity not-applicable). */
+  mcpPing?: ((app: App) => Promise<boolean>) | null;
 }
 
 /** Until M5's release redactor is loaded, every text is withheld (fail closed). */
@@ -213,7 +217,7 @@ export function createTakeoverUpstream(o: TakeoverWiringOptions): Upstream<WorkI
     records: { tail: async () => null, tools: async () => ({ calls: [], results: [] }), newSince: async () => null },
     socketPing: async () => { try { await rpcCall(paths.socket, 'ping', {}, 1_000); return true; } catch { return false; } },
     spoolBacklog: o.spoolBacklog,
-    mcpPing: null,
+    mcpPing: o.mcpPing ?? null,
     lookbackMs: 86_400_000,
   } as Omit<Upstream<WorkItemEvidence>, 'redact'> as Upstream<WorkItemEvidence> & { ready(): Promise<boolean> };
   up.redact = (t: string) => releaseRedact(t);                          // M5 §4 redactForRelease(...).text
@@ -246,18 +250,18 @@ export function createWiredTakeoverComponent(o: TakeoverWiringOptions): DaemonCo
     return null;
   };
   const inner = createTakeoverComponent<WorkItemEvidence>({ db: o.db, ports, worktreeOf, pollMs: o.pollMs,
-    makeError: (code, m) => new TakeoverFnError(code, m) });          // toContext omitted: fail-safe UNKNOWN (no M10)
+    makeError: (code, m) => new TakeoverFnError(code, m), toContext: o.toContext });
   return {
     name: inner.name, inner, worktreeOf,
     rpc: {
-      'takeover.healthCheck': async (params) => {
-        try { return await inner.rpc.healthCheck(params); } catch (e) {
+      'takeover.healthCheck': (async (params: Record<string, unknown>, ctx: unknown, caller?: unknown) => {
+        try { return await inner.rpc.healthCheck(params, ctx, caller); } catch (e) {
           if (e instanceof TakeoverFnError) {
             throw e.code === 'worktree-unknown' ? new RpcError('not-found' as never, 'not found') : new RpcError('bad-request', `${e.code}: ${e.message}`);
           }
           throw e;
         }
-      },
+      }) as RpcHandler,
     },
     async start() { redactorLoaded = await up.ready(); inner.start(); },
     stop: () => inner.stop(),
