@@ -121,14 +121,17 @@ function writeAudit(deps: InvokeDeps, row: FnRow, id: CallerIdentity, kind: FnAu
   return rec.id;
 }
 
-/** Identity + derived caller project; a claimed cwd in another project narrows to unknown-agent (review C2). */
+/** Identity + derived caller project; a claimed cwd in another (non-null) project narrows to unknown-agent (review C2, I2). */
 export function resolveCaller(params: Record<string, unknown>, conn: RpcConn | undefined, deps: InvokeDeps):
   { identity: CallerIdentity; callerProject: string | null; callerProjectRoot: string | null } {
   const claimed = parseClaimed(params.caller);
   if (!claimed) throw new FnRpcError('invalid-input', 'invalid-input: /caller');
   let identity = deriveIdentity(claimed, conn?.peer ?? null, deps.identity);
   let callerProject = identity.cwd ? deps.projectOf(identity.cwd) : null;
-  if (claimed.cwd !== null && callerProject !== null && deps.projectOf(claimed.cwd) !== callerProject) {
+  // M10 impl review I2: only a claimed cwd in a DIFFERENT non-null project narrows; a cwd in no repo ($HOME, /: how MCP
+  // clients often spawn stdio servers) says nothing about the project and is ignored.
+  const claimedProject = claimed.cwd !== null ? deps.projectOf(claimed.cwd) : null;
+  if (claimedProject !== null && callerProject !== null && claimedProject !== callerProject) {
     identity = { ...identity, app: 'unknown-agent', proven: false, cwd: null, mismatch: true, agent: null };
     callerProject = null;
   }

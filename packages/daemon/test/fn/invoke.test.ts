@@ -57,6 +57,16 @@ test('review C2 probe: a claimed cwd in another project narrows to unknown-agent
   assert.equal(await codeOf(call('timeline', { worktree: '/fake/A/w' })), 'ok');
 });
 
+test('review I2: a claimed cwd in no repo ($HOME, /) is ignored (no narrowing); a different non-null project still narrows', async () => {
+  const d = testDeps();
+  for (const cwd of ['/', '/Users']) {                 // stub projectOf: fewer than two segments = in no repo
+    const env = await call('get_plan', {}, d, CODEX_A, { surface: 'mcp', client: 'codex', sessionId: null, cwd });
+    assert.deepEqual([env.meta.caller.app, (env.data as { task: { project: unknown } }).task.project], ['codex', '/fake/A'], cwd);
+  }
+  const other = await call('get_plan', {}, d, CODEX_A, { surface: 'mcp', client: 'codex', sessionId: null, cwd: '/fake/B' });
+  assert.equal(other.meta.caller.app, 'unknown-agent');
+});
+
 test('re-review R4: the session is the one bound to the agent process; a sibling session of the same app → not-found', async () => {
   let asked: unknown = null;
   const d = testDeps({ sessionOf: (app, agent, project) => { asked = { app, agent, project }; return 's-mine'; } });
