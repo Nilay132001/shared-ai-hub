@@ -58,8 +58,8 @@ test('a crashing helper is restarted with backoff, resumes from the last event i
   assert.equal(spawns, 5);
   assert.equal(c.counters.uncleanExits, 5);
   assert.equal(c.counters.restarts, 4);
-  // every unclean restart asks for a rescan
-  assert.equal(r.rescans.filter((x) => x[2] === 'helper-restart').length, 4);
+  // every unclean restart asks for a rescan, and so does the trip
+  assert.equal(r.rescans.filter((x) => x[2] === 'helper-restart').length, 5);   // 4 restarts + the trip (review I2)
   } finally { await c.stop(); }
 });
 

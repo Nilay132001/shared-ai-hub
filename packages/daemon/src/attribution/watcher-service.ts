@@ -63,8 +63,10 @@ export class WatcherService {
 
   /** Clean stop: the next start may trust the resume point (no `unclean-stop` rescan). */
   async stop(): Promise<void> {
+    const tripped = this.client.state === 'tripped';      // nothing observed since the trip: never a clean stop
     await this.client.stop();
-    if (this.d.readOnly()) return;
+    if (this.d.readOnly() || tripped) return;
+    this.drainPending();
     for (const [w, root] of this.roots) this.d.store.patchState(w, root, { cleanStop: true }, this.now());
   }
 
@@ -75,6 +77,7 @@ export class WatcherService {
       this.counters.pausedBatches++; this.pendingRescan.add(m.worktree);
       throw new Error('read-only disk mode: batch not processed');   // the client does not advance the resume point
     }
+    this.drainPending();                                            // review I1: persist a refused batch's gap first
     let stored: { attributions: AttributionV1[]; absPaths: (string | null)[] };
     try {
       stored = await this.d.processor.handleBatch(m.worktree, root, m.at, m.changes);
@@ -94,6 +97,7 @@ export class WatcherService {
   private onWatching(m: WatchingMessage): void {
     const root = this.roots.get(m.worktree);
     if (!root || this.d.readOnly()) { if (root) this.pendingRescan.add(m.worktree); return; }
+    this.drainPending();
     const prev = this.d.store.getState(m.worktree);
     const changed = prev?.deviceUuid != null && prev.deviceUuid !== m.deviceUuid;
     this.d.store.patchState(m.worktree, root, { deviceUuid: m.deviceUuid }, this.now());
@@ -105,6 +109,7 @@ export class WatcherService {
     if (!root) return;
     this.counters.rescans++;
     if (this.d.readOnly()) { this.pendingRescan.add(worktree); throw new Error('read-only disk mode: rescan deferred'); }
+    this.drainPending();
     this.d.store.patchState(worktree, root, { rescanNeeded: true }, this.now());
     this.d.notifyFsChange(root);
     this.d.log?.('fswatch rescan', { worktree, reason });
@@ -115,6 +120,20 @@ export class WatcherService {
     const root = this.roots.get(worktree);
     if (root && !this.d.readOnly()) this.d.store.patchState(worktree, root, { rescanNeeded: false }, this.now());
   }
+
+  /** Stop watching a worktree (idle 24 h): later messages, rescans and state writes for it are ignored. */
+  unwatch(worktree: string): void {
+    this.client.unwatch(worktree);
+    this.roots.delete(worktree);
+    this.pendingRescan.delete(worktree);
+  }
+
+  /** True while gaps seen in read-only mode are not yet persisted. */
+  hasPendingRescan(): boolean { return this.pendingRescan.size > 0; }
+
+  /** Review I1: called before every write once the DB is writable again, so a read-only spell shorter than the
+   *  component's poll can never let a later batch advance the resume point past an unflagged gap. */
+  private drainPending(): void { if (this.pendingRescan.size > 0 && !this.d.readOnly()) this.afterReadOnly(); }
 
   /** Call when the disk mode leaves `read-only`: persist the gaps seen meanwhile and ask M6 for a capture. */
   afterReadOnly(): void {

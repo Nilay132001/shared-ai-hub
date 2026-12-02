@@ -38,7 +38,7 @@ export interface FsWatchComponentDeps {
   idleUnwatchMs?: number;     // unwatch after this long without session activity (default 24 h)
 }
 
-export function createFsWatchComponent(d: FsWatchComponentDeps): DaemonComponent & { service: WatcherService } {
+export function createFsWatchComponent(d: FsWatchComponentDeps): DaemonComponent & { service: WatcherService; processor: AttributionProcessor } {
   const store = new AttributionStore(d.db);
   const window = new SpoolWindow(d.db, { now: d.now });
   let lastPats: readonly string[] | null = null;
@@ -65,7 +65,6 @@ export function createFsWatchComponent(d: FsWatchComponentDeps): DaemonComponent
     notifyFsChange: (root) => d.log('info', 'fswatch: change capture requested (M6 scheduler not wired)', { root }),
   }, { maxHashBytes: d.maxHashBytes, now: d.now });
   const readOnly = () => d.diskMode() === 'read-only';
-  let wasReadOnly = false;
   const service = new WatcherService({
     store, processor, readOnly, now: d.now,
     notifyFsChange: (root) => d.log('info', 'fswatch: rescan requested (M6 scheduler not wired)', { root }),
@@ -76,8 +75,8 @@ export function createFsWatchComponent(d: FsWatchComponentDeps): DaemonComponent
   let timer: NodeJS.Timeout | null = null;
   const discover = () => {
     try {
-      if (readOnly()) { wasReadOnly = true; return; }
-      if (wasReadOnly) { wasReadOnly = false; service.afterReadOnly(); }
+      if (readOnly()) return;
+      if (service.hasPendingRescan()) service.afterReadOnly();
       const rows = d.db.prepare(`SELECT worktree, cwd, MAX(last_activity_at) AS last FROM sessions
         WHERE worktree IS NOT NULL AND cwd IS NOT NULL AND state IN ('active','idle') GROUP BY worktree`).all() as
         { worktree: string; cwd: string; last: number }[];
@@ -90,13 +89,14 @@ export function createFsWatchComponent(d: FsWatchComponentDeps): DaemonComponent
         watched.set(r.worktree, r.last);
       }
       const cutoff = d.now() - (d.idleUnwatchMs ?? 24 * 3600_000);
-      for (const [w, last] of watched) if (last < cutoff) { service.client.unwatch(w as WorktreeId); watched.delete(w); }
+      for (const [w, last] of watched) if (last < cutoff) { service.unwatch(w); watched.delete(w); }
     } catch (e) { d.log('error', 'fswatch: worktree discovery failed', { error: (e as Error).message.slice(0, 200) }); }
   };
 
   return {
     name: 'fswatch',
     service,
+    processor,
     start() {
       service.start();
       discover();

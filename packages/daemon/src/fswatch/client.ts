@@ -74,7 +74,9 @@ export class FsWatchClient {
   }
 
   watch(worktree: string, root: string, sinceEventId: string | null): void {
-    this.watches.set(worktree, { root, lastEventId: sinceEventId, seq: 0 });
+    const prev = this.watches.get(worktree);
+    // Review M5: the helper flushes the old stream and continues the same seq on a re-watch, so keep ours.
+    this.watches.set(worktree, { root, lastEventId: sinceEventId, seq: prev && this.child ? prev.seq : 0 });
     if (this.child) this.send({ v: 1, t: 'watch', worktree: worktree as never, root, sinceEventId });
   }
 
@@ -169,7 +171,12 @@ export class FsWatchClient {
     this.counters.uncleanExits++;
     this.exits = [...this.exits.filter((t) => now - t < this.o.guardWindowMs), now];
     this.log('fswatch exited', { code, signal });
-    if (this.exits.length >= this.o.guardLimit) { this.state = 'tripped'; this.log('fswatch restart guard tripped', { exits: this.exits.length }); return; }
+    if (this.exits.length >= this.o.guardLimit) {
+      this.state = 'tripped';
+      this.log('fswatch restart guard tripped', { exits: this.exits.length });
+      this.rescanAll('helper-restart');        // review I2: nothing is observed from now on; every worktree is a gap
+      return;
+    }
     this.state = 'restarting';
     const delay = Math.min(60_000, this.o.backoffMs * 2 ** this.attempt++);
     this.restartTimer = setTimeout(() => { this.restartTimer = null; this.counters.restarts++; this.start(); }, delay);

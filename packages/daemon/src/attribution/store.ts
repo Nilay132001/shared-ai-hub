@@ -1,5 +1,8 @@
 // packages/daemon/src/attribution/store.ts — persistence of attributions and helper resume state (contract
 // m7-attribution.md §4). Rows are immutable; `body` holds the full AttributionV1, the other columns index it.
+// Review M4: the schema trigger forbids UPDATE only. DELETE is deliberately left to a future retention job (none exists
+// in M7; nothing in M7 deletes rows). The v4 schema is frozen (M8's migration 5 builds on its golden), so any DELETE
+// guard must come as a later migration together with that retention policy.
 import type { DatabaseSync } from 'node:sqlite';
 import { parseAttribution } from '../../../core/src/contracts/attribution.ts';
 import type { AttributionV1 } from '../../../core/src/contracts/attribution.ts';

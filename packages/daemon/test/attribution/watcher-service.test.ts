@@ -35,7 +35,7 @@ function setup(o: { readOnly?: boolean; failFirst?: boolean } = {}) {
   const mk = () => new WatcherService({ store, processor, notifyFsChange: (r) => notified.push(r), readOnly: () => readOnly, now: () => 42 },
     { spawn: () => spawn(process.execPath, [FAKE], { env: { ...process.env, SCENARIO: 'echo' }, stdio: ['pipe', 'pipe', 'inherit'] }) });
   const svc = mk();
-  return { base, db, store, seen, notified, svc, mk, leaveReadOnly: () => { readOnly = false; svc.afterReadOnly(); },
+  return { base, db, store, seen, notified, svc, mk, setReadOnly: (v: boolean) => { readOnly = v; }, leaveReadOnly: () => { readOnly = false; svc.afterReadOnly(); },
     done: async () => { await svc.stop(); db.close(); rmSync(base, { recursive: true, force: true }); } };
 }
 
@@ -107,5 +107,58 @@ test('read-only disk mode: nothing processed or written, resume point kept; leav
     assert.equal(t.svc.client.resumePoint(W), null);
     t.leaveReadOnly();
     assert.equal(t.store.getState(W)?.rescanNeeded, true);
+  } finally { await t.done(); }
+});
+
+// Review fixes (m7-impl-review.md I1, I2, M7).
+const batchMsg = (seq: number, to: string, path: string) => ({ v: 1 as const, t: 'batch' as const, worktree: W, seq, eventIdFrom: to, eventIdTo: to, at: 1,
+  changes: [{ path, flags: ['modified' as const] }], coalesced: 1, part: 1, parts: 1 });
+
+test('I1: a batch refused in a short read-only spell is flagged when the next batch is written, without afterReadOnly()', async () => {
+  const t = setup();
+  try {
+    t.svc.watch(W, '/lab/repo');
+    t.store.patchState(W, '/lab/repo', { rescanNeeded: false }, 1);
+    const onBatch = (m: object) => (t.svc as unknown as { onBatch(m: object): Promise<void> }).onBatch(m);
+    t.setReadOnly(true);
+    await assert.rejects(onBatch(batchMsg(1, '10', 'a.txt')));
+    t.setReadOnly(false);                                   // recovers before any discovery poll: afterReadOnly() not called
+    await onBatch(batchMsg(2, '20', 'b.txt'));
+    const s = t.store.getState(W)!;
+    assert.equal(s.lastEventId, '20');
+    assert.equal(s.rescanNeeded, true, 'the refused batch is a persisted gap');
+    assert.equal(t.svc.hasPendingRescan(), false);
+  } finally { await t.done(); }
+});
+
+test('I2: a crash-loop trip flags every watched worktree and a later stop is not recorded as clean', async () => {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), 'aihub-m7trip-')));
+  const db = openDb(join(base, 'aihub.sqlite'));
+  const store = new AttributionStore(db);
+  const svc = new WatcherService({ store, processor: {} as AttributionProcessor, notifyFsChange: () => {}, readOnly: () => false, now: () => 42 },
+    { guardLimit: 1, backoffMs: 10, spawn: () => spawn(process.execPath, [FAKE], { env: { ...process.env, SCENARIO: 'crash' }, stdio: ['pipe', 'pipe', 'inherit'] }) });
+  try {
+    store.putState({ worktree: W, root: '/lab/repo', lastEventId: '13', lastSeq: 3, rescanNeeded: false, deviceUuid: null, cleanStop: true, updatedAt: 1 });
+    svc.watch(W, '/lab/repo');
+    assert.equal(store.getState(W)?.rescanNeeded, false);
+    svc.start();
+    assert.ok(await until(() => svc.client.state === 'tripped'));
+    await svc.client.idle();
+    assert.equal(store.getState(W)?.rescanNeeded, true);
+    await svc.stop();
+    assert.equal(store.getState(W)?.cleanStop, false);
+  } finally { db.close(); rmSync(base, { recursive: true, force: true }); }
+});
+
+test('M7: unwatch forgets the worktree: no later rescan or state write for it', async () => {
+  const t = setup();
+  try {
+    t.svc.watch(W, '/lab/repo');
+    t.store.patchState(W, '/lab/repo', { rescanNeeded: false }, 1);
+    t.svc.unwatch(W);
+    t.svc.rescanDone(W);
+    (t.svc as unknown as { flagRescan(w: string, r: string): void }).flagRescan(W, 'seq-gap');
+    assert.equal(t.store.getState(W)?.rescanNeeded, false);
+    assert.equal(t.svc.client.resumePoint(W), null);
   } finally { await t.done(); }
 });
