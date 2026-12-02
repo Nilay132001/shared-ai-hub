@@ -16,17 +16,23 @@ import { CursorAdapter } from './cursor.ts';
 import { createDriftMonitor } from './drift.ts';
 import type { DriftMonitor } from './drift.ts';
 import type { DriftSignal } from './record.ts';
+import type { SecurityState } from '../security/reconcile.ts';
 
 export interface StoreRoots { claude?: string; codex?: string; cursor?: string }
 
 export const driftFile = (home: string): string => join(home, 'drift', 'drift.v1.ndjson');
 
-export function buildAdapters(roots: StoreRoots, access: AccessOptions = {}, onDrift?: (s: DriftSignal) => void): BaseAdapter[] {
+/** With `security` (M5 Task 5.12), each adapter's `gateOpen` is the per-app gate and `neverIngest` the M5 list, from the
+ *  same per-tick snapshot the reconciler uses; explicit `access` hooks win. */
+export function buildAdapters(roots: StoreRoots, access: AccessOptions = {}, onDrift?: (s: DriftSignal) => void, security?: SecurityState): BaseAdapter[] {
   const o = { ...access, onDrift };
+  const hooks = (app: 'claude' | 'codex' | 'cursor'): AccessOptions => (security ? {
+    gateOpen: access.gateOpen ?? (() => security.gateOpen(app)),
+    neverIngest: access.neverIngest ?? ((a, id) => security.neverIngest(a, id)) } : {});
   const out: BaseAdapter[] = [];
-  if (roots.claude) out.push(new ClaudeAdapter({ ...o, storeRoot: roots.claude }));
-  if (roots.codex) out.push(new CodexAdapter({ ...o, storeRoot: roots.codex }));
-  if (roots.cursor) out.push(new CursorAdapter({ ...o, storeRoot: roots.cursor }));
+  if (roots.claude) out.push(new ClaudeAdapter({ ...o, ...hooks('claude'), storeRoot: roots.claude }));
+  if (roots.codex) out.push(new CodexAdapter({ ...o, ...hooks('codex'), storeRoot: roots.codex }));
+  if (roots.cursor) out.push(new CursorAdapter({ ...o, ...hooks('cursor'), storeRoot: roots.cursor }));
   return out;
 }
 
@@ -36,7 +42,7 @@ export function adapterComponents(roots: StoreRoots, o: HubServiceOptions & { ac
   return (ctx) => {
     const drift = createDriftMonitor(ctx.log, driftFile(ctx.paths.home));
     o.onMonitor?.(drift);
-    const adapters = buildAdapters(roots, o.access, drift.sink);
+    const adapters = buildAdapters(roots, o.access, drift.sink, o.security);
     return [...hubComponents({ ...o, adapters })(ctx), drift.component];
   };
 }

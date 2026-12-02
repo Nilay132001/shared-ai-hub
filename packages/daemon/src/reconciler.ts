@@ -7,12 +7,25 @@
 // The first tick runs unawaited from start(), so the daemon's socket is never held up by a long first sweep.
 // Sessions are isolated: a failing session (meta, read or write) is counted, retried next tick and dropped after 5
 // consecutive failures (until it shows newer activity); it never blocks the adapter's other sessions or lastListAt.
+// M5 (Task 5.12), only when `security` is passed: every tick re-reads the per-app gate from the trusted approvals store
+// and runs enforceGate first (busy → retried next tick, status `security.purgePending`); a never-ingest session (by id, or
+// by import source) and a real-store session of an app whose gate is not open are skipped BEFORE anything is read; an
+// adapter with M4's readItems has its items passed through ingestSessionContent (taint, storage decision, redaction,
+// retroactive taint, content sinks) instead of the metadata-only insert. Without `security`, M3 behaviour is unchanged.
 import type { DatabaseSync } from 'node:sqlite';
 import { assertStoreRootAllowed, DEFAULT_LAB_ROOT, historyGateOpen, isLabCwd } from './adapter.ts';
 import type { Adapter } from './adapter.ts';
 import type { DaemonComponent } from './daemon.ts';
 import { tx } from './db.ts';
 import type { Logger } from './log.ts';
+import type { AdapterItem, HubSessionMeta, ItemBatch } from './adapters/record.ts';
+import type { StoreKind } from '../../core/src/security/policy.ts';
+// Type-only: the M5 functions arrive through `security` (SecurityState), so the M3 daemon's static import graph does not
+// pull in redact.ts and its vendored tree, which the installed copy (launchd.ts) does not carry.
+import type { SecurityState } from './security/reconcile.ts';
+
+type ItemReader = { readItems(sessionId: string, fromOffset: number, limit: number): Promise<ItemBatch> };
+const hasReadItems = (a: Adapter): a is Adapter & ItemReader => typeof (a as Partial<ItemReader>).readItems === 'function';
 
 export interface ReconcilerOptions {
   db: DatabaseSync; adapters: Adapter[]; log: Logger;
@@ -27,6 +40,7 @@ export interface ReconcilerOptions {
   onWriteError?: (e: unknown) => void;
   storeRootOpts?: { home?: string; gateOpen?: () => boolean };
   labRoot?: string;           // default ~/Developer/aihub-lab
+  security?: SecurityState;   // M5 content path (Task 5.12); absent → M3 metadata-only behaviour
 }
 export interface TickResult { sessions: number; records: number; idled: number; interrupted: number; skipped: boolean; notLab: number }
 
@@ -40,7 +54,10 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
   const limit = o.batchLimit ?? 500;
   const maxBatches = o.maxBatchesPerSession ?? 20;
   const lookback = o.lookbackMs ?? 2 * intervalMs;
+  const sec = o.security ?? null;
   const gateOpen = o.storeRootOpts?.gateOpen ?? historyGateOpen;
+  const gateOpenFor = (a: Adapter): boolean => (sec ? sec.gateOpen(a.app) : gateOpen());
+  const secStatus = { purgePending: false, checkpointPending: false, skippedNeverIngest: 0, skippedGate: 0, contentSessions: 0 };
   const labRoot = o.labRoot ?? DEFAULT_LAB_ROOT;
   for (const a of o.adapters) if ((a.mode ?? 'normal') === 'normal') assertStoreRootAllowed(a.storeRoot, o.storeRootOpts);   // refuse before any read
 
@@ -99,8 +116,25 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
       // Each session is isolated: a failure (meta, read or write) is counted and the session is retried on the next
       // tick; the other sessions of this adapter still run and lastListAt still advances.
       try {
+        if (sec && sec.neverIngest(a.app, s.sessionId)) { secStatus.skippedNeverIngest++; failures.delete(source); continue; }   // never opened
         const meta = await a.sessionMeta(s.sessionId);
-        if (a.mode === 'lab-only' && !gateOpen() && !isLabCwd(meta.cwd, labRoot)) { r.notLab++; failures.delete(source); continue; }   // never opened
+        if (a.mode === 'lab-only' && !gateOpenFor(a) && !isLabCwd(meta.cwd, labRoot)) { r.notLab++; failures.delete(source); continue; }   // never opened
+        let storeKind: StoreKind | null = null;
+        if (sec) {
+          const hm = meta as Partial<HubSessionMeta>;
+          const ext = hm.imported?.externalSessionId ?? null;
+          if (ext !== null && sec.never !== null && sec.never.hasImportSource(ext)) { secStatus.skippedNeverIngest++; failures.delete(source); continue; }
+          if (hm.access !== undefined && !hm.access.allow) { r.notLab++; failures.delete(source); continue; }   // M4 denied: not read
+          // unknown store kind (an adapter without M4 metadata) counts as real: fail closed
+          storeKind = hm.storeKind === 'synthetic' ? 'synthetic' : hm.access?.allow && hm.access.reason === 'lab-session' ? 'lab' : 'real';
+          if (storeKind === 'real' && !sec.gateOpen(a.app)) { secStatus.skippedGate++; failures.delete(source); continue; }
+          if (sec.never === null && storeKind !== 'synthetic') { secStatus.skippedNeverIngest++; failures.delete(source); continue; }
+        }
+        if (sec && storeKind !== null && hasReadItems(a)) {
+          await sweepContent(a, s, source, meta as HubSessionMeta, storeKind, r);
+          failures.delete(source);
+          continue;
+        }
         let offset = (getOffset.get(source) as { offset: number } | undefined)?.offset ?? 0;
         r.sessions++;
         for (let i = 0; i < maxBatches; i++) {
@@ -140,9 +174,56 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
     lastListAt.set(a, t0);
   }
 
+  /** M5 content path for one session: readItems → ingestSessionContent (which stores the rows), then the offset. */
+  async function sweepContent(a: Adapter & ItemReader, s: { sessionId: string; updatedAt: number; carried: boolean }, source: string,
+    meta: HubSessionMeta, store: StoreKind, r: TickResult): Promise<void> {
+    const st = sec!;
+    let offset = (getOffset.get(source) as { offset: number } | undefined)?.offset ?? 0;
+    r.sessions++;
+    secStatus.contentSessions++;
+    for (let i = 0; i < maxBatches; i++) {
+      const batch = await a.readItems(s.sessionId, offset, limit);
+      if (s.carried && batch.items.length === 0) break;
+      const lastAt = batch.items.reduce((m, x: AdapterItem) => Math.max(m, x.record.at ?? 0), 0);
+      const activity = Math.max(lastAt, meta.endedAt ?? 0, batch.items.length === 0 ? s.updatedAt : 0);
+      // the session row first (ingestSessionContent records its store kind on it), then the content, then the offset:
+      // a crash in between re-reads the batch and INSERT OR IGNORE dedupes it
+      tx(o.db, () => {
+        upSession.run({ app: a.app, sid: s.sessionId, cwd: meta.cwd, tp: meta.transcriptPath, state: meta.endedAt !== null ? 'ended' : 'active',
+          at: activity, ended: meta.endedAt, now: now() });
+      });
+      const res = st.ingest(o.db, { app: a.app, sessionId: s.sessionId, projectRoot: meta.cwd, store,
+        drift: batch.drift.length > 0,
+        importedFrom: meta.imported ? { app: meta.imported.from, externalSessionId: meta.imported.externalSessionId } : null,
+        items: batch.items.map(st.toTaintInput), spool: st.deps.spool?.(a.app, s.sessionId) ?? [], marker: st.deps.marker?.(a.app, s.sessionId) ?? null },
+      now());
+      if (!res.read) throw new Error(`content path refused the session (${res.why})`);   // pre-checked above; never expected
+      if (!res.durable) secStatus.checkpointPending = true;
+      tx(o.db, () => { setOffset.run(source, batch.nextOffset, now()); });
+      r.records += batch.items.length;
+      offset = batch.nextOffset;
+      if (batch.items.length < limit) break;
+      if (i === maxBatches - 1) (pending.get(a) ?? new Map()).set(s.sessionId, null);
+    }
+  }
+
   async function runTick(): Promise<TickResult> {
     const r: TickResult = { sessions: 0, records: 0, idled: 0, interrupted: 0, skipped: false, notLab: 0 };
     if (o.canWrite && !o.canWrite()) return { ...r, skipped: true };
+    if (sec) {
+      sec.refresh();
+      if (secStatus.checkpointPending) secStatus.checkpointPending = !sec.checkpointDurable(o.db);
+      try {
+        const g = sec.enforceGate(o.db);
+        secStatus.purgePending = !g.ok;
+        if (!g.ok) o.log.log('warn', 'gate enforcement incomplete; retried next tick', { error: g.error });
+        else if (g.value.purgedApps.length > 0) o.log.log('info', 'gate enforcement purged real-store content', { apps: g.value.purgedApps.join(',') });
+      } catch (e) {
+        secStatus.purgePending = true;
+        totals.errors++;
+        o.log.log('error', 'gate enforcement failed', { error: (e as Error).message });
+      }
+    }
     for (const a of o.adapters) {
       try { await sweep(a, r); } catch (e) {                         // listSessions failed: lastListAt is not advanced
         totals.errors++;
@@ -181,6 +262,9 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
       timer = setInterval(() => { void tick(); }, intervalMs);
     },
     async stop() { if (timer) clearInterval(timer); timer = null; if (running) await running; },
-    status() { return { ...totals, adapters: o.adapters.map((a) => `${a.app}:${a.mode ?? 'normal'}`), intervalMs }; },
+    status() {
+      return { ...totals, adapters: o.adapters.map((a) => `${a.app}:${a.mode ?? 'normal'}`), intervalMs,
+        ...(sec ? { security: { gate: sec.gate.state, ...secStatus } } : {}) };
+    },
   };
 }
