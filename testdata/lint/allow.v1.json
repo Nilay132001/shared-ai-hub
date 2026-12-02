@@ -1,0 +1,29 @@
+{
+  "v": 1,
+  "entries": [
+    {
+      "file": "guard-corpus.json",
+      "rule": "host",
+      "lineSha256": "f9dabfc643a1a0c36f9dfbf321a1eeef5819736402c5a28349d3d3d29d0d0852",
+      "reason": "Reviewed M2 synthetic guard input (not a real host, credential or address): case fr1-golang-migrate, single-letter placeholder host in a migrate command; data only, never executed"
+    },
+    {
+      "file": "restricted-corpus.json",
+      "rule": "redactor",
+      "lineSha256": "a31a0a52dea0e131f7e8ac24462f2e91707ddf8dfd60f77da83f42c82ce5b477",
+      "reason": "Reviewed M2 synthetic guard input (not a real host, credential or address): case fr2-mcp-postgres-uri, credentials-URL shape with a 2-letter fake password on a .invalid host, needed to test that a URL is not a local path"
+    },
+    {
+      "file": "restricted-corpus.json",
+      "rule": "email",
+      "lineSha256": "a31a0a52dea0e131f7e8ac24462f2e91707ddf8dfd60f77da83f42c82ce5b477",
+      "reason": "Reviewed M2 synthetic guard input (not a real host, credential or address): case fr2-mcp-postgres-uri, the fake userinfo of that same URL (matches the email pattern)"
+    },
+    {
+      "file": "restricted-corpus.json",
+      "rule": "email",
+      "lineSha256": "66271141dda03a06cbbfb3bbbfdff8f9df5fd93fef754a69f883ab0aeadcb8a3",
+      "reason": "Reviewed M2 synthetic guard input (not a real host, credential or address): case fr3-scp-style, scp-style user:password at a .invalid host that must not be treated as a local path"
+    }
+  ]
+}
