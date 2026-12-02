@@ -1,4 +1,5 @@
-// packages/cli/src/main.ts — `aihub` CLI. M3 adds only `aihub daemon install|uninstall [--approve] [--launch-agents-dir DIR]`.
+// packages/cli/src/main.ts — `aihub` CLI. M3: `aihub daemon install|uninstall [--approve] [--launch-agents-dir DIR]`;
+// M5: history/release/policy; M10: every other root goes to the generated function commands (fn-cli.ts).
 // Exit codes: 0 done, 2 dry run (approval required), 1 refused/failed, 64 usage.
 import { spawnSync } from 'node:child_process';
 import { homedir, userInfo } from 'node:os';
@@ -19,7 +20,8 @@ const exec: Exec = (cmd, a) => {
 
 function main(): number {
   if (args[0] === 'history' || args[0] === 'release' || args[0] === 'policy') return runSecurityCli(args, realSecurityDeps());
-  if (args[0] !== 'daemon' || (args[1] !== 'install' && args[1] !== 'uninstall')) { process.stderr.write(USAGE); return 64; }
+  if (args[0] !== 'daemon') return -1;                                  // function commands: fn-cli.ts (M10)
+  if (args[1] !== 'install' && args[1] !== 'uninstall') { process.stderr.write(USAGE); return 64; }
   let approve = false;
   let launchAgentsDir: string | undefined;
   for (let i = 2; i < args.length; i++) {
@@ -37,4 +39,13 @@ function main(): number {
   return r.message.startsWith('dry run') ? 2 : 1;
 }
 
-process.exit(main());
+const code = main();
+if (code !== -1) process.exit(code);
+else {
+  const { cliMain } = await import('./fn-cli.ts');
+  const { rpcCall } = await import('../../daemon/src/client.ts');
+  const { daemonPaths } = await import('../../daemon/src/daemon-paths.ts');
+  const sock = daemonPaths(hubHome()).socket;
+  process.exit(await cliMain(args, { cwd: process.cwd(), now: Date.now, out: (s) => process.stdout.write(s),
+    err: (s) => process.stderr.write(s), call: (m, p) => rpcCall(sock, m, p, 10_000) }));
+}
