@@ -76,6 +76,9 @@ export interface DaemonOptions {
   peerReader?: PeerReader | null;
   /** Run the identity self-test at start and refuse to start if it fails (main.ts: true; in-process tests: false). */
   requirePeerIdentity?: boolean;
+  /** M10 (m10-functions v6 §5a): called with the complete handler map right after component registration; a throw is
+   *  a start failure (logged, counted by the restart guard). `main.ts` passes `assertHandlerSet`. */
+  onRegistered?: (handlers: Readonly<Record<string, RpcHandler>>) => void;
 }
 
 /** The peer-credential reader is missing or did not identify the daemon's own test connection. */
@@ -179,6 +182,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     }
     planned = opts.components?.({ paths, log, now }) ?? [];
     registerComponentRpc(planned, handlers, (c) => started.has(c));
+    opts.onRegistered?.(handlers);
     for (const c of planned) {
       await c.start();
       started.add(c);
