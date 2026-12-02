@@ -12,7 +12,8 @@ import { testGitEnv } from '../../../fixtures/src/git-trees.ts';
 
 /** Since Task 6.11 the M6 migration is in M3's MIGRATIONS (version 3); PRE_M6 is the schema an older aihubd had. */
 export const M6_MIGRATIONS = MIGRATIONS;
-export const PRE_M6_MIGRATIONS = MIGRATIONS.filter((m) => m.sql !== M6_MIGRATION_SQL);
+// M7 appended migration 4: PRE_M6 is pinned to the versions before M6's (not "everything but M6").
+export const PRE_M6_MIGRATIONS = MIGRATIONS.filter((m) => m.version < MIGRATIONS.find((x) => x.sql === M6_MIGRATION_SQL)!.version);
 
 export function makeEngine(o: Partial<EngineOptions> = {}): { engine: SnapshotEngine; hub: string } {
   const hub = makeTempRoot('hub');

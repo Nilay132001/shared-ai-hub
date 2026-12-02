@@ -1,0 +1,15 @@
+[
+ {"name":"user-source","error":"source","patch":{"source":{"kind":"user"}}},
+ {"name":"shell-exact","error":"exact needs an edit tool or a hub restore","patch":{"source":{"kind":"agent-shell-window","app":"claude","sessionId":"s-1","spoolEventId":"ac24c7c0fd4ba4af35c1f4a6e2c06f472fb1eb2e9861dc549e91398d3e270d08","tool":"Bash"}}},
+ {"name":"unknown-exact","error":"exact needs an edit tool or a hub restore","patch":{"source":{"kind":"unknown"}}},
+ {"name":"absolute-path","error":"path","patch":{"path":"/Users/fake/dev/lab-repo/src/app.ts"}},
+ {"name":"dotdot-path","error":"path","patch":{"path":"src/../x"}},
+ {"name":"secret-hashed","error":"secret file hashed","patch":{"path":"secret:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}},
+ {"name":"removed-hashed","error":"removed file has a hash","patch":{"change":"removed"}},
+ {"name":"evidence-missing","error":"evidence lacks the source event","patch":{"evidence":["1111111111111111111111111111111111111111111111111111111111111111"]}},
+ {"name":"version-2","error":"not a v1 object","patch":{"v":2}},
+ {"name":"empty-conflict","error":"conflict","patch":{"conflict":{"otherSources":[],"windowMs":60000}}},
+ {"name":"blob-without-sha","error":"hash pair","patch":{"contentSha256":null}},
+ {"name":"blob-not-hex40","error":"blob","patch":{"blob":"xyz"}},
+ {"name":"exact-pre-only","error":"exact needs Pre and Post evidence","patch":{"evidence":["ac24c7c0fd4ba4af35c1f4a6e2c06f472fb1eb2e9861dc549e91398d3e270d08"]}}
+]

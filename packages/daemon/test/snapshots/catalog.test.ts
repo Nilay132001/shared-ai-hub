@@ -18,7 +18,7 @@ test('catalog: migration upgrades an existing v1 database in place; schema versi
   const v1 = openDb(file, MIGRATIONS);
   v1.prepare("INSERT INTO snapshots (id, worktree, ref, at, trigger, status) VALUES ('OLD', 'w', 'refs/x', 1, 'user', 'ok')").run();
   v1.close();
-  const db = openDb(file, M6_MIGRATIONS);
+  const db = openDb(file, M6_MIGRATIONS.slice(0, MIGRATIONS.length + 1));   // pinned to M6 (M7 appended migration 4)
   assert.equal(userVersion(db), MIGRATIONS.length + 1);
   const old = db.prepare("SELECT integrity, counts FROM snapshots WHERE id = 'OLD'").get() as { integrity: string; counts: string };
   assert.deepEqual({ ...old }, { integrity: 'unverified', counts: '{}' });
@@ -50,14 +50,15 @@ test('6.11: the M6 migration is version 3 in MIGRATIONS; migrating up from the v
   const { schemaSql } = await import('../../src/db.ts');
   const { MIGRATIONS: ALL, SCHEMA_VERSION } = await import('../../src/schema.ts');
   assert.equal(ALL[2].version, 3);
-  assert.equal(SCHEMA_VERSION, 3);
+  assert.ok(SCHEMA_VERSION >= 3);   // M7 appended migration 4; this test stays pinned to v3
+  const V3 = ALL.slice(0, 3);
   const file = join(makeTempRoot('cat-v3'), 'aihub.sqlite');
   const v2 = openDb(file, []);
   v2.exec(readFileSync(new URL('../fixtures/schema-v2.sql', import.meta.url), 'utf8'));
   v2.exec('PRAGMA user_version = 2');
   v2.prepare("INSERT INTO ingest_offsets (source, inode, offset, updated_at) VALUES ('spool:events.ndjson', 1, 42, 0)").run();
   v2.close();
-  const db = openDb(file, ALL);
+  const db = openDb(file, V3);
   assert.equal(userVersion(db), 3);
   assert.equal(schemaSql(db), readFileSync(new URL('../fixtures/schema-v3.sql', import.meta.url), 'utf8'));
   assert.equal((db.prepare('SELECT offset FROM ingest_offsets').get() as { offset: number }).offset, 42);
