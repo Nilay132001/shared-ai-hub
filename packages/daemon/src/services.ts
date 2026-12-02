@@ -19,6 +19,12 @@ import { createSnapshotService } from './snapshots/service.ts';
 import { createFsWatchComponent } from './attribution/component.ts';
 import type { ChildProcess } from 'node:child_process';
 import { createWiredTakeoverComponent } from './takeover/wire.ts';
+import { createMcpSeen, fnComponent } from './fn/invoke.ts';
+import { liveFnDeps } from './fn/bind.ts';
+import { toM9Context } from './fn/bind-takeover.ts';
+import type { TakeoverFns } from './fn/bind-takeover.ts';
+import { guardComponents } from './fn/socket-allowlist.ts';
+import type { PeerInfoReader } from './fn/peer-info.ts';
 
 export interface HubServiceOptions {
   adapters?: Adapter[];
@@ -37,9 +43,13 @@ export interface HubServiceOptions {
   /** M7 change watcher (Task 7.5 Step 7). Opt-in: absent → no fswatch component. main.ts does not pass it yet (no
    *  installed app dir / helper path exists before M12). `maxHashBytes` defaults to the policy default staleMaxBytes. */
   fswatch?: { spawn: () => ChildProcess; maxHashBytes?: number; pollMs?: number };
-  /** M9 takeover component (Task 9.11). Opt-in: main.ts does not pass it. Without M10 its socket caller is always
-   *  unknown-agent (fail safe). `pollMs` for tests. */
+  /** M9 takeover component (Task 9.11). Opt-in: main.ts does not pass it. Its socket caller is derived by M10's
+   *  wrapper (toM9Context); `pollMs` for tests. */
   takeover?: { pollMs?: number };
+  /** M10 `fn` component (always on) and its PeerInfo reader (default NO_PEER_INFO: gated helper). */
+  fn?: { peerInfo?: PeerInfoReader };
+  /** Components added after the hub's own (M4 drift), guarded with them (m10 v6 §5a). */
+  extra?: (ctx: DaemonContext) => DaemonComponent[];
 }
 
 export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) => DaemonComponent[] {
@@ -59,6 +69,17 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
     const reconciler = createReconciler({ db, adapters: o.adapters ?? [], log: ctx.log, now: ctx.now, intervalMs: o.reconcileIntervalMs,
       canWrite: disk.canWrite, onWriteError: disk.reportWriteError, security: o.security });
     const components: DaemonComponent[] = [dbComponent, disk, ingest, reconciler];
+    // M10 (m10-functions v6 §5a): every component goes through guardComponents; `fn` is added last.
+    const finish = (list: DaemonComponent[]): DaemonComponent[] => {
+      list.push(...(o.extra?.(ctx) ?? []));
+      const tk = list.find((c) => c.name === 'takeover') as (DaemonComponent & { inner?: { functions: TakeoverFns } }) | undefined;
+      const deps = liveFnDeps({ db, paths: ctx.paths, now: ctx.now, diskMode: () => disk.mode(), peerInfo: o.fn?.peerInfo,
+        takeover: tk?.inner?.functions ?? null });
+      const fn = fnComponent(deps, createMcpSeen(ctx.now));
+      list.push({ ...fn, start: async () => { await deps.ready(); } });
+      const syncApproved = o.approvedInfra?.has('snapshots.sync') ?? false;
+      return guardComponents(list, deps, { open: (g) => g === 'risky-snapshot-then-allow' && syncApproved });
+    };
     const log = (l: 'info' | 'warn' | 'error', m: string, f?: Record<string, unknown>) => ctx.log.log(l, m, f as LogFields | undefined);
     const secretPatterns = policySecretPatterns(ctx.paths.config, validateCompiledPolicy);
     const addFsWatch = () => {
@@ -69,28 +90,27 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
     };
     const addTakeover = () => {
       if (!o.takeover) return;
-      components.push(createWiredTakeoverComponent({ db, paths: ctx.paths, now: ctx.now, engine, pollMs: o.takeover.pollMs,
+      components.push(createWiredTakeoverComponent({ db, paths: ctx.paths, now: ctx.now, engine, pollMs: o.takeover.pollMs, toContext: toM9Context,
         spoolBacklog: () => (ingest.status() as { backlog?: boolean }).backlog === true }));
     };
-    if (o.snapshots === false) { addFsWatch(); addTakeover(); return components; }
+    if (o.snapshots === false) { addFsWatch(); addTakeover(); return finish(components); }
     // A bad config/snapshots.json stops only the snapshot component, never the daemon (Task 6.11 step 3).
     let cfg;
     try { cfg = loadSnapshotConfig(join(ctx.paths.config, 'snapshots.json')); } catch (e) {
       ctx.log.log('error', 'snapshots: config invalid; snapshot component not started', { error: (e as Error).message });
       addFsWatch();
       addTakeover();
-      return components;
+      return finish(components);
     }
     engine = new SnapshotEngine({ db, snapshotsDir: ctx.paths.snapshots, hubHome: ctx.paths.home, now: ctx.now,
       diskMode: () => disk.mode(), quotaRepoBytes: cfg.quotaRepoBytes, quotaTotalBytes: cfg.quotaTotalBytes,
       secretPatterns, log });   // fail closed (D21)
     const backupDir = cfg.backupDir;
-    // Socket methods: no M10 wrapComponentMethod exists yet, so handlers get no `caller` and fail closed
-    // (reads not-found, writes policy-denied) until M10 wires the wrapper (precondition 4a).
+    // Socket methods are wrapped by M10's guardComponents (finish below): caller derived from the m3 v7 ctx.
     components.push(createSnapshotService({ engine, db, now: ctx.now, backupDir: () => backupDir,
       riskySync: o.approvedInfra?.has('snapshots.sync') ?? false, log }));
     addFsWatch();
     addTakeover();
-    return components;
+    return finish(components);
   };
 }

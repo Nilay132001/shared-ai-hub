@@ -19,6 +19,7 @@ import type { DiskThresholds } from './disk.ts';
 import { AlreadyRunningError } from './lock.ts';
 import { CrashLoopError, installCrashHandler, UncountedStartError } from './restart-guard.ts';
 import { hubComponents } from './services.ts';
+import { assertHandlerSet } from './fn/socket-allowlist.ts';
 
 installCrashHandler();
 const underLaunchd = process.env.AIHUB_LAUNCHD === '1';
@@ -43,7 +44,7 @@ if (!peerReader) {
 
 try {
   const d = await startDaemon({
-    home, resetRestartGuard: reset, peerReader, requirePeerIdentity: true,
+    home, resetRestartGuard: reset, peerReader, requirePeerIdentity: true, onRegistered: assertHandlerSet,
     components: hubComponents({ thresholds }),
   });
   const shutdown = () => { void d.stop().then(() => process.exit(0)); };

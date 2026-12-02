@@ -3,9 +3,9 @@
 // `UPSTREAM_GAPS`, reported by `status()`): it either withholds content or makes the result `degraded`, never
 // `complete`/`fresh` on evidence M9 did not get.
 //
-// M10 (`deriveIdentity`, `wrapComponentMethod`, `invoke`) is NOT merged: the socket method `takeover.healthCheck` gets
-// no wrapper caller, so `toContext` is the fail-safe UNKNOWN context (every worktree hidden), and `takeover_task` /
-// `verify_context` are reachable by nobody (no `invoke`). Nothing here reads a caller-supplied identity.
+// M10: `takeover.healthCheck` is wrapped by `guardComponents` (hubComponents) and `toContext` (fn/bind-takeover.ts
+// toM9Context) maps the derived caller; `takeover_task` / `verify_context` are reached only through `invoke`. With the
+// default PeerInfo reader every caller is unknown-agent. Nothing here reads a caller-supplied identity.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -265,6 +265,6 @@ export function createWiredTakeoverComponent(o: TakeoverWiringOptions): DaemonCo
     },
     async start() { redactorLoaded = await up.ready(); inner.start(); },
     stop: () => inner.stop(),
-    status: () => ({ ...inner.status(), identity: 'unbound (no M10): every caller unknown-agent', gaps: UPSTREAM_GAPS.length, redactor: redactorLoaded }),
+    status: () => ({ ...inner.status(), identity: 'M10 wrapper, default PeerInfo reader NONE (gated helper): every caller unknown-agent', gaps: UPSTREAM_GAPS.length, redactor: redactorLoaded }),
   };
 }

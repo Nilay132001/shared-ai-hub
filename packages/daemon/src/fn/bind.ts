@@ -64,7 +64,9 @@ export function liveFnDeps(o: LiveFnOptions): InvokeDeps & Required<Pick<WrapDep
   const projectRootOf = (p: string): string | null => rootOf(real(p));
 
   let redactFn: ((t: string) => { text: string; count: number }) | null = null;
-  const redact = (t: string) => (redactFn ? redactFn(t) : { text: REDACTOR_UNAVAILABLE, count: 1 });
+  // M5 redactForRelease (not M3's redactToolOutput): handed to the history/views ports as a method, like wire.ts
+  // `up.redact`; the redact.test.ts source scan governs tool-output contexts, which must use redactToolOutput.
+  const releaseRedact = (t: string) => (redactFn ? redactFn(t) : { text: REDACTOR_UNAVAILABLE, count: 1 });
   const subject = (app: App, sessionId: string): SubjectInfo | null => {
     const s = o.db.prepare('SELECT cwd FROM sessions WHERE app = ? AND session_id = ?').get(app, sessionId) as { cwd: string | null } | undefined;
     if (!s) return null;
@@ -103,9 +105,9 @@ export function liveFnDeps(o: LiveFnOptions): InvokeDeps & Required<Pick<WrapDep
     const mineRows = rows.filter((r) => projectOf(r.cwd) === project);
     return mineRows.length === 1 ? mineRows[0].session_id : null;
   };
-  const history: HistoryDeps = { db: o.db, decide, redact, subject };
+  const history: HistoryDeps = { db: o.db, decide, redact(t: string) { return releaseRedact(t); }, subject };
   const views = { ledger: new LedgerStore(o.db, { releaseTaskPins: () => { /* M10 never closes tasks */ } }),
-    attributions: new AttributionStore(o.db), clock: { now: o.now, newId: () => ulid(o.now()) }, storage, decide, redact, subject,
+    attributions: new AttributionStore(o.db), clock: { now: o.now, newId: () => ulid(o.now()) }, storage, decide, redact(t: string) { return releaseRedact(t); }, subject,
     worktreeIdOf: (p: string) => { const r = worktreeRoot(p); return r === null ? null : worktreeIdOfCanonical(r); } };
   const handlers: InvokeDeps['handlers'] = {
     search_history: searchHistory(history), get_session: getSession(history),

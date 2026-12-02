@@ -62,7 +62,7 @@ test('aihubd with the M4 adapters: status lists them and the drift monitor; no-h
     await waitFor(() => APPS.every((a) => count(db, a) > 0), 5000, 'first ingest');
     const comps = d.status().components as Record<string, Record<string, unknown>>;
     assert.deepEqual(comps.reconciler.adapters, ['claude:normal', 'codex:normal', 'cursor:normal']);
-    assert.deepEqual(Object.keys(comps), ['db', 'disk', 'ingest', 'reconciler', 'snapshots', 'drift']);
+    assert.deepEqual(Object.keys(comps), ['db', 'disk', 'ingest', 'reconciler', 'snapshots', 'drift', 'fn']);   // M10 fn last
     for (const s of stores) {
       const target = s.sessions.find((x) => x.rel !== null && x.name !== 'truncated-tail')!;
       const before = count(db, s.app, target.id);
@@ -75,7 +75,9 @@ test('aihubd with the M4 adapters: status lists them and the drift monitor; no-h
     assert.deepEqual(findCanaries(all, 4701), [], 'no content stored');
     assert.equal(monitor!.component.status().signals, 0);
     assert.ok(!existsSync(join(home, 'cache')), 'the daemon never copies a Codex state DB');
-    assert.deepEqual(await rpcCall(d.paths.socket, 'drift.check', { app: 'claude', sessionId: 'none' }), { restricted: false });
+    // M10 Task 9: drift.check is wrapped (agent-read, session in the caller project); the default PeerInfo reader gives
+    // unknown-agent (no project) → not-found. The direct component answer stays covered by drift.test.ts.
+    await assert.rejects(rpcCall(d.paths.socket, 'drift.check', { app: 'claude', sessionId: 'none' }), (e: Error & { code?: string }) => e.code === 'not-found');
     db.close();
   } finally { await d.stop(); }
 });
