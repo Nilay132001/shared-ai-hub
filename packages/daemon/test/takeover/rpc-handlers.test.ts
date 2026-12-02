@@ -77,3 +77,14 @@ test('health_check is identity-checked and writes nothing', async () => {
   assert.ok(validateHealth(r).ok);
   assert.equal(wd.handoffs.length, 0);
 });
+
+test('review I2: health_check gives the same error for an existing and a missing worktree (no existence oracle)', async () => {
+  const f = takeoverFunctions(fakePorts(world()), err);
+  const codeOf = (p: Promise<unknown>) => p.then(() => 'ok', (e: FnError) => e.code);
+  // A proven codex agent naming another app, and a bad app value: decided before the path is looked at.
+  for (const app of ['claude', 'bogus']) {
+    const existing = await codeOf(f.health_check({ worktree: W.worktree, app }, ctx()));
+    const missing = await codeOf(f.health_check({ worktree: '/Users/fake/nowhere', app }, ctx()));
+    assert.equal(existing, missing, app);
+  }
+});

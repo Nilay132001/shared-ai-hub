@@ -75,9 +75,12 @@ export function takeoverFunctions<E>(ports: TakeoverPorts<E>, err: MakeError) {
     /** Agent-callable, identity-checked, policy-filtered (coordinator ruling): the worktree must be in the caller's
      *  derived project, else `worktree-unknown` (no existence oracle). */
     async health_check(input: Record<string, unknown>, ctx: M9FnContext) {
-      const w = ports.resolveWorktree(worktreeOf(input, ctx, err));
-      if (w === null) throw err('worktree-unknown', 'not found');
+      // Review I2: input and identity are decided BEFORE the path is resolved, so every later failure is the same
+      // `worktree-unknown` whether or not the path exists (no existence oracle).
+      const path = worktreeOf(input, ctx, err);
       const c = identityInput(ctx, input.app, err);
+      const w = ports.resolveWorktree(path);
+      if (w === null) throw err('worktree-unknown', 'not found');
       const freshMs = ports.config.hookFreshMs ?? HEALTH_DEFAULTS.hookFreshMs;
       const t = decideTrust(c.identity, { app: c.app, sessionId: c.sessionId }, w, ports.project(w).root, ports.recentSessions(w, c.app, ports.now() - freshMs));
       if (!t.sameProject) throw err('worktree-unknown', 'not found');
