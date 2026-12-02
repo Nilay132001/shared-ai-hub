@@ -61,7 +61,7 @@ test('CLI paths are unique, never a reserved root, and every flag/positional map
 });
 
 test('never-exposed names are not table rows; error registry and exit codes are complete and distinct', () => {
-  for (const n of [...NEVER_EXPOSED, ...NON_TABLE_RPC]) assert.ok(!FUNCTIONS.some((r) => r.name === n), n);
+  for (const n of [...NEVER_EXPOSED, ...NON_TABLE_RPC]) assert.ok(!FUNCTIONS.some((r) => (r.name as string) === n), n);
   const codes = Object.values(EXIT_CODES);
   assert.equal(new Set(codes).size, codes.length);
   assert.ok(!codes.includes(0) && !codes.includes(20));
