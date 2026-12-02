@@ -6,13 +6,15 @@
 // (The fourth workload, a real aihubd process, is spawned by the harness directly.) M6 adds a snapshot-catalog workload.
 import { join } from 'node:path';
 import { openDb, tx } from '../src/db.ts';
+import { MIGRATIONS } from '../src/schema.ts';
 import { ingestSpool } from '../src/ingest.ts';
 import { nullLogger } from '../src/log.ts';
 import { createReconciler } from '../src/reconciler.ts';
 import { seedCrashStub } from './spool-fixtures.ts';
 
 const [home, workload] = process.argv.slice(2);
-const db = openDb(join(home, 'db', 'aihub.sqlite'));
+// The ledger workload writes v1-shaped tasks/items rows, so it runs at v1 (M8's migration 5 rebuilds `items`).
+const db = openDb(join(home, 'db', 'aihub.sqlite'), workload === 'ledger' ? MIGRATIONS.slice(0, 1) : MIGRATIONS);
 const stub = workload === 'reconcile' ? seedCrashStub(join(home, 'fake-store')) : null;   // seeded before "ready"
 process.stdout.write('ready\n');
 
