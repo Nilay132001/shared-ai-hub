@@ -43,7 +43,9 @@ test('9.11: aihubd with the takeover component: only takeover.healthCheck on the
     assert.match(st.components.takeover.identity ?? '', /unknown-agent/);
     assert.equal(st.components.takeover.gaps, UPSTREAM_GAPS.length);
     await assert.rejects(rpcCall(sock, 'takeover.healthCheck', { worktreePath: repo(), app: 'codex' }), code('not-found'));
-    await assert.rejects(rpcCall(sock, 'takeover.healthCheck', { worktreePath: 'relative/path' }), code('bad-request'));
+    // M10 Task 9: the socket wrapper answers first — unknown-agent has no caller project → not-found (§5a), before M9's
+    // own input check could answer bad-request (no input-validity oracle for an unproven caller).
+    await assert.rejects(rpcCall(sock, 'takeover.healthCheck', { worktreePath: 'relative/path' }), code('not-found'));
     for (const m of ['takeover.takeoverTask', 'takeover.takeover_task', 'takeover.verifyContext', 'takeover.verify_context', 'takeover.buildPacket']) {
       await assert.rejects(rpcCall(sock, m, {}), code('unknown-method'), m);
     }

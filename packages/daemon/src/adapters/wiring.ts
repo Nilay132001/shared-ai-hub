@@ -43,6 +43,6 @@ export function adapterComponents(roots: StoreRoots, o: HubServiceOptions & { ac
     const drift = createDriftMonitor(ctx.log, driftFile(ctx.paths.home));
     o.onMonitor?.(drift);
     const adapters = buildAdapters(roots, o.access, drift.sink, o.security);
-    return [...hubComponents({ ...o, adapters })(ctx), drift.component];
+    return hubComponents({ ...o, adapters, extra: () => [drift.component] })(ctx);
   };
 }

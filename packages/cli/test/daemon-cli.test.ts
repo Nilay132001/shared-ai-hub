@@ -45,3 +45,13 @@ test('--launch-agents-dir with a missing value or a value starting with -- is a 
   assert.equal(run(['daemon', 'install', '--launch-agents-dir'], env).status, 64);
   assert.equal(run(['daemon', 'install', '--launch-agents-dir', '--approve'], env).status, 64);
 });
+
+test('M10: with no daemon, `aihub status` exits 69 (hub offline), `aihub health` exits 20, a reserved root exits 64', () => {
+  const home = mkdtempSync(join(tmpdir(), 'm10c-'));
+  const run = (...a: string[]) => spawnSync(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)), ...a],
+    { env: { ...process.env, AIHUB_HOME: home, HOME: tmp() }, encoding: 'utf8' });
+  assert.equal(run('status').status, 69);
+  assert.match(run('status').stderr, /hub offline/);
+  assert.equal(run('health', '--app', 'codex').status, 20);
+  assert.equal(run('restore').status, 64);
+});

@@ -18,7 +18,10 @@ export const AUDIT_KINDS: readonly AuditKind[] = Object.freeze(['content-respons
 /** Fixed note codes (never free text). `policy-written` notes name weakened settings. */
 export const AUDIT_NOTES: readonly string[] = Object.freeze(['staleCheck=false', 'riskyAction=allow',
   'staleCheck=false,riskyAction=allow', 'purged', 'purge-incomplete', 'first-pass-metadata-only', 'retroactive-taint',
-  'gate-invalidated', 'exfil-suspected']);
+  'gate-invalidated', 'exfil-suspected',
+  // M10 (m10-functions v6 §2): identity and output notes of function-call records
+  'identity-unproven', 'identity-mismatch', 'identity-nested', 'output-invalid', 'truncated',
+  'session-mismatch']);   // M10 impl review M3: a write naming another session than the bound one
 
 export interface AuditItem {
   app: App; sessionId: string; recordId: string | null; kind: ContentKind;
