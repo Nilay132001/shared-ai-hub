@@ -7,6 +7,7 @@ import { createDiskMonitor, statfsSource } from './disk.ts';
 import type { DiskThresholds, FreeSpaceSource } from './disk.ts';
 import { createIngestService } from './ingest-service.ts';
 import { createReconciler } from './reconciler.ts';
+import type { SecurityState } from './security/reconcile.ts';
 
 export interface HubServiceOptions {
   adapters?: Adapter[];
@@ -16,6 +17,8 @@ export interface HubServiceOptions {
   ingestIntervalMs?: number;
   reconcileIntervalMs?: number;
   diskIntervalMs?: number;
+  /** M5 content path (Task 5.12). Absent → M3 metadata-only reconciler. aihubd's main.ts does not pass it yet. */
+  security?: SecurityState;
 }
 
 export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) => DaemonComponent[] {
@@ -32,7 +35,7 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
     const ingest = createIngestService({ db, file: ctx.paths.spoolFile, log: ctx.log, intervalMs: o.ingestIntervalMs,
       canWrite: disk.canWrite, onWriteError: disk.reportWriteError });
     const reconciler = createReconciler({ db, adapters: o.adapters ?? [], log: ctx.log, now: ctx.now, intervalMs: o.reconcileIntervalMs,
-      canWrite: disk.canWrite, onWriteError: disk.reportWriteError });
+      canWrite: disk.canWrite, onWriteError: disk.reportWriteError, security: o.security });
     return [dbComponent, disk, ingest, reconciler];
   };
 }

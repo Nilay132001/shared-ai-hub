@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { hubHome } from '../../core/src/paths.ts';
 import { installAgent, uninstallAgent } from '../../daemon/src/launchd.ts';
 import type { Exec } from '../../daemon/src/launchd.ts';
+import { runSecurityCli } from './security-cli.ts';
+import { realSecurityDeps } from './security-deps.ts';
 
 // The real install (no --launch-agents-dir) is a Nilay-only STOP; tests always pass a temp --launch-agents-dir.
 const USAGE = 'usage: aihub daemon install|uninstall [--approve] [--launch-agents-dir DIR]\n';
@@ -16,6 +18,7 @@ const exec: Exec = (cmd, a) => {
 };
 
 function main(): number {
+  if (args[0] === 'history' || args[0] === 'release' || args[0] === 'policy') return runSecurityCli(args, realSecurityDeps());
   if (args[0] !== 'daemon' || (args[1] !== 'install' && args[1] !== 'uninstall')) { process.stderr.write(USAGE); return 64; }
   let approve = false;
   let launchAgentsDir: string | undefined;

@@ -2,3 +2,5 @@ node_modules/
 .lab-build/
 .DS_Store
 swift/.build/
+swift-approvals/.build/
+/.build/

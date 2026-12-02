@@ -1,0 +1,6 @@
+[projects."/Users/fake/dev/lab-repo"]
+access = "internal"
+providers = ["claude", "codex"]
+
+[projects."/Users/fake/dev/secret-project"]
+access = "restricted"

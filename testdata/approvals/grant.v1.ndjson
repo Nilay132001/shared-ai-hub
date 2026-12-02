@@ -1,0 +1,1 @@
+{"op":"grant","release":{"grantedAt":1800000000000,"grantedBy":501,"grantedVia":"sudo","id":"01JA0000000000000000000000","session":{"app":"codex","sessionId":"s-9"},"toApps":["claude","user"],"v":1},"v":1}	5dae6f08

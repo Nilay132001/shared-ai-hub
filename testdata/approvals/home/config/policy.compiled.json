@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "editGate": false,
+  "staleCheck": true,
+  "riskyAction": "deny",
+  "denyClasses": ["git-push-protected", "git-force-push", "restricted-path"],
+  "riskyClasses": [
+    "git-reset-hard", "git-clean-force", "git-checkout-discard", "git-stash-drop", "git-branch-force-delete",
+    "git-worktree-force-remove", "git-history-rewrite", "mass-delete", "migration"
+  ],
+  "protectedBranches": ["main", "master"],
+  "productionTools": ["rds-connect", "cw-logs", "cp-read", "psql", "aws", "chamber"],
+  "restrictedPaths": [
+    "~/.claude/projects", "~/.codex/sessions", "~/.codex/*.sqlite*", "~/.cursor/projects/*/agent-transcripts", "$AIHUB_HOME",
+    "~/.codex/archived_sessions", "~/.codex/history.jsonl", "~/.claude/history.jsonl", "~/.claude.json",
+    "~/.cursor/projects/*/terminals", "~/.cursor/plans", "~/Library/Application Support/Cursor/User/globalStorage/state.vscdb*"
+  ],
+  "secretPatterns": [
+    ".env*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
+    "credentials", "credentials.*", ".netrc", ".pgpass", ".npmrc", ".pypirc",
+    ".git-credentials", "**/.docker/config.json", "**/.kube/config", "terraform.tfstate*", "*.keystore", "*.jks", "*.ppk",
+    ".htpasswd", "**/.config/gh/hosts.yml", "service-account*.json"
+  ],
+  "leaseIdleMs": 900000,
+  "staleMaxBytes": 5242880,
+  "packetMaxBytes": 16384,
+  "projects": [
+    { "root": "/Users/fake/dev/lab-repo", "access": "internal", "providers": ["claude", "codex"] },
+    { "root": "/Users/fake/dev/secret-project", "access": "restricted", "providers": [] }
+  ]
+}
