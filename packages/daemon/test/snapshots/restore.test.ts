@@ -154,3 +154,30 @@ test('restore files: a failure part-way names the paths already written (review 
   assert.match(!r.ok ? r.detail : '', /failed at ro\/z\.txt.*already written: \["a\.txt"\]/);
   assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'a1\n');
 });
+
+test('restore files: current content the pre-restore snapshot did not store (too large, now secret) is blocked and kept (review I1)', async () => {
+  const patterns: string[] = [];
+  const { engine } = makeEngine({ maxStoredBytes: 64, secretPatterns: () => patterns });
+  const root = initRepo('restore-i1');
+  writeFileSync(join(root, 'big.txt'), 'small\n');
+  writeFileSync(join(root, 'tok.txt'), 't1\n');
+  writeFileSync(join(root, 'a.txt'), 'a1\n');
+  const snap = must(await engine.capture({ trigger: trig(root), pin: null, deadlineMs: null })).row;
+  const big = 'x'.repeat(200);
+  writeFileSync(join(root, 'big.txt'), big);
+  writeFileSync(join(root, 'tok.txt'), 't2\n');
+  writeFileSync(join(root, 'a.txt'), 'a2\n');
+  patterns.push('tok.txt');
+  const pv = must(await engine.preview({ snapshot: snap.id, target: { kind: 'files', paths: ['a.txt', 'big.txt', 'tok.txt'] } }));
+  const by = Object.fromEntries(pv.files.map((f) => [f.path, f]));
+  assert.equal(by['big.txt'].class, 'protected');
+  assert.equal(by['big.txt'].current?.class, 'partial'); assert.ok(by['big.txt'].current?.reasons.includes('too-large'));
+  assert.equal(by['tok.txt'].current?.class, 'excluded'); assert.ok(by['tok.txt'].current?.reasons.includes('secret-pattern'));
+  assert.equal(by['a.txt'].current, undefined, 'no current class when it matches');
+  const res = must(await engine.restore({ previewToken: pv.token }));
+  assert.deepEqual(res.restored, ['a.txt']);
+  assert.deepEqual(res.blocked.sort(), ['big.txt', 'tok.txt']);
+  assert.equal(readFileSync(join(root, 'big.txt'), 'utf8'), big);
+  assert.equal(readFileSync(join(root, 'tok.txt'), 'utf8'), 't2\n');
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'a1\n');
+});

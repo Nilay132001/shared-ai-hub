@@ -183,3 +183,28 @@ test('thin runs pruneClones', async () => {
   await engine.thin(snap.capturedAt + 8 * DAY);
   assert.equal(existsSync(join(hub, ref)), false);
 });
+
+test('clone restore: current content the pre-restore snapshot did not store (too large, now secret) is blocked and kept (review I1)', async () => {
+  const { engine, hub } = makeEngine({ maxStoredBytes: 64, secretPatterns: () => ['tok.txt'] });
+  const root = realpathSync.native(initRepo('clone-i1'));
+  const big = 'x'.repeat(200);
+  writeFileSync(join(root, 'big.txt'), big);
+  writeFileSync(join(root, 'tok.txt'), 'agent tok\n');
+  writeFileSync(join(root, 'a.txt'), 'agent edit\n');
+  const ref = writeClone(hub, 'sess-1', ulid(Date.now() - 60_000), [
+    { path: join(root, 'big.txt'), clone: '0', size: 6, secret: false },
+    { path: join(root, 'tok.txt'), clone: '1', size: 4, secret: false },
+    { path: join(root, 'a.txt'), clone: '2', size: 9, secret: false },
+  ], { '0': 'small\n', '1': 'tok\n', '2': 'original\n' });
+  const pv = must(await engine.previewClone({ cloneRef: ref, worktreePath: root }));
+  const by = Object.fromEntries(pv.files.map((f) => [f.path, f]));
+  assert.match(by[join(root, 'big.txt')].reason ?? '', /too-large/);
+  assert.match(by[join(root, 'tok.txt')].reason ?? '', /secret-pattern/);
+  assert.equal(by[join(root, 'a.txt')].reason, null);
+  const res = must(await humanRestoreClone(engine, { cloneRef: ref, worktreePath: root }, { approve: yes, show: () => undefined }));
+  assert.deepEqual(res.restored, [join(root, 'a.txt')]);
+  assert.deepEqual(res.blocked.sort(), [join(root, 'big.txt'), join(root, 'tok.txt')]);
+  assert.equal(readFileSync(join(root, 'big.txt'), 'utf8'), big);
+  assert.equal(readFileSync(join(root, 'tok.txt'), 'utf8'), 'agent tok\n');
+  assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'original\n');
+});

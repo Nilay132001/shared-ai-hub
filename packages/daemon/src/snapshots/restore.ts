@@ -6,10 +6,11 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative } from 'node:path';
-import { err, ok } from '../../../core/src/contracts/snapshot.ts';
+import { MAX_STORED_BYTES, err, ok } from '../../../core/src/contracts/snapshot.ts';
 import type { CoverageClass, CoverageEntry, CoverageReason, Result, SnapshotRow } from '../../../core/src/contracts/snapshot.ts';
 import { blobSha1, treeMap } from './capture.ts';
 import { SOURCE_FLAGS, STORE_ENV, gitSync, gitText } from './git.ts';
+import { secretMatcher } from './secret-match.ts';
 import { storeGit } from './store.ts';
 import type { SnapshotEngine } from './engine.ts';
 
@@ -17,7 +18,9 @@ export type RestoreTarget = { kind: 'files'; paths: string[] } | { kind: 'new-wo
 /** `blocked`: the current path (or one of its parent directories) is not something a file can be written to — a
  *  directory, a symlinked parent, a special file. Never written; listed (review I10). */
 export type RestoreAction = 'restore' | 'create' | 'unchanged' | 'not-restorable' | 'report-only' | 'blocked';
-export interface PreviewFile { path: string; class: CoverageClass; reasons: CoverageReason[]; action: RestoreAction; diff: { added: number; removed: number } | null }
+/** `current`: the class the path's CURRENT content would get, set only when it differs from `class` (review I1). */
+export interface PreviewFile { path: string; class: CoverageClass; reasons: CoverageReason[]; action: RestoreAction; diff: { added: number; removed: number } | null;
+  current?: { class: CoverageClass; reasons: CoverageReason[] } }
 export interface RestorePreview { token: string; snapshot: string; target: RestoreTarget; expiresAt: number; files: PreviewFile[] }
 /** `reported`: every non-protected path the restore touched or listed (stored partials included, review I12).
  *  `preRestoreSnapshot`: null when the target does not write the source worktree; `note` says why. */
@@ -56,6 +59,28 @@ function parentsOk(root: string, rel: string): boolean {
     if (st.isSymbolicLink() || !st.isDirectory()) return false;
   }
   return true;
+}
+
+/** The coverage class a capture would give the path's current content now (secret pattern, gitignored, too large);
+ *  null when the path is not a regular file. Shown in previews so the human sees what will not be backed up (review I1). */
+export function currentCoverage(engine: SnapshotEngine, root: string, rel: string): { class: CoverageClass; reasons: CoverageReason[] } | null {
+  const abs = join(root, rel);
+  let st;
+  try { st = lstatSync(abs); } catch { return null; }
+  if (!st.isFile()) return null;
+  let patterns: readonly string[] = [];
+  try { patterns = engine.o.secretPatterns?.() ?? []; } catch { /* unreadable policy: the floor list still applies */ }
+  if (secretMatcher(patterns)(rel, abs)) return { class: 'excluded', reasons: ['secret-pattern'] };
+  try { gitSync([...SOURCE_FLAGS, 'check-ignore', '-q', '--', rel], { cwd: root, env: engine.o.gitEnv ?? {} }); return { class: 'excluded', reasons: ['gitignored'] }; }
+  catch { /* not ignored */ }
+  if (st.size > (engine.o.maxStoredBytes ?? MAX_STORED_BYTES)) return { class: 'partial', reasons: ['too-large'] };
+  return { class: 'protected', reasons: [] };
+}
+
+/** True when the path is absent now, or the snapshot tree `backup` stores exactly its current (mode, content). */
+export function backedUp(backup: Map<string, string>, root: string, rel: string): boolean {
+  const cur = currentState(root, rel);
+  return cur.sha === null || backup.get(rel) === cur.sha;
 }
 
 function currentState(root: string, rel: string): { sha: string | null; content: Buffer | null } {
@@ -117,7 +142,9 @@ export async function previewRestore(engine: SnapshotEngine, req: { snapshot: st
         const blob = storeGit(store, ['cat-file', 'blob', stored.split(' ')[1]]);
         diff = lineDelta(cur.content ?? Buffer.alloc(0), blob);
       }
-      files.push({ path: p, ...c, action, diff });
+      const now = action === 'restore' ? currentCoverage(engine, row.worktreePath, p) : null;
+      const differs = now !== null && (now.class !== c.class || now.reasons.join() !== c.reasons.join());
+      files.push({ path: p, ...c, action, diff, ...(differs ? { current: now } : {}) });
     }
   } else if (t.kind === 'new-worktree') {
     if (!isAbsolute(t.path)) return err('target-outside-allowed', 'path must be absolute');
@@ -191,11 +218,13 @@ export async function applyRestore(engine: SnapshotEngine, req: { previewToken: 
   const row = engine.catalog.get(held.preview.snapshot) as SnapshotRow;
   const writesWorktree = t.kind === 'files' && first.value.files.some((f) => f.action === 'restore' || f.action === 'create');
   let preRestore: string | null = null;
+  let preCommit: string | null = null;
   if (writesWorktree) {
     const pre = await engine.capture({ trigger: { kind: 'pre-restore', at: engine.time, worktree: row.worktree, worktreePath: row.worktreePath,
       session: null, spoolEventId: null, paths: [], cloneRef: null }, pin: { reason: 'pre-restore', task: null }, deadlineMs: null });
     if (!pre.ok) return err('io-error', `pre-restore snapshot failed (${pre.error}); nothing written`);
     preRestore = pre.value.row.id;
+    preCommit = pre.value.row.commit;
   }
   const store = engine.storeDir(row.repoId);
   const report = (await engine.report(row.id))!;
@@ -212,19 +241,28 @@ export async function applyRestore(engine: SnapshotEngine, req: { previewToken: 
     if (t.kind === 'files') {
       const affected = new Set(t.paths);
       const reported = report.entries.filter((e) => affected.has(e.path));
-      const writing = cur.value.files.filter((f) => f.action === 'restore' || f.action === 'create');
-      engine.catalog.markRestore(row.worktree, writing.map((f) => f.path), row.id, engine.time + RESTORE_MARK_MS);
-      for (const f of writing) {
-        try {
-          const [mode, sha] = tree.get(f.path)!.split(' ');
-          writeAtomic(row.worktreePath, f.path, mode, storeGit(store, ['cat-file', 'blob', sha]));
-          restored.push(f.path);
-        } catch (e) {
-          return err('io-error', `failed at ${f.path}: ${(e as Error).message.slice(0, 120)}; already written: ${JSON.stringify(restored)}; ` +
-            `pre-restore snapshot ${preRestore}`);
-        }
+      // never overwrite current content the pre-restore snapshot did not store (too large, secret, ignored): review I1
+      const backup = preCommit ? treeMap(store, preCommit) : new Map<string, string>();
+      const writing: PreviewFile[] = [];
+      for (const f of cur.value.files) {
+        if (f.action !== 'restore' && f.action !== 'create') continue;
+        if (backedUp(backup, row.worktreePath, f.path)) writing.push(f); else blocked.push(f.path);
       }
-      engine.catalog.markRestore(row.worktree, writing.map((f) => f.path), row.id, engine.time + RESTORE_MARK_MS);
+      const mark = () => engine.catalog.markRestore(row.worktree, writing.map((f) => f.path), row.id, engine.time + RESTORE_MARK_MS);
+      mark();
+      try {
+        for (const f of writing) {
+          try {
+            const [mode, sha] = tree.get(f.path)!.split(' ');
+            writeAtomic(row.worktreePath, f.path, mode, storeGit(store, ['cat-file', 'blob', sha]));
+            restored.push(f.path);
+          } catch (e) {
+            return err('io-error', `failed at ${f.path}: ${(e as Error).message.slice(0, 120)}; already written: ${JSON.stringify(restored)}; ` +
+              `pre-restore snapshot ${preRestore}`);
+          }
+        }
+      } finally { mark(); }   // refreshed on partial failure too (review M2)
+      blocked.sort();
       return ok({ preRestoreSnapshot: preRestore, note, restored, blocked, reported, branch: null });
     }
     const reported = report.entries;

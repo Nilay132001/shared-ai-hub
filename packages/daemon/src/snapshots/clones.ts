@@ -11,7 +11,8 @@ import type { Result, SnapshotRow } from '../../../core/src/contracts/snapshot.t
 import { ulidTime } from '../../../core/src/ids.ts';
 import { verifySnapshot } from './integrity.ts';
 import { repoInfo } from './store.ts';
-import { PREVIEW_TTL_MS } from './restore.ts';
+import { PREVIEW_TTL_MS, backedUp, currentCoverage } from './restore.ts';
+import { treeMap } from './capture.ts';
 import type { SnapshotEngine } from './engine.ts';
 
 export interface CloneManifestFile { path: string; clone?: string; size?: number; secret: boolean; absent?: boolean; skipped?: string }
@@ -141,6 +142,12 @@ async function build(engine: SnapshotEngine, req: { cloneRef: string; worktreePa
   try { root = repoInfo(req.worktreePath, engine.o.gitEnv).worktreePath; }
   catch { try { realpathSync.native(req.worktreePath); } catch { return err('worktree-missing', 'worktree path does not exist'); } return err('not-a-repo', 'not a git worktree'); }
   const p = plan(dir, manifest, root, req.paths ? new Set(req.paths) : null);
+  // show the class the current content would get when it is not plainly protected (review I1)
+  for (const w of p.writes) {
+    const now = currentCoverage(engine, root, w.rel);
+    const f = p.files.find((x) => x.path === w.abs);
+    if (f && now && now.class !== 'protected') f.reason = `current: ${now.class} (${now.reasons.join(', ')})`;
+  }
   const token = createHash('sha256').update(JSON.stringify({ c: req.cloneRef, r: root, paths: req.paths ?? null, files: p.files, state: p.state })).digest('hex');
   return ok({ preview: { token, cloneRef: req.cloneRef, worktreePath: root, expiresAt: engine.time + PREVIEW_TTL_MS, files: p.files }, writes: p.writes });
 }
@@ -175,11 +182,15 @@ export async function applyCloneRestore(engine: SnapshotEngine, req: { previewTo
     worktreePath: info.worktreePath, session: null, spoolEventId: null, paths: [], cloneRef: null }, pin: { reason: 'pre-restore', task: null }, deadlineMs: null });
   if (!pre.ok) return err('io-error', `pre-restore snapshot failed (${pre.error}); nothing written`);
   const preId = pre.value.row.id;
+  const preCommit = pre.value.row.commit;
   return engine.withStore(info.repoId, async () => {
     const cur = await again();
     if (!cur) return err('preview-stale', 'the clone or the target changed since the preview');
     const restored: string[] = [];
+    const notBackedUp: string[] = [];
+    const backup = treeMap(engine.storeDir(info.repoId), preCommit);
     for (const w of cur.writes) {
+      if (!backedUp(backup, info.worktreePath, w.rel)) { notBackedUp.push(w.abs); continue; }   // review I1: never written
       try {
         if (!inside(realpathSync.native(dirname(w.abs)), info.worktreePath)) throw new Error('restore target escapes the worktree');
         let exec = false;
@@ -191,7 +202,7 @@ export async function applyCloneRestore(engine: SnapshotEngine, req: { previewTo
       }
     }
     const files = cur.preview.files;
-    return ok({ preRestoreSnapshot: preId, restored, blocked: files.filter((f) => f.action === 'blocked').map((f) => f.path),
+    return ok({ preRestoreSnapshot: preId, restored, blocked: [...files.filter((f) => f.action === 'blocked').map((f) => f.path), ...notBackedUp].sort(),
       reported: files.filter((f) => f.action === 'report-only' || f.action === 'not-restorable') });
   });
 }
