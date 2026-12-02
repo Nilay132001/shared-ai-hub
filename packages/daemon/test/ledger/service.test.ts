@@ -25,8 +25,8 @@ import type { ToolCallFacts } from '../../src/ledger/work-items.ts';
 import { approver } from '../../../core/test/security/sudo-helpers.ts';
 import { claudeRecords, clock, codexRecords, ctx, cursorRecords, db, newId, R, W } from './fixtures.ts';
 
-const content = () => ({ contentAllowed: true, redact: (s: string) => s.replace(/LAB_FAKE_TOKEN_[A-Z0-9]+/g, '[REDACTED]') });
-const svc = (t: ReturnType<typeof db>) => new LedgerService({ store: t.store, clock: clock(), content });
+const svc = (t: ReturnType<typeof db>, allowed = true) => new LedgerService({ store: t.store, clock: clock(), contentAllowed: () => allowed,
+  redactCtx: { homeDir: '/Users/fake', extraHosts: [] } });
 const key = (branch: string | null) => ({ repoId: R, worktree: W, branch });
 const counters = (s: LedgerStore) => [s.itemsWithoutSource(), s.recordedWithoutPrimary(), s.recordedDerivedWithoutConfirmation(), s.textInImmutableRows()];
 
@@ -52,6 +52,22 @@ test('(a)(b)(e) new opens a task, resolved appends idempotently, ambiguous appen
     assert.equal(s.currentTask(key('feature/LAB-123-login'), { commitSubjects: ['LAB-9: other'] }).kind, 'ambiguous');
     assert.deepEqual(counters(t.store), [0, 0, 0, 0]);
   } finally { t.done(); }
+});
+
+test('stored ledger text goes through M5 redactForRelease; a session whose content is not allowed keeps metadata only', () => {
+  for (const allowed of [true, false]) {
+    const t = db();
+    try {
+      const host = ['db1', 'prod', 'internal'].join('.');
+      const recs = [{ ...claudeRecords[0], text: `Check ${host} from /Users/fake/dev/lab-repo for LAB-123` }];
+      const out = svc(t, allowed).onRecords(key('b'), 'claude', 's-1', recs);
+      assert.equal(out.kind, 'appended');
+      if (out.kind !== 'appended') return;
+      const text = (t.store.current(out.task)[0].body as { text: string | null }).text;
+      if (!allowed) { assert.equal(text, null); continue; }
+      assert.ok(text !== null && !text.includes(host) && !text.includes('/Users/fake') && text.includes('LAB-123'), String(text));
+    } finally { t.done(); }
+  }
 });
 
 const att = (id: string, at: number, path: string): AttributionV1 => ({ v: 1, id: id as never, worktree: 'c'.repeat(64) as never, path, at, change: 'modified',
@@ -139,8 +155,8 @@ test('git commits: read-only log of a temp repo becomes recorded commit items, o
     const s = svc(t);
     const T = 'TASKG' as TaskId;
     t.store.openTask(T, key('b'), null, 1);
-    assert.equal(s.onCommits(T, commits, true, (x) => x), 2);
-    assert.equal(s.onCommits(T, commits, true, (x) => x), 0);
+    assert.equal(s.onCommits(T, commits, true), 2);
+    assert.equal(s.onCommits(T, commits, true), 0);
     assert.ok(t.store.items(T).every((i) => provenanceLabel(i) === 'recorded'));
   } finally { t.done(); rmSync(repo, { recursive: true, force: true }); }
 });

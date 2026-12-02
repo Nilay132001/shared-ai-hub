@@ -20,6 +20,8 @@ import { resolveTask, ticketKeys } from '../../../core/src/contracts/task.ts';
 import type { TaskKey, TaskResolution, TicketFrom } from '../../../core/src/contracts/task.ts';
 import { consumeHumanApproval } from '../../../core/src/security/approval.ts';
 import type { Approve } from '../../../core/src/security/approval.ts';
+import { redactForRelease } from '../../../core/src/redact.ts';
+import type { RedactContext } from '../../../core/src/redact.ts';
 import type { App, TaskId, Ulid } from '../../../core/src/types.ts';
 import type { AdapterItem } from '../adapters/record.ts';
 import { openDb } from '../db.ts';
@@ -60,8 +62,10 @@ export function gitCommitsSince(root: string, since: string | null, limit = 200)
 export interface LedgerServiceDeps {
   store: LedgerStore;
   clock: Clock;
-  /** M5 binding per session: project access decision (`contentAllowed`) and the redaction entry point. */
-  content(app: App, sessionId: string): { contentAllowed: boolean; redact(text: string): string };
+  /** M5 binding per session: may this session's content be stored (project access, gate, taint state)? */
+  contentAllowed(app: App, sessionId: string): boolean;
+  /** M5's redaction context: every stored ledger text goes through `redactForRelease`, as M5's own record storage does. */
+  redactCtx: RedactContext;
   ticketPrefixes?: readonly string[];
 }
 
@@ -77,9 +81,11 @@ export class LedgerService {
 
   pendingAmbiguity(worktree: string) { return this.pending.get(worktree) ?? null; }
 
-  private ctx(task: TaskId, app: App | null, sessionId: string | null): ExtractContext {
-    const c = app !== null && sessionId !== null ? this.d.content(app, sessionId) : { contentAllowed: false, redact: () => '' };
-    return { task, now: this.d.clock.now(), newId: () => this.d.clock.newId(), redact: c.redact, contentAllowed: c.contentAllowed };
+  /** The extractor context: redaction is always M5's `redactForRelease` (never a caller-supplied function). */
+  private ctx(task: TaskId, contentAllowed: boolean): ExtractContext {
+    const redactCtx = this.d.redactCtx;
+    return { task, now: this.d.clock.now(), newId: () => this.d.clock.newId(), contentAllowed,
+      redact(text: string): string { return redactForRelease(text, redactCtx).text; } };
   }
 
   /** (a) The task of a worktree for these ticket inputs: prompt keys must be the CURRENT prompt's only. */
@@ -107,7 +113,7 @@ export class LedgerService {
       opened = true;
     } else task = res.task.id;
     let inserted = 0;
-    for (const i of extractFromRecords(records, this.ctx(task, app, sessionId))) if (this.d.store.insertOnce(i).inserted) inserted++;
+    for (const i of extractFromRecords(records, this.ctx(task, this.d.contentAllowed(app, sessionId)))) if (this.d.store.insertOnce(i).inserted) inserted++;
     return { kind: 'appended', task, opened, inserted };
   }
 
@@ -122,17 +128,16 @@ export class LedgerService {
     const out: LedgerItemV1[] = [];
     for (const [, g] of [...groups].sort((x, y) => x[0] - y[0])) {
       if (seen.has(g.map((a) => a.id).sort().join(','))) continue;
-      const it = extractDiff(g, this.ctx(task, null, null));
+      const it = extractDiff(g, this.ctx(task, false));
       if (it) out.push(this.d.store.insert(it));
     }
     return out;
   }
 
   /** Commits (read-only git): recorded; idempotent by sha. */
-  onCommits(task: TaskId, commits: readonly { sha: string; subject: string; at: number }[], contentAllowed: boolean, redact: (s: string) => string): number {
-    const ctx: ExtractContext = { task, now: this.d.clock.now(), newId: () => this.d.clock.newId(), redact, contentAllowed };
+  onCommits(task: TaskId, commits: readonly { sha: string; subject: string; at: number }[], contentAllowed: boolean): number {
     let n = 0;
-    for (const i of extractCommits(commits, ctx)) if (this.d.store.insertOnce(i).inserted) n++;
+    for (const i of extractCommits(commits, this.ctx(task, contentAllowed))) if (this.d.store.insertOnce(i).inserted) n++;
     return n;
   }
 
@@ -141,7 +146,7 @@ export class LedgerService {
   rederiveWorkItem(prevId: Ulid, f: ToolCallFacts, relPath: string | null): LedgerItemV1 | null {
     const prev = this.d.store.getItem(prevId);
     if (!prev || prev.body.kind !== 'work-item') throw new LedgerError('not-a-work-item', 'only work items can be re-derived');
-    const next = toolCallWorkItem(f, this.ctx(prev.task, f.call.app, f.call.sessionId), relPath);
+    const next = toolCallWorkItem(f, this.ctx(prev.task, false), relPath);
     if (next.body.kind !== 'work-item') return null;
     if (next.body.state === prev.body.state && next.body.because.join() === prev.body.because.join()) return null;
     return this.d.store.insert({ ...next, supersedes: prev.id, body: { ...next.body, resolution: prev.body.resolution } });
