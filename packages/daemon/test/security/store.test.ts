@@ -13,7 +13,7 @@ import type { GateState } from '../../../core/src/security/gate-types.ts';
 import { emptyTaint } from '../../../core/src/security/taint.ts';
 import type { TaintState } from '../../../core/src/security/taint.ts';
 import { openDb, schemaSql, userVersion } from '../../src/db.ts';
-import { SCHEMA_VERSION } from '../../src/schema.ts';
+import { MIGRATIONS } from '../../src/schema.ts';
 import type { ContentSink, PurgeScope, RecordRow } from '../../src/security/store.ts';
 import { applyTaint, enforceGate, loadTaint, markStoreKind, purgeContent, storeKindOf, storeRecords } from '../../src/security/store.ts';
 import { ftsHasSeedToken, scanDbFiles } from './scan.ts';
@@ -36,9 +36,9 @@ const session = (db: DatabaseSync, app: string, id: string) => db.prepare(`INSER
   last_activity_at, updated_at) VALUES (?, ?, 0, 0, 0)`).run(app, id);
 
 test('the M5 migration applies on top of schema v1 and equals its golden (M3 rule D24)', () => {
-  const db = openDb(dbFile());
-  assert.equal(userVersion(db), SCHEMA_VERSION);
-  assert.equal(SCHEMA_VERSION, 2, 'renumber the fixture if another milestone appended a migration first');
+  const db = openDb(dbFile(), MIGRATIONS.slice(0, 2));   // M6 appended migration 3 (Task 6.11)
+  assert.equal(userVersion(db), 2);
+  assert.equal(MIGRATIONS[1].version, 2, 'the M5 migration is version 2');
   assert.equal(schemaSql(db), readFileSync(new URL('../fixtures/schema-v2.sql', import.meta.url), 'utf8'));
   const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name);
   for (const c of ['audit_id', 'kind', 'surface', 'bytes']) assert.ok(cols('audit').includes(c), c);
@@ -54,7 +54,7 @@ test('migrating up from the previous golden (schema-v1.sql) gives the v2 golden,
   v1.prepare("INSERT INTO ingest_offsets (source, inode, offset, updated_at) VALUES ('spool:events.ndjson', 1, 42, 0)").run();
   session(v1, 'claude', 'old');
   v1.close();
-  const db = openDb(file);
+  const db = openDb(file, MIGRATIONS.slice(0, 2));
   assert.equal(userVersion(db), 2);
   assert.equal(schemaSql(db), readFileSync(new URL('../fixtures/schema-v2.sql', import.meta.url), 'utf8'));
   assert.equal((db.prepare('SELECT offset FROM ingest_offsets').get() as { offset: number }).offset, 42);
