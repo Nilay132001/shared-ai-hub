@@ -1,5 +1,5 @@
 // packages/daemon/src/services.ts — the daemon's components, in start order: db → disk → ingest → reconciler
-// → snapshots (M6) → fswatch (M7, opt-in)
+// → snapshots (M6) → fswatch (M7, opt-in) → takeover (M9, opt-in)
 // (stopped in reverse). M3 registers no real adapters: M4 passes them in (Task 4.7).
 import { userVersion, openDb } from './db.ts';
 import type { Adapter } from './adapter.ts';
@@ -18,6 +18,7 @@ import { policySecretPatterns } from './snapshots/policy.ts';
 import { createSnapshotService } from './snapshots/service.ts';
 import { createFsWatchComponent } from './attribution/component.ts';
 import type { ChildProcess } from 'node:child_process';
+import { createWiredTakeoverComponent } from './takeover/wire.ts';
 
 export interface HubServiceOptions {
   adapters?: Adapter[];
@@ -36,6 +37,9 @@ export interface HubServiceOptions {
   /** M7 change watcher (Task 7.5 Step 7). Opt-in: absent → no fswatch component. main.ts does not pass it yet (no
    *  installed app dir / helper path exists before M12). `maxHashBytes` defaults to the policy default staleMaxBytes. */
   fswatch?: { spawn: () => ChildProcess; maxHashBytes?: number; pollMs?: number };
+  /** M9 takeover component (Task 9.11). Opt-in: main.ts does not pass it. Without M10 its socket caller is always
+   *  unknown-agent (fail safe). `pollMs` for tests. */
+  takeover?: { pollMs?: number };
 }
 
 export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) => DaemonComponent[] {
@@ -63,12 +67,18 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
         diskMode: () => disk.mode(), secretPatterns, snapshots: engine, maxHashBytes: o.fswatch.maxHashBytes ?? 5_242_880,
         now: ctx.now, log, pollMs: o.fswatch.pollMs }));
     };
-    if (o.snapshots === false) { addFsWatch(); return components; }
+    const addTakeover = () => {
+      if (!o.takeover) return;
+      components.push(createWiredTakeoverComponent({ db, paths: ctx.paths, now: ctx.now, engine, pollMs: o.takeover.pollMs,
+        spoolBacklog: () => (ingest.status() as { backlog?: boolean }).backlog === true }));
+    };
+    if (o.snapshots === false) { addFsWatch(); addTakeover(); return components; }
     // A bad config/snapshots.json stops only the snapshot component, never the daemon (Task 6.11 step 3).
     let cfg;
     try { cfg = loadSnapshotConfig(join(ctx.paths.config, 'snapshots.json')); } catch (e) {
       ctx.log.log('error', 'snapshots: config invalid; snapshot component not started', { error: (e as Error).message });
       addFsWatch();
+      addTakeover();
       return components;
     }
     engine = new SnapshotEngine({ db, snapshotsDir: ctx.paths.snapshots, hubHome: ctx.paths.home, now: ctx.now,
@@ -80,6 +90,7 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
     components.push(createSnapshotService({ engine, db, now: ctx.now, backupDir: () => backupDir,
       riskySync: o.approvedInfra?.has('snapshots.sync') ?? false, log }));
     addFsWatch();
+    addTakeover();
     return components;
   };
 }
