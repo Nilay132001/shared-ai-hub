@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, userVersion } from '../../src/db.ts';
 import { MIGRATIONS, SCHEMA_VERSION } from '../../src/schema.ts';
+import { LEDGER_MIGRATION_SQL } from '../../src/ledger/schema.ts';
 import { source } from '../../../core/src/contracts/ledger.ts';
 import type { LedgerItemV1 } from '../../../core/src/contracts/ledger.ts';
 import { resolveTask } from '../../../core/src/contracts/task.ts';
@@ -36,7 +37,7 @@ test('migration: latest schema, one active task per worktree, refuses a non-empt
   } finally { t.done(); }
   // A database whose M3 `items` already holds a row (an unexpected writer) is never migrated over it.
   const raw = new DatabaseSync(':memory:', { enableForeignKeyConstraints: true });
-  const ledgerVersion = MIGRATIONS[MIGRATIONS.length - 1].version;
+  const ledgerVersion = MIGRATIONS.find((m) => m.sql === LEDGER_MIGRATION_SQL)!.version;
   migrate(raw, MIGRATIONS.filter((m) => m.version < ledgerVersion));
   raw.exec("INSERT INTO tasks VALUES ('T','r','w',NULL,NULL,'active',1,1); INSERT INTO items VALUES ('I','T','x','done','recorded','claude','s',NULL,0,NULL,1,1)");
   assert.throws(() => migrate(raw, MIGRATIONS), /CHECK constraint failed/);
