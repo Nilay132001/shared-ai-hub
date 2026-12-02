@@ -20,7 +20,8 @@ export const AUDIT_NOTES: readonly string[] = Object.freeze(['staleCheck=false',
   'staleCheck=false,riskyAction=allow', 'purged', 'purge-incomplete', 'first-pass-metadata-only', 'retroactive-taint',
   'gate-invalidated', 'exfil-suspected',
   // M10 (m10-functions v6 §2): identity and output notes of function-call records
-  'identity-unproven', 'identity-mismatch', 'identity-nested', 'output-invalid', 'truncated']);
+  'identity-unproven', 'identity-mismatch', 'identity-nested', 'output-invalid', 'truncated',
+  'session-mismatch']);   // M10 impl review M3: a write naming another session than the bound one
 
 export interface AuditItem {
   app: App; sessionId: string; recordId: string | null; kind: ContentKind;

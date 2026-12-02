@@ -163,8 +163,11 @@ export async function invoke(name: string, params: Record<string, unknown>, conn
     throw new FnRpcError('policy-denied', 'policy-denied: identity-unproven');
   }
   const claimedSession = parseClaimed(params.caller)?.sessionId ?? null;
-  if (row.writes && claimedSession !== null && claimedSession !== bound) throw new FnRpcError('not-found', 'not-found');
-  if (row.writes && typeof input.sessionId === 'string' && input.sessionId !== bound) throw new FnRpcError('not-found', 'not-found');
+  // M10 impl review M3: a write naming a session other than the bound one is audited (denied) like the refusals around it
+  if (row.writes && ((claimedSession !== null && claimedSession !== bound) || (typeof input.sessionId === 'string' && input.sessionId !== bound))) {
+    writeAudit(deps, row, identity, 'denied', [], 0, 'session-mismatch');
+    throw new FnRpcError('not-found', 'not-found');
+  }
   if (row.writes && deps.diskMode() === 'read-only') throw new FnRpcError('unavailable', 'unavailable: read-only');
 
   // every worktree/repo input must be in the caller's (derived) project (I6); default = the derived cwd

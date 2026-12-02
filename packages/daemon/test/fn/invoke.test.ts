@@ -67,6 +67,16 @@ test('review I2: a claimed cwd in no repo ($HOME, /) is ignored (no narrowing); 
   assert.equal(other.meta.caller.app, 'unknown-agent');
 });
 
+test('review M3: a write naming another session is refused as not-found AND leaves a denied record (session-mismatch)', async () => {
+  for (const how of ['input', 'claim'] as const) {
+    const d = testDeps({ sessionOf: () => 's-mine' });
+    const p = how === 'input' ? call('request_lease', { sessionId: 's-other' }, d)
+      : call('request_lease', {}, d, CODEX_A, { surface: 'mcp', client: 'codex', sessionId: 's-other', cwd: null });
+    assert.equal(await msgOf(p), 'not-found', how);
+    assert.deepEqual(d.audit.records.map((r) => [r.kind, r.operation, r.note]), [['denied', 'request_lease', 'session-mismatch']], how);
+  }
+});
+
 test('re-review R4: the session is the one bound to the agent process; a sibling session of the same app → not-found', async () => {
   let asked: unknown = null;
   const d = testDeps({ sessionOf: (app, agent, project) => { asked = { app, agent, project }; return 's-mine'; } });
