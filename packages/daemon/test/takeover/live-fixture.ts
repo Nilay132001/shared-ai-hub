@@ -17,7 +17,7 @@ import type { CallerIdentityInput } from '../../../core/src/contracts/takeover.t
 export const HEAD = '0123456789abcdef0123456789abcdef01234567';
 export type Ev = { state: WorkItemState };
 
-export function setup(opts: { taintedRequest?: boolean; releasedToClaude?: boolean; realTime?: boolean } = {}) {
+export function setup(opts: { taintedRequest?: boolean; releasedToClaude?: boolean; realTime?: boolean; unknownChange?: string; access?: 'internal' | 'restricted' } = {}) {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'aihub-m9-repo-')));
   mkdirSync(join(repo, '.git'));                                  // a worktree root for ids.worktreeRoot (no git run)
   const w = { worktree: repo, worktreeId: worktreeIdOfCanonical(repo) };
@@ -50,7 +50,7 @@ export function setup(opts: { taintedRequest?: boolean; releasedToClaude?: boole
   const up: Upstream<Ev> = {
     db, paths, now, newId: () => `01J0000000000000000000${String(++seq).padStart(4, '0')}`,
     git: { head: async () => HEAD, branch: async () => 'feature/lab-1', isAncestor: async () => true, dirty: async () => false },
-    policy: { project: () => ({ access: 'internal', known: true, providers: ['claude', 'codex'], root: repo }), packetMaxBytes: () => 16_384,
+    policy: { project: () => ({ access: opts.access ?? 'internal', known: true, providers: ['claude', 'codex'], root: repo }), packetMaxBytes: () => 16_384,
       leaseIdleMs: () => 900_000, editGate: () => false },
     // STUB of M5 decideAccess: tainted → metadata-only; session s-rel released to claude only (never on the packet surface).
     // STUB of M5 v3 decideAccess, in its order: cross-project (caller project ≠ subject project, null = other) → none,
@@ -71,7 +71,7 @@ export function setup(opts: { taintedRequest?: boolean; releasedToClaude?: boole
       ledger: async () => ledger, classify: (e) => ({ state: e.state, because: ['stub'] }), halfDoneResolutions: async () => ({}) },
     snapshots: { lastHandoff: async () => '01J000000000000000000SNAP1', changedSince: async () => [],
       capturePinned: async () => ({ ok: true, id: '01J000000000000000000PIN01' }) },
-    attributions: { since: async () => [] },
+    attributions: { since: async () => (opts.unknownChange ? [{ path: opts.unknownChange, source: { kind: 'unknown' as const, app: null, sessionId: null } }] : []) },
     records: { tail: async () => null, tools: async () => ({ calls: [], results: [] }), newSince: async () => [] },
     socketPing: async () => true, mcpPing: null, lookbackMs: 86_400_000,
     sessionTainted: (_app, sessionId) => sessionId === 's-taint',

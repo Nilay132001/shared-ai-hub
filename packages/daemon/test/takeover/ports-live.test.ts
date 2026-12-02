@@ -99,3 +99,17 @@ test('a path outside any git worktree is refused as worktree-unknown', async () 
     surface: 'cli', identity: s.agent() });
   assert.equal(r.refusedBecause, 'worktree-unknown');
 });
+
+test('review I3: the packet never carries metadata of a session M5 limits to metadata-only (tainted)', async () => {
+  const s = setup();
+  s.event('claude', 's-1', 'UserPromptSubmit', s.getNow() - 20_000);
+  s.event('codex', 's-taint', 'PreToolUse', s.getNow() - 18_000);
+  s.event('codex', 's-taint', 'SessionEnd', s.getNow() - 17_000);
+  const built = await refreshPacket(s.ports, s.w);
+  assert.equal(built.kind, 'written');
+  const pk = readPacket(packetFile(s.paths, s.w.worktreeId), s.w.worktreeId);
+  assert.equal(pk.kind, 'ok');
+  if (pk.kind !== 'ok') return;
+  assert.match(pk.packet.summary, /claude session/);              // an unrestricted session's metadata stays
+  assert.doesNotMatch(pk.packet.summary, /codex session/);
+});

@@ -88,13 +88,21 @@ export function createLivePorts<E>(up: Upstream<E>, config: { leaseTtlMs: number
   /** One access rule for every entry. `subject: null` = metadata of the worktree itself with no session (change paths
    *  by an unknown source): same-project only, which the caller check already guarantees (contract §4a). */
   function accessFor(v: Viewer, w: WorktreeRef, s: Subject | null): Access {
-    if (s === null) return 'content';
+    // Review I3: a change with no session source is decided at project level (never a constant `content`): shown
+    // only for a known, non-restricted project with providers; otherwise withheld (packet) or metadata (caller).
+    if (s === null) {
+      const p = up.policy.project(w.worktree);
+      if (p.known && p.access !== 'restricted' && p.providers.length > 0) return 'content';
+      return v.kind === 'packet' ? 'none' : ['metadata', 'restricted-project'];
+    }
+    // Review I3: the shared packet takes metadata text (half-done titles, session lines) only where M5 would release
+    // that session's CONTENT to every provider (so taint, restriction and provider limits apply to metadata too).
     const all = (projectRoot: string | null): boolean => {
       const providers = up.policy.project(w.worktree).providers;
+      const probe: Subject = s.kind === 'metadata' ? { ...s, kind: 'reply' } : s;
       return providers.length > 0 && providers.every((app) => {
-        const d = up.decideAccess({ app, surface: 'packet', projectRoot }, w.worktree, s);
-        return s.kind === 'metadata' ? d.allow !== 'none'
-          : d.allow === 'content' && (d.reason === 'open-project' || d.reason === 'internal-project');
+        const d = up.decideAccess({ app, surface: 'packet', projectRoot }, w.worktree, probe);
+        return d.allow === 'content' && (d.reason === 'open-project' || d.reason === 'internal-project');
       });
     };
     if (v.kind === 'packet') return all(up.policy.project(w.worktree).root ?? w.worktree) ? 'content' : 'none';
