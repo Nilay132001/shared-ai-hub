@@ -174,6 +174,26 @@ test('review I3: the takeover is audited exactly once (by M9 via ctx.audit); a f
   assert.equal(await codeOf(call('takeover_task', {}, d3)), 'internal');
 });
 
+test('review M1: an owner record written during the call by ANOTHER caller cannot be cited in auditedAs → internal', async () => {
+  const d = testDeps();
+  const ok = await call('takeover_task', {}, d);
+  const mine = d.audit.records[0];
+  assert.equal(ok.meta.auditId, mine.id);
+  const cases = [[mine.caller, 'ok'], [{ ...mine.caller, app: 'claude' }, 'internal'], [{ ...mine.caller, sessionId: 'someone-else' }, 'internal'],
+    [{ ...mine.caller, surface: mine.caller.surface === 'cli' ? 'mcp' : 'cli' }, 'internal']] as const;
+  for (const [caller, want] of cases) {
+    const d2 = testDeps();
+    const OTHER = '01JM1QTHER0000000000000000';
+    // an owner that audits itself (M9 style: not through ctx.audit) and names a record in auditedAs
+    d2.handlers.takeover_task = async (c, i) => {
+      const r = await testDeps().handlers.takeover_task!({ ...c, audit: () => 'unused' }, i);
+      d2.audit.append({ ...mine, id: OTHER, at: d2.now(), caller } as typeof mine);
+      return r.ok ? { ...r, auditedAs: OTHER } : r;
+    };
+    assert.equal(await codeOf(call('takeover_task', {}, d2)), want, JSON.stringify(caller));
+  }
+});
+
 test('output schema and invariants: a bad output → internal + output-invalid; strict non-content rows reject extra keys (Minor 2)', async () => {
   const d = testDeps();
   d.handlers.timeline = () => ({ ok: true, data: { v: 1, entries: 'nope' }, items: [], redactions: 0 });

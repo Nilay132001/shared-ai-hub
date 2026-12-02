@@ -210,7 +210,12 @@ export async function invoke(name: string, params: Record<string, unknown>, conn
   let ownerRecord: AuditRecordV1 | null = null;
   if (r.auditedAs !== undefined) {
     ownerRecord = row.content ? deps.audit.get(r.auditedAs) : null;
+    // M10 impl review M1: the record must also be THIS call's caller (app, session, surface), so a concurrent call's
+    // record of the same operation cannot stand in for this one. (M9 records a `user` takeover under the `to` app —
+    // rpc-handlers.ts identityInput — so for a user caller only session and surface are compared; userEnabled is off.)
+    const me = auditCaller(identity);
     if (!ownerRecord || ownerRecord.operation !== row.name || ownerRecord.at < callStart
+      || (identity.app !== 'user' && ownerRecord.caller.app !== me.app) || ownerRecord.caller.sessionId !== me.sessionId || ownerRecord.caller.surface !== me.surface
       || (ownAudit !== null && ownAudit !== r.auditedAs)) throw new FnRpcError('internal', 'internal error');
   }
   const itemContent = r.items.some((i) => i.decision === 'content');
