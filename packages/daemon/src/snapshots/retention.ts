@@ -4,6 +4,9 @@ import type { Pin, PinReason } from '../../../core/src/contracts/snapshot.ts';
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
 export const PIN_GRACE_MS = 30 * DAY;
+/** `user` pins without a task expire 90 d after creation (Nilay, m6-plan Q9; the app warns 7 d before). */
+export const USER_PIN_MS = 90 * DAY;
+export const USER_PIN_WARN_MS = 7 * DAY;
 
 export interface Schedule { allMs: number; hourlyMs: number; dailyMs: number }
 export const NORMAL_SCHEDULE: Schedule = Object.freeze({ allMs: DAY, hourlyMs: 7 * DAY, dailyMs: 30 * DAY });
@@ -14,7 +17,7 @@ export interface RetentionRow { id: string; worktree: string; capturedAt: number
 export interface TaskState { closedAt: number | null }   // open task → closedAt null
 
 /** A pin is active: with a task → until the task closed + 30 d (open → active; `until` set by releaseTaskPins wins);
- *  `user` without a task → forever; any other reason without a task → created + 30 d. */
+ *  `user` without a task → created + 90 d (Q9); any other reason without a task → created + 30 d. */
 export function pinActive(p: RetentionPin, now: number, tasks: (id: string) => TaskState | undefined = () => undefined): boolean {
   if (p.until !== null) return now < p.until;
   if (p.task !== null) {
@@ -22,7 +25,7 @@ export function pinActive(p: RetentionPin, now: number, tasks: (id: string) => T
     if (t === undefined || t.closedAt === null) return true;
     return now < t.closedAt + PIN_GRACE_MS;
   }
-  if (p.reason === 'user') return true;
+  if (p.reason === 'user') return now < p.createdAt + USER_PIN_MS;
   return now < p.createdAt + PIN_GRACE_MS;
 }
 

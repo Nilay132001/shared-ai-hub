@@ -41,8 +41,8 @@ test('quota: usage reported to M3; at 100 % unpinned captures are refused, pinne
   assert.equal(!refused.ok && refused.error, 'quota');
   const ok2 = must(await engine.capture({ trigger: trig(root), pin: { reason: 'pre-risky-command', task: null }, deadlineMs: null }));
   assert.equal(ok2.unchanged, false);
-  await engine.thin(Date.now() + 400 * 24 * 3_600_000);
-  assert.ok(engine.catalog.get(pinned.row.id), 'user pin survives forever');
+  await engine.thin(Date.now() + 89 * 24 * 3_600_000);
+  assert.ok(engine.catalog.get(pinned.row.id), 'user pin survives thinning for 90 d (Q9)');
 });
 
 test('disk mode thin: retention uses the thin schedule (an 8 h old extra snapshot in the same hour is dropped)', async () => {

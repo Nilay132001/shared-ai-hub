@@ -20,7 +20,7 @@ function reference(rows: RetentionRow[], now: number, s: Schedule, tasks: (id: s
   const active = (r: RetentionRow) => r.pins.some((p) => {
     if (p.until !== null) return now < p.until;
     if (p.task !== null) { const c = tasks(p.task)?.closedAt ?? null; return c === null || now < c + 30 * DAY; }
-    return p.reason === 'user' || now < p.createdAt + 30 * DAY;
+    return now < p.createdAt + (p.reason === 'user' ? 90 : 30) * DAY;   // Nilay Q9: user pins 90 d
   });
   const bucket = (r: RetentionRow): string | null => {
     const age = now - r.capturedAt;
@@ -75,13 +75,15 @@ test('retention: 40-day timeline matches the reference (normal and thin schedule
   }
 });
 
-test('retention: pin rules — task open/closed+30d, user forever, others created+30d, explicit until', () => {
+test('retention: pin rules — task open/closed+30d, user created+90d (Q9), others created+30d, explicit until', () => {
   const tasks = (id: string) => ({ open: { closedAt: null }, closed: { closedAt: T0 } } as Record<string, TaskState>)[id];
   const pin = (reason: 'user' | 'handoff' | 'pre-restore', task: string | null, until: number | null = null) => ({ reason, task, until, createdAt: T0 });
   assert.equal(pinActive(pin('handoff', 'open'), T0 + 400 * DAY, tasks), true);
   assert.equal(pinActive(pin('handoff', 'closed'), T0 + 29 * DAY, tasks), true);
   assert.equal(pinActive(pin('handoff', 'closed'), T0 + 30 * DAY, tasks), false);
-  assert.equal(pinActive(pin('user', null), T0 + 4000 * DAY), true);
+  assert.equal(pinActive(pin('user', null), T0 + 89 * DAY), true);
+  assert.equal(pinActive(pin('user', null), T0 + 90 * DAY), false, 'user pins without a task expire 90 d after creation (Q9)');
+  assert.equal(pinActive(pin('user', 'open'), T0 + 400 * DAY, tasks), true, 'a user pin on an open task follows the task');
   assert.equal(pinActive(pin('pre-restore', null), T0 + 31 * DAY), false);
   assert.equal(pinActive(pin('handoff', 'open', T0 + DAY), T0 + 2 * DAY, tasks), false, 'releaseTaskPins until wins');
 });
