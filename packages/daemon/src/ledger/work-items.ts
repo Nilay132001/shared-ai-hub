@@ -30,7 +30,7 @@ export function attributionOfCall(f: ToolCallFacts): { a: AttributionV1; how: 'e
   const a = f.attribution;
   if (!a || !parseAttribution(a).ok) return null;
   const s = a.source;
-  if (!('sessionId' in s) || s.app !== f.call.app || s.sessionId !== f.call.sessionId) return null;
+  if (!('app' in s) || !('sessionId' in s) || s.app !== f.call.app || s.sessionId !== f.call.sessionId) return null;
   const toolUseId = f.call.tool?.toolUseId ?? null;
   if (toolUseId === null || !('spoolEventId' in s) || s.spoolEventId !== eventId(f.call.app, f.call.sessionId, 'PreToolUse', { recordId: toolUseId })) return null;
   if (!f.shell) return a.confidence === 'exact' && s.kind === 'agent-edit-tool' ? { a, how: 'exact' } : null;
