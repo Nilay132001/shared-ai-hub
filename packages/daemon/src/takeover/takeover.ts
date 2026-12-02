@@ -71,7 +71,10 @@ export function decideTrust(id: CallerIdentityInput | undefined, to: { app: App;
 }
 
 /** Freshness that blocks the verified record (review I3): conflicting, or a check not run for any reason other than
- *  "no baseline" (a first takeover has nothing to verify against and must not deadlock the edit gate). */
+ *  "no baseline" (a first takeover has nothing to verify against and must not deadlock the edit gate).
+ *  Known limit (impl review M6): "no baseline" is also what a check reports when its baseline was lost later (e.g.
+ *  the handoff snapshot row was pruned), so such a check does not block either; left as is until M6 says whether a
+ *  pinned handoff snapshot can be pruned while its task is open. */
 export function freshnessBlockers(f: FreshnessResultV1): string[] {
   if (f.status === 'conflicting') return ['freshness-conflicting'];
   return f.checksNotRun.some((c) => c.reason !== 'no-baseline') ? ['freshness-incomplete'] : [];

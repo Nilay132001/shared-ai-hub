@@ -47,7 +47,7 @@ export interface Upstream<E> {
     packetMaxBytes(): number; leaseIdleMs(): number; editGate(): boolean };            // M5 PolicyView + M2 compiled policy
   /** M5 v3 §1 decideAccess: `caller.projectRoot` is the caller's DERIVED project (null = no proven project → M5
    *  treats it as another project: cross-project-read-off). `subjectWorktree` locates the subject's project. */
-  decideAccess(caller: { app: App; surface: AccessSurface; projectRoot: string | null }, subjectWorktree: string, s: Subject):
+  decideAccess(caller: { app: App; surface: AccessSurface; projectRoot: string | null; proven?: boolean }, subjectWorktree: string, s: Subject):
     { allow: 'content' | 'metadata-only' | 'none'; reason: string };
   sessionTainted(app: App, sessionId: string): boolean;                                  // M5 session_taint
   redact(text: string): string;                                                          // M5 §4 redactForRelease(...).text
@@ -101,14 +101,15 @@ export function createLivePorts<E>(up: Upstream<E>, config: { leaseTtlMs: number
       const providers = up.policy.project(w.worktree).providers;
       const probe: Subject = s.kind === 'metadata' ? { ...s, kind: 'reply' } : s;
       return providers.length > 0 && providers.every((app) => {
-        const d = up.decideAccess({ app, surface: 'packet', projectRoot }, w.worktree, probe);
+        const d = up.decideAccess({ app, surface: 'packet', projectRoot, proven: true }, w.worktree, probe);
         return d.allow === 'content' && (d.reason === 'open-project' || d.reason === 'internal-project');
       });
     };
     if (v.kind === 'packet') return all(up.policy.project(w.worktree).root ?? w.worktree) ? 'content' : 'none';
     const c = v.caller;
     if (c.trust !== 'agent' && c.trust !== 'user') return all(c.projectRoot ?? null) ? 'content' : ['metadata', 'identity-unproven'];
-    const d = up.decideAccess({ app: c.app, surface: c.surface === 'auto' ? 'briefing' : c.surface, projectRoot: c.projectRoot ?? null }, w.worktree, s);
+    const d = up.decideAccess({ app: c.app, surface: c.surface === 'auto' ? 'briefing' : c.surface, projectRoot: c.projectRoot ?? null,
+      proven: c.trust === 'agent' || c.trust === 'user' }, w.worktree, s);
     if (s.kind === 'metadata') return d.allow === 'none' ? 'none' : 'content';
     return d.allow === 'content' ? 'content' : d.allow === 'metadata-only' ? ['metadata', d.reason] : 'none';
   }

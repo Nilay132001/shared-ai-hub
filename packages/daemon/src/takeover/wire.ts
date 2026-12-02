@@ -45,6 +45,7 @@ export const UPSTREAM_GAPS: readonly { piece: string; failsClosedAs: string }[] 
   { piece: 'M4 readItems projections (tail / tools / newSince)', failsClosedAs: 'tail null, no tool calls, newSince null → never fresh' },
   { piece: 'M8 half-done resolutions store', failsClosedAs: 'none recorded → half-done stays unresolved (uncertain)' },
   { piece: 'M8 per-item filesDiffer (edit mismatch with path)', failsClosedAs: 'null (no mismatch claim)' },
+  { piece: 'Consequence for the edit gate (M4 newSince, M6 changedSince missing)', failsClosedAs: 'once a ledger/packet baseline exists, freshness is always incomplete, so no verified record is written after the first takeover in a worktree: with the edit gate on, every agent would be denied after the first takeover' },
   { piece: 'M8 repo id / ticket inputs to resolveTask for a worktree', failsClosedAs: 'only the active-task lookup: 0 → none, 1 → resolved, >1 → ambiguous' },
 ]);
 
@@ -118,6 +119,8 @@ export interface TakeoverWiringOptions {
   engine: SnapshotEngine | null;
   spoolBacklog?: () => boolean;
   pollMs?: number;
+  /** Loads M5's release redactor (tests inject a failing loader). Default: dynamic import of core/src/redact.ts. */
+  loadRedactor?: () => Promise<{ redactForRelease(t: string, ctx: { homeDir: string; extraHosts: readonly string[] }): { text: string } }>;
 }
 
 /** Until M5's release redactor is loaded, every text is withheld (fail closed). */
@@ -147,7 +150,7 @@ export function createTakeoverUpstream(o: TakeoverWiringOptions): Upstream<WorkI
     },
     decideAccess(caller, subjectWorktree, s) {
       try {
-        const d = decideAccess({ caller: { app: caller.app, proven: true, surface: caller.surface, projectRoot: caller.projectRoot, sessionId: null },
+        const d = decideAccess({ caller: { app: caller.app, proven: caller.proven === true, surface: caller.surface, projectRoot: caller.projectRoot, sessionId: null },
           subject: { app: s.app, sessionId: s.sessionId, projectRoot: subjectWorktree, kind: kindOf(s.kind),
             store: storeKindOf(db, s.app, s.sessionId), tainted: s.tainted, drift: false, importedFrom: null } },
         view(), never(), CLOSED_GATE, { active: () => null });
@@ -216,7 +219,7 @@ export function createTakeoverUpstream(o: TakeoverWiringOptions): Upstream<WorkI
   up.redact = (t: string) => releaseRedact(t);                          // M5 §4 redactForRelease(...).text
   up.ready = async () => {
     try {
-      const m = await import('../../../core/src/redact.ts');
+      const m = o.loadRedactor ? await o.loadRedactor() : await import('../../../core/src/redact.ts');
       releaseRedact = (t) => m.redactForRelease(t, { homeDir: homedir(), extraHosts: [] }).text;
       return true;
     } catch { return false; }
@@ -226,11 +229,14 @@ export function createTakeoverUpstream(o: TakeoverWiringOptions): Upstream<WorkI
 
 /** The `takeover` daemon component (opt-in from `hubComponents`). Its only socket method is `takeover.healthCheck`;
  *  without M10's wrapper there is no caller, so it answers for the UNKNOWN context (every worktree hidden). */
-export function createWiredTakeoverComponent(o: TakeoverWiringOptions): DaemonComponent & { inner: ReturnType<typeof createTakeoverComponent<WorkItemEvidence>> } {
+export function createWiredTakeoverComponent(o: TakeoverWiringOptions): DaemonComponent & { inner: ReturnType<typeof createTakeoverComponent<WorkItemEvidence>>; worktreeOf(id: string): { worktree: string; worktreeId: string } | null } {
   const up = createTakeoverUpstream(o);
   let redactorLoaded = false;
   const ports = createLivePorts(up, { leaseTtlMs: 3_600_000, maxBytes: up.policy.packetMaxBytes(), snapshotDeadlineMs: 1_500 });
+  // Review M3: no packet build while the redactor is unavailable (it would overwrite the last good packet with a
+  // fully withheld one that looks current).
   const worktreeOf = (id: string) => {
+    if (!redactorLoaded) return null;
     const rows = o.db.prepare(`SELECT cwd FROM sessions WHERE worktree = ? AND cwd IS NOT NULL ORDER BY last_activity_at DESC LIMIT 5`)
       .all(id) as { cwd: string }[];
     for (const r of rows) {
@@ -242,7 +248,7 @@ export function createWiredTakeoverComponent(o: TakeoverWiringOptions): DaemonCo
   const inner = createTakeoverComponent<WorkItemEvidence>({ db: o.db, ports, worktreeOf, pollMs: o.pollMs,
     makeError: (code, m) => new TakeoverFnError(code, m) });          // toContext omitted: fail-safe UNKNOWN (no M10)
   return {
-    name: inner.name, inner,
+    name: inner.name, inner, worktreeOf,
     rpc: {
       'takeover.healthCheck': async (params) => {
         try { return await inner.rpc.healthCheck(params); } catch (e) {

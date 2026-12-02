@@ -12,9 +12,10 @@ import { hubComponents } from '../../src/services.ts';
 import { rpcCall, RpcCallError } from '../../src/client.ts';
 import { openDb } from '../../src/db.ts';
 import { LedgerStore } from '../../src/ledger/store.ts';
-import { createTakeoverUpstream, ledgerViewOf, REDACTOR_UNAVAILABLE, UPSTREAM_GAPS } from '../../src/takeover/wire.ts';
+import { createTakeoverUpstream, createWiredTakeoverComponent, ledgerViewOf, REDACTOR_UNAVAILABLE, UPSTREAM_GAPS } from '../../src/takeover/wire.ts';
 import type { LedgerItemV1 } from '../../../core/src/contracts/ledger.ts';
 import type { TaskId } from '../../../core/src/types.ts';
+import { worktreeIdOfCanonical } from '../../../core/src/ids.ts';
 import { tempHome, waitForPing } from '../helpers.ts';
 
 const code = (c: string) => (e: unknown) => e instanceof RpcCallError && e.code === c;
@@ -143,4 +144,25 @@ test('9.11: ledgerViewOf maps M8 items; an item with no session source gets an e
   assert.equal(v.decisions[0].subject.sessionId, '');
   assert.equal(v.lastTest?.text, '3 passed');
   assert.equal(v.updatedAt, 9);
+});
+
+test('review M3: a failed redactor load builds no packet (the last good packet is kept)', async () => {
+  const home = tempHome();
+  const paths = daemonPaths(home);
+  const db = openDb(paths.dbFile);
+  const r = repo();
+  db.prepare(`INSERT INTO sessions (app, session_id, worktree, cwd, state, first_seen_at, last_activity_at, updated_at)
+    VALUES ('claude', 's-1', ?, ?, 'active', 1, 1, 1)`).run(worktreeIdOfCanonical(r), r);
+  const bad = createWiredTakeoverComponent({ db, paths, now: () => 1, engine: null, pollMs: 60_000,
+    loadRedactor: async () => { throw new Error('missing'); } });
+  await bad.start();
+  try { assert.equal(bad.worktreeOf(worktreeIdOfCanonical(r)), null); } finally { await bad.stop(); }
+  const good = createWiredTakeoverComponent({ db, paths, now: () => 1, engine: null, pollMs: 60_000 });
+  await good.start();
+  try { assert.equal(good.worktreeOf(worktreeIdOfCanonical(r))?.worktree, r); } finally { await good.stop(); }
+  db.close();
+});
+
+test('review M5: UPSTREAM_GAPS names the edit-gate consequence of the fail-closed freshness gaps', () => {
+  assert.ok(UPSTREAM_GAPS.some((g) => /edit gate/i.test(g.failsClosedAs) && /first takeover/i.test(g.failsClosedAs)));
 });
