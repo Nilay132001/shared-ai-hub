@@ -5,7 +5,7 @@
 // forgets drift on lines that were already ingested. Sessions are 'restricted' by default (M3 sessions.access); M5's
 // access writer and content release must treat `isDriftRestricted` as `drift: true` (contract m4-records.md §5). The
 // RPC `drift.check {app, sessionId}` → `{restricted}` exposes it to other processes (m3-interfaces v4 component RPC).
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { App } from '../../../core/src/types.ts';
 import { isApp } from '../../../core/src/types.ts';
@@ -42,6 +42,11 @@ export function createDriftMonitor(log: Logger, file?: string): DriftMonitor {
   };
   if (file) {
     let text = '';
+    // Modes on mkdir/append apply only on creation (review Minor 2): narrow an existing dir/file to at most 0700/0600 on load
+    // (a failure other than ENOENT counts as degraded).
+    for (const [p, mode] of [[dirname(file), 0o700], [file, 0o600]] as const) {
+      try { const cur = statSync(p).mode & 0o777; if (cur & ~mode) chmodSync(p, cur & mode); }  catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') degraded = 'load-error'; }
+    }
     try { text = readFileSync(file, 'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') degraded = 'load-error'; }
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;

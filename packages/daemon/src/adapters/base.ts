@@ -13,7 +13,7 @@ import { parseObject, readLines } from './jsonl.ts';
 import { lstatStoreFile, openStoreFile } from './store-fs.ts';
 import { AdapterError, decodeOffset, encodeOffset, ITEMS_PER_LINE, toAdapterRecord } from './record.ts';
 import type { AdapterItem, DriftSignal, HubSessionMeta, ImportInfo, ItemBatch, NormalisedRecord, StoreAccess, StoreKind } from './record.ts';
-import { compileShapes, shapeOf, shapesFingerprint } from './shape.ts';
+import { compileShapes, openPrefixes, shapeOf, shapesFingerprint, shapeTruncated } from './shape.ts';
 import type { KnownShapes } from './shape.ts';
 
 export interface AdapterOptions extends AccessOptions {
@@ -95,7 +95,7 @@ export abstract class BaseAdapter implements Adapter {
   protected rel(abs: string): string { return relative(this.storeRoot, abs).split(sep).join('/'); }
   protected inside(abs: string): boolean {
     const r = relative(this.storeRoot, resolve(abs));
-    return r !== '' && !r.startsWith('..') && !isAbsolute(r);
+    return r !== '' && r !== '..' && !r.startsWith('..' + sep) && !isAbsolute(r);
   }
   protected assertId(sessionId: string): void {
     if (!SESSION_ID_RE.test(sessionId) || sessionId === '.' || sessionId === '..') throw new AdapterError('session-missing', 'invalid session id');
@@ -208,9 +208,21 @@ export abstract class BaseAdapter implements Adapter {
       const obj = parseObject(line.text);
       if (!obj) { this.drift(meta.sessionId, { kind: 'unparseable-line', recordType: null, keypath: null, expectedType: null, seenType: null, source: src }, drift); continue; }
       const before = structuredClone(state);
-      const res = handler.handle(obj, state.h);
+      // A line the handler or shapeOf cannot take (pathological nesting, too many keys) is skipped with a drift signal,
+      // never fails the session (review I1). The handler runs on a copy of the state so a throw leaves state intact.
+      let res: ReturnType<LineHandler['handle']>;
+      let shape: string[];
+      try {
+        const h = structuredClone(state.h);
+        res = handler.handle(obj, h);
+        shape = shapeOf(obj, '', openPrefixes(this.shapes, res.recordType));
+        if (shapeTruncated(shape)) throw new Error('shape-too-complex');
+        state.h = h;
+      } catch {
+        this.drift(meta.sessionId, { kind: 'shape-too-complex', recordType: null, keypath: null, expectedType: null, seenType: null, source: src }, drift);
+        continue;
+      }
       if (res.cwd !== null) state.cwd = res.cwd;
-      const shape = shapeOf(obj);
       for (const i of check(res.recordType, shape)) this.drift(meta.sessionId, { ...i, source: src }, drift);
       if (recheck && res.drafts.length > 0 && (state.cwd === null || !isLabCwd(state.cwd, this.o.labRoot))) {
         // spec §7.5: the record reader re-checks the cwd. Nothing is returned from a line whose effective cwd (its own,
@@ -252,7 +264,13 @@ export abstract class BaseAdapter implements Adapter {
       if (line.start >= lineStart) break;
       const obj = line.text ? parseObject(line.text) : null;
       if (!obj) continue;
-      const r = handler.handle(obj, state.h);
+      let r: ReturnType<LineHandler['handle']>;
+      try {   // same accept/skip decision as jsonlItems, so the replayed state matches
+        const h = structuredClone(state.h);
+        r = handler.handle(obj, h);
+        if (shapeTruncated(shapeOf(obj, '', openPrefixes(this.shapes, r.recordType)))) continue;
+        state.h = h;
+      } catch { continue; }
       if (r.cwd !== null) state.cwd = r.cwd;
     }
     return state;

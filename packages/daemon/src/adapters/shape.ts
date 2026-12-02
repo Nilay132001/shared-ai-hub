@@ -3,17 +3,48 @@
 // `xs[].id:number`.
 import { createHash } from 'node:crypto';
 
-export function shapeOf(value: unknown, prefix = ''): string[] {
+export const SHAPE_MAX_DEPTH = 32;
+export const SHAPE_MAX_ENTRIES = 1024;
+export const TOO_DEEP = '<too-deep>';
+export const TOO_MANY_KEYS = '<too-many-keys>';
+const KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+/** Key/type shape of a parsed line. Never throws (review I1): nesting beyond SHAPE_MAX_DEPTH becomes `<p>:<too-deep>` and
+ *  more than SHAPE_MAX_ENTRIES entries ends with `<p>:<too-many-keys>`. Keys are content, so a key segment that is not a
+ *  plain identifier becomes `<key>`, and nothing below an `open` prefix is descended into (review Minor 3). */
+export function shapeOf(value: unknown, prefix = '', open: readonly string[] = []): string[] {
   const out = new Set<string>();
-  const walk = (v: unknown, p: string) => {
-    const t = v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
-    if (p !== '') out.add(`${p}:${t}`);
-    if (Array.isArray(v)) for (const x of v) walk(x, `${p}[]`);
-    else if (t === 'object') for (const [k, x] of Object.entries(v as Record<string, unknown>)) walk(x, p === '' ? k : `${p}.${k}`);
+  let full = false;
+  const isOpen = (p: string) => open.some((o) => o !== '' && p.startsWith(o));
+  const wholeOpen = open.includes('');   // '' = whole record open: top-level keys recorded, nothing below them
+  const add = (e: string) => {
+    if (full) return;
+    if (out.size >= SHAPE_MAX_ENTRIES - 1) { out.add(`${prefix}:${TOO_MANY_KEYS}`); full = true; return; }
+    out.add(e);
   };
-  walk(value, prefix);
+  const walk = (v: unknown, p: string, depth: number) => {
+    if (full) return;
+    const t = v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
+    if (p !== '' && isOpen(p)) return;   // open sub-keys are content: neither recorded nor descended into
+    if (depth > SHAPE_MAX_DEPTH) { add(`${p}:${TOO_DEEP}`); return; }
+    if (p !== '') add(`${p}:${t}`);
+    if (wholeOpen && depth >= 1) return;
+    if (Array.isArray(v)) { for (const x of v) { if (full) return; walk(x, `${p}[]`, depth + 1); } }
+    else if (t === 'object') {
+      for (const k in v as Record<string, unknown>) {
+        if (full) return;
+        if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+        const seg = KEY_RE.test(k) ? k : '<key>';
+        walk((v as Record<string, unknown>)[k], p === '' ? seg : `${p}.${seg}`, depth + 1);
+      }
+    }
+  };
+  walk(value, prefix, 0);
   return [...out].sort();
 }
+
+/** True when shapeOf hit a cap on this line. */
+export const shapeTruncated = (shape: string[]): boolean => shape.some((e) => e.endsWith(`:${TOO_DEEP}`) || e.endsWith(`:${TOO_MANY_KEYS}`));
 
 export type Provenance = 'spec' | 'vendored-parser' | 'm0-hook-shape' | 'lab-shape-extract' | 'assumed';
 export interface KnownRecordType {
@@ -28,6 +59,11 @@ export interface KnownShapes { v: 1; store: string; version: number; types: Know
 
 export interface ShapeIssue { kind: 'unknown-record-type' | 'unknown-field' | 'type-changed' | 'missing-required-field';
   recordType: string; keypath: string | null; expectedType: string | null; seenType: string | null }
+
+/** Open keypath prefixes of a record type (none for an unknown type). */
+export function openPrefixes(k: KnownShapes, recordType: string): string[] {
+  return k.types.find((t) => t.type === recordType)?.open ?? [];
+}
 
 export function compileShapes(k: KnownShapes): (recordType: string, shape: string[]) => ShapeIssue[] {
   const byType = new Map(k.types.map((t) => {

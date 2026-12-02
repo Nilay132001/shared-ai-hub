@@ -121,3 +121,46 @@ test('shape checker and fingerprint: a mutated manifest changes the fingerprint;
   }
   assert.deepEqual(shapeOf({ a: [{ b: 1 }, { c: null }], d: {} }), ['a:array', 'a[].b:number', 'a[].c:null', 'a[]:object', 'd:object']);
 });
+
+test('review fix: shapeOf caps depth/keys, never throws, and redacts non-identifier keys and open sub-keys', () => {
+  let deep: unknown = 1;
+  for (let i = 0; i < 3000; i++) deep = { n: deep };
+  const s = shapeOf({ a: deep });
+  assert.ok(s.some((e) => e.endsWith(':<too-deep>')));
+  const wide: Record<string, number> = {};
+  for (let i = 0; i < 5000; i++) wide[`k${i}`] = i;
+  assert.ok(shapeOf(wide).length <= 1025 && shapeOf(wide).some((e) => e.endsWith(':<too-many-keys>')));
+  const pathKey = '/Users/someone/private/notes.txt';
+  const shp = shapeOf({ type: 'user', [pathKey]: 'v', ok: { [pathKey]: 1 } });
+  assert.ok(!shp.some((e) => e.includes(pathKey)), shp.join(','));
+  assert.ok(shp.includes('<key>:string') && shp.includes('ok.<key>:number'));
+  const open = shapeOf({ type: 'assistant', message: { usage: { [pathKey]: 1, foo: 2 } } }, '', ['message.usage.']);
+  assert.ok(!open.some((e) => e.startsWith('message.usage.')), open.join(','));
+});
+
+test('review fix: a path-like key never reaches the drift file', async () => {
+  const home = makeTempRoot('drift-keys');
+  const file = join(home, 'drift', 'drift.v1.ndjson');
+  const m = createDriftMonitor(createLogger(join(home, 'aihubd.log')), file);
+  const pathKey = '/Users/someone/private/notes.txt';
+  const check = compileShapes(CLAUDE_SHAPES);
+  for (const i of check('user', shapeOf({ type: 'user', uuid: 'u', timestamp: 't', message: { role: 'user', content: 'x' }, [pathKey]: 'v' })))
+    m.sink({ v: 1, app: 'claude', sessionId: 's1', ...i, source: null, at: 1, action: 'session-restricted' });
+  const text = readFileSync(file, 'utf8');
+  assert.ok(text.includes('<key>'));
+  assert.ok(!text.includes(pathKey));
+});
+
+test('review fix: existing drift dir/file with wide perms are tightened to 0700/0600 on load', () => {
+  const home = makeTempRoot('drift-perms');
+  const dir = join(home, 'drift');
+  const file = join(dir, 'drift.v1.ndjson');
+  mkdirSync(dir, { mode: 0o755 });
+  writeFileSync(file, '', { mode: 0o644 });
+  chmodSync(dir, 0o755);
+  chmodSync(file, 0o644);
+  const m = createDriftMonitor(createLogger(join(home, 'aihubd.log')), file);
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.equal(m.component.status().degraded, null);
+});

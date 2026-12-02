@@ -15,7 +15,7 @@ import type { AdapterErrorCode } from './record.ts';
 
 export function storeRelative(root: string, abs: string): string[] {
   const r = relative(resolve(root), resolve(abs));
-  if (r === '' || r.startsWith('..') || isAbsolute(r)) throw new AdapterError('io-error', 'path escapes the store root', 'path-escape');
+  if (r === '' || r === '..' || r.startsWith('..' + sep) || isAbsolute(r)) throw new AdapterError('io-error', 'path escapes the store root', 'path-escape');
   return r.split(sep);
 }
 

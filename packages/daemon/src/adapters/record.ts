@@ -73,7 +73,8 @@ export interface AdapterItem { record: NormalisedRecord; transient: TransientRec
 
 export type DriftKind =
   | 'unknown-record-type' | 'unknown-field' | 'type-changed' | 'missing-required-field'
-  | 'unparseable-line' | 'app-version-changed' | 'store-layout-changed' | 'too-many-items' | 'line-too-long';
+  | 'unparseable-line' | 'app-version-changed' | 'store-layout-changed' | 'too-many-items' | 'line-too-long'
+  | 'shape-too-complex';   // nesting/key count over the shapeOf caps, or the line could not be handled; the line is skipped
 
 export interface DriftSignal {
   v: 1;

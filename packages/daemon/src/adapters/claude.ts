@@ -57,7 +57,10 @@ export class ClaudeAdapter extends BaseAdapter {
   protected async listCandidates(): Promise<AdapterSession[]> {
     const out: AdapterSession[] = [];
     for (const dir of await this.candidateDirs()) {
-      for (const f of (await readdir(join(this.storeRoot, 'projects', dir), { withFileTypes: true })).filter((x) => x.isFile() && x.name.endsWith('.jsonl'))) {
+      let ents: import('node:fs').Dirent[];
+      try { ents = await readdir(join(this.storeRoot, 'projects', dir), { withFileTypes: true }); }
+      catch { continue; }   // vanished or unreadable since projectDirs() listed it: skip, like projectDirs() itself
+      for (const f of ents.filter((x) => x.isFile() && x.name.endsWith('.jsonl'))) {
         const sessionId = f.name.slice(0, -'.jsonl'.length);
         if (!/^[A-Za-z0-9._-]{1,128}$/.test(sessionId)) continue;
         const st = await lstatStoreFile(this.storeRoot, join(this.storeRoot, 'projects', dir, f.name));

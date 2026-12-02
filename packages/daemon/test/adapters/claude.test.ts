@@ -97,3 +97,41 @@ test('truncated tail is held back (not drift); unicode and a 1 MiB line read int
   assert.equal(l[0].record.text?.length, 1024 * 1024);
   assert.deepEqual(drift, [], 'the standard scenarios raise no drift');
 });
+
+test('review fix: a deeply nested line (built at runtime) is skipped with a drift signal; reading continues past it', async () => {
+  const { root, scenarios } = store();
+  const signals: import('../../src/adapters/record.ts').DriftSignal[] = [];
+  const adapter = new ClaudeAdapter({ storeRoot: root, onDrift: (s) => signals.push(s) });
+  const id = scenarios.find((s) => s.name === 'basic')!.session.sessionId;
+  const file = (await adapter.sessionMeta(id)).transcriptPath!;
+  const before = (await all(adapter, id)).length;
+  let deep: unknown = 1;
+  for (let i = 0; i < 3000; i++) deep = { n: deep };
+  const { appendFileSync } = await import('node:fs');
+  appendFileSync(file, JSON.stringify({ type: 'user', uuid: 'deep1', timestamp: '2026-11-01T10:00:00Z', message: { role: 'user', content: 'x' }, extra: deep }) + '\n');
+  appendFileSync(file, JSON.stringify({ type: 'user', uuid: 'after1', timestamp: '2026-11-01T10:00:01Z', message: { role: 'user', content: 'after the deep line' } }) + '\n');
+  const batch = await adapter.readItems(id, 0, 10_000);
+  assert.equal(batch.items.length, before + 1);
+  assert.equal(batch.items[batch.items.length - 1].record.text, 'after the deep line');
+  assert.ok(batch.drift.some((d) => d.kind === 'shape-too-complex'), JSON.stringify(batch.drift.map((d) => d.kind)));
+  assert.ok(signals.some((d) => d.kind === 'shape-too-complex'));
+});
+
+test('review fix: a project dir that cannot be listed is skipped, not fatal', async () => {
+  const { root, scenarios, adapter } = store();
+  const { chmodSync, mkdirSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const bad = join(root, 'projects', '-zz-unreadable');
+  mkdirSync(bad);
+  chmodSync(bad, 0o000);
+  try {
+    assert.equal((await adapter.listSessions(0)).length, scenarios.length);
+  } finally { chmodSync(bad, 0o700); }
+});
+
+test('review fix: a store dir named "..notes" is inside the store', async () => {
+  const { storeRelative } = await import('../../src/adapters/store-fs.ts');
+  assert.deepEqual(storeRelative('/s/root', '/s/root/..notes/a.jsonl'), ['..notes', 'a.jsonl']);
+  assert.throws(() => storeRelative('/s/root', '/s/other/a.jsonl'));
+  assert.throws(() => storeRelative('/s/root', '/s/root'));
+});

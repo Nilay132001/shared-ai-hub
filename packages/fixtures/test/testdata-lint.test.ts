@@ -50,7 +50,21 @@ test('fixture code imports no child_process and never uses Math.random', () => {
 test('production packages never import the test-only fixtures package', () => {
   for (const pkg of ['core', 'daemon', 'cli', 'mcp']) {
     for (const f of files(join(REPO, 'packages', pkg, 'src'))) {
-      assert.ok(!/fixtures\/src\//.test(readFileSync(f, 'utf8')), `${relative(REPO, f)} imports packages/fixtures`);
+      assert.ok(!importsFixtures(readFileSync(f, 'utf8')), `${relative(REPO, f)} imports packages/fixtures`);
     }
   }
+});
+
+/** Any import/export/require/import() specifier naming the fixtures package (review Minor 4). */
+function importsFixtures(text: string): boolean {
+  const specs = [...text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]/g)].map((m) => m[1]);
+  return specs.some((s) => s === '@aihub/fixtures' || s.startsWith('@aihub/fixtures/') || /(^|\/)packages\/fixtures(\/|$)/.test(s) || /(^|\/)fixtures\//.test(s));
+}
+
+test('fixtures import matcher: catches every specifier form, not legit look-alikes', () => {
+  for (const bad of [`import { x } from '@aihub/fixtures';`, `import x from "@aihub/fixtures/src/tree.ts";`, `export * from '../../packages/fixtures/src/a.ts';`,
+    `const m = await import('../../../fixtures/src/secrets.ts');`, `import '../fixtures/index.ts';`, `require('packages/fixtures')`])
+    assert.ok(importsFixtures(bad), bad);
+  for (const ok of [`import { a } from "../helpers/fixtures.ts";`, `// see fixtures/ docs`, `const p = 'test/fixtures/x';`])
+    assert.ok(!importsFixtures(ok), ok);
 });
