@@ -62,6 +62,13 @@ function hubSources(): Array<{ rel: string; src: string }> {
 const VENDORED_REDACTOR = /vendor-companion\/src\/jail\/redact(?:or)?(?:\.ts)?['"]/;
 const REDACT_ASSIGN = /\bredact\s*:\s*([^,;}\n]+?)\s*[,;}\n]/g;
 const REDACT_SHORTHAND = /[{,]\s*redact\s*[,}]/;
+// M10 review M2: method shorthand `redact(t) { … }` and member assignment `x.redact = …` (not `===`). The M5 release
+// redactor may be handed over only as `releaseRedact`, and only in the release-redaction ports below.
+const REDACT_METHOD = /\bredact\s*\([^)]*\)\s*\{([^}]*)\}/g;
+const REDACT_MEMBER_ASSIGN = /\.redact\s*=(?!=)\s*([^;\n]+)/g;
+const RELEASE_METHOD_BODY = /^\s*return releaseRedact\(\w+\);\s*$/;
+const RELEASE_ARROW = /^\(\w+(?:: string)?\) => releaseRedact\(\w+\)$/;
+const RELEASE_REDACT_FILES: ReadonlySet<string> = new Set(['daemon/src/fn/bind.ts', 'daemon/src/takeover/wire.ts']);
 // import/export specifier lists (`export { redact, redactText } from …`) are not object literals.
 const SPECIFIERS = /\b(?:import|export)\s+(?:type\s+)?\{[^}]*\}\s*from\s*['"][^'"]*['"]/g;
 
@@ -72,6 +79,9 @@ function violations(files: Array<{ rel: string; src: string }>): string[] {
     const code = src.replace(SPECIFIERS, '');
     for (const m of code.matchAll(REDACT_ASSIGN)) if (m[1] !== 'redactToolOutput') out.push(`${rel}: redact: ${m[1]}`);
     if (REDACT_SHORTHAND.test(code)) out.push(`${rel}: shorthand redact property`);
+    const release = RELEASE_REDACT_FILES.has(rel);
+    for (const m of code.matchAll(REDACT_METHOD)) if (!(release && RELEASE_METHOD_BODY.test(m[1]))) out.push(`${rel}: redact method`);
+    for (const m of code.matchAll(REDACT_MEMBER_ASSIGN)) if (!(release && RELEASE_ARROW.test(m[1]))) out.push(`${rel}: .redact = ${m[1]}`);
   }
   return out;
 }
@@ -90,6 +100,22 @@ test('the scanner catches each violation class (self-test on synthetic sources)'
     { rel: 'mcp/src/e.ts', src: "import { redactToolOutput } from '../../core/src/redact.ts';\nconst ctx = { redact: redactToolOutput, x: 1 };" },
   ];
   assert.deepEqual(violations(good), []);
+  // M10 review M2: the method form and `.redact =` assignments are scanned too; the release redactor is allowed only by
+  // name (`releaseRedact`) and only in the two release-redaction ports (fn/bind.ts, takeover/wire.ts)
+  const bad2 = [
+    { rel: 'daemon/src/fn/x.ts', src: 'const d = { redact(t: string) { return t; } };' },
+    { rel: 'daemon/src/fn/x.ts', src: 'up.redact = (t: string) => t;' },
+    { rel: 'daemon/src/fn/x.ts', src: 'const d = { redact(t: string) { return releaseRedact(t); } };' },
+    { rel: 'daemon/src/fn/x.ts', src: 'up.redact = (t: string) => releaseRedact(t);' },
+    { rel: 'daemon/src/fn/bind.ts', src: 'const d = { redact(t: string) { return t; } };' },
+  ];
+  assert.equal(violations(bad2).length, 5, violations(bad2).join('\n'));
+  const good2 = [
+    { rel: 'daemon/src/fn/bind.ts', src: 'const d = { db, redact(t: string) { return releaseRedact(t); }, subject };' },
+    { rel: 'daemon/src/takeover/wire.ts', src: 'up.redact = (t: string) => releaseRedact(t);' },
+    { rel: 'daemon/src/fn/y.ts', src: 'interface P { redact(text: string): { text: string } }\nconst r = deps.redact(x);\nif (a.redact === b) {}' },
+  ];
+  assert.deepEqual(violations(good2), []);
 });
 
 test('hub source: only core/src/redact.ts imports the vendored redactor; every redact: is redactToolOutput', () => {
