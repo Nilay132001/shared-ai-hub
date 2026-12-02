@@ -242,3 +242,48 @@ test('(g) aihub confirm: CLI process, direct DB, human approval consumed; agent 
     assert.doesNotMatch(src, /confirm_item|ledger\.confirm|confirmItem|confirmFromCli/);
   } finally { h.done(); }
 });
+
+test('review I1: gitCommitsSince refuses a non-hex since (no option injection)', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'aihub-m8-git-'));
+  try {
+    execFileSync('git', ['-C', repo, 'init', '-q']);
+    const out = join(repo, 'pwned.txt');
+    assert.throws(() => gitCommitsSince(repo, `--output=${out}`), /since/);
+    assert.equal(existsSync(out), false);
+  } finally { rmSync(repo, { recursive: true, force: true }); }
+});
+
+test('review M2: a Cursor terminal command is redacted the same way before matching', () => {
+  const t = db();
+  try {
+    const host = ['db1', 'prod', 'internal'].join('.');
+    const cmd = `DB=${host} npx vitest run`;
+    const recs = cursorRecords.map((r) => (r.tool ? { ...r, tool: { ...r.tool, command: cmd } } : r));
+    const s = svc(t);
+    const out = s.onRecords(key('b'), 'cursor', 'u-1', recs);
+    if (out.kind !== 'appended') return assert.fail('not appended');
+    const sup = s.onCursorTerminal(out.task, 'u-1', 'terminals/1.txt', [{ command: cmd, exitCode: 0 }]);
+    assert.equal(sup.length, 1);
+    assert.equal((sup[0].body as { command: string }).command.includes(host), false);
+  } finally { t.done(); }
+});
+
+test('review M3/M4: ticket source points at the prompt or commit; restricted prompts give no ticket key', () => {
+  for (const allowed of [true, false]) {
+    const t = db();
+    try {
+      const out = svc(t, allowed).onRecords(key('main'), 'claude', 's-1', claudeRecords);
+      if (out.kind !== 'appended') return assert.fail('not appended');
+      const tk = t.store.getTask(out.task)!.ticket;
+      if (!allowed) { assert.equal(tk, null); continue; }
+      assert.deepEqual([tk?.key, tk?.from, tk?.source?.kind, tk?.source?.recordId], ['LAB-123', 'prompt', 'record', 'c1']);
+    } finally { t.done(); }
+  }
+  const t = db();
+  try {
+    const out = svc(t).onRecords(key('main'), 'cursor', 'u-1', cursorRecords, [{ sha: 'abc1234', subject: 'LAB-7: x', at: 3 }]);
+    if (out.kind !== 'appended') return assert.fail('not appended');
+    const tk = t.store.getTask(out.task)!.ticket;
+    assert.deepEqual([tk?.key, tk?.from, tk?.source?.kind, tk?.source?.commit], ['LAB-7', 'commit', 'commit', 'abc1234']);
+  } finally { t.done(); }
+});

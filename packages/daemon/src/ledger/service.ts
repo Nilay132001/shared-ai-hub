@@ -54,8 +54,10 @@ export function toExtractRecord(item: AdapterItem, tainted: boolean): ExtractRec
 
 /** Read-only git: commits in `<since>..HEAD` (or the last `limit` when `since` is null). Never writes to the repo. */
 export function gitCommitsSince(root: string, since: string | null, limit = 200): { sha: string; subject: string; at: number }[] {
-  const range = since ? [`${since}..HEAD`] : ['-n', String(limit), 'HEAD'];
-  const out = execFileSync('git', ['-C', root, 'log', '--format=%H%x00%ct%x00%s', ...range], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  if (since !== null && !/^[0-9a-f]{7,64}$/.test(since)) throw new Error('gitCommitsSince: since must be a hex commit id');
+  const opts = since ? [] : ['-n', String(limit)];
+  const range = since ? [`${since}..HEAD`] : ['HEAD'];
+  const out = execFileSync('git', ['-C', root, 'log', '--no-ext-diff', '--no-textconv', '--format=%H%x00%ct%x00%s', ...opts, '--end-of-options', ...range], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   return out.split('\n').filter((l) => l !== '').map((l) => { const [sha, ct, subject] = l.split('\0'); return { sha, subject: subject ?? '', at: Number(ct) * 1000 }; }).reverse();
 }
 
@@ -89,7 +91,7 @@ export class LedgerService {
   }
 
   /** (a) The task of a worktree for these ticket inputs: prompt keys must be the CURRENT prompt's only. */
-  currentTask(key: TaskKey, inputs: { branch?: string | null; commitSubjects?: readonly string[]; prompt?: string | null } = {}): TaskResolution {
+  currentTask(key: TaskKey, inputs: { commitSubjects?: readonly string[]; prompt?: string | null } = {}): TaskResolution {
     const opts = { prefixes: this.d.ticketPrefixes };
     const tickets: { key: string; from: TicketFrom }[] = [
       ...(key.branch ? ticketKeys(key.branch, 'branch', opts).map((k) => ({ key: k, from: 'branch' as const })) : []),
@@ -101,19 +103,29 @@ export class LedgerService {
 
   /** (a)+(b) A session's new records: resolve the task (`new` opens one, `resolved` appends, `ambiguous` appends
    *  NOTHING and is kept for the user), then insert the extractor output with `insertOnce`, in record order. */
-  onRecords(key: TaskKey, app: App, sessionId: string, records: readonly ExtractRecord[], commitSubjects: readonly string[] = []): RecordsOutcome {
-    const lastPrompt = [...records].reverse().find((r) => r.kind === 'user_prompt' && !r.tainted);
-    const res = this.currentTask(key, { commitSubjects, prompt: lastPrompt?.text ?? null });
+  onRecords(key: TaskKey, app: App, sessionId: string, records: readonly ExtractRecord[],
+            commits: readonly { sha: string; subject: string; at: number }[] = []): RecordsOutcome {
+    const allowed = this.d.contentAllowed(app, sessionId);
+    // A metadata-only session's prompt text is never read, not even for ticket keys (review M4).
+    const lastPrompt = allowed ? [...records].reverse().find((r) => r.kind === 'user_prompt' && !r.tainted) : undefined;
+    const res = this.currentTask(key, { commitSubjects: commits.map((c) => c.subject), prompt: lastPrompt?.text ?? null });
     if (res.kind === 'ambiguous') { this.pending.set(key.worktree, res); return { kind: 'ambiguous', resolution: res }; }
     this.pending.delete(key.worktree);
     let task: TaskId, opened = false;
     if (res.kind === 'new') {
       task = this.d.clock.newId() as unknown as TaskId;
-      this.d.store.openTask(task, res.key, res.ticket ? { ...res.ticket, source: null } : null, this.d.clock.now());
+      // The ticket keeps a link to where it came from (review M3): the prompt record or the commit; a branch has none.
+      const opts = { prefixes: this.d.ticketPrefixes };
+      const t = res.ticket;
+      const from = t === null ? null : t.from === 'prompt' && lastPrompt
+        ? source('record', { app, sessionId, recordId: lastPrompt.id, at: lastPrompt.at })
+        : t.from === 'commit' ? ((c) => (c ? source('commit', { commit: c.sha, at: c.at }) : null))(commits.find((c) => ticketKeys(c.subject, 'commit', opts).includes(t.key)))
+        : null;
+      this.d.store.openTask(task, res.key, t ? { ...t, source: from } : null, this.d.clock.now());
       opened = true;
     } else task = res.task.id;
     let inserted = 0;
-    for (const i of extractFromRecords(records, this.ctx(task, this.d.contentAllowed(app, sessionId)))) if (this.d.store.insertOnce(i).inserted) inserted++;
+    for (const i of extractFromRecords(records, this.ctx(task, allowed))) if (this.d.store.insertOnce(i).inserted) inserted++;
     return { kind: 'appended', task, opened, inserted };
   }
 
@@ -154,14 +166,16 @@ export class LedgerService {
 
   /** (f) Cursor: M4 `readTerminal(rel)` gives terminal commands with exit codes. A test command found there supersedes
    *  the transcript-only `test-run` item (exitCode null) of the same command, adding the terminal file as a record link.
-   *  Items whose command text was withheld (tainted / metadata only) cannot be matched and stay as they are. */
+   *  The terminal command is redacted the same way as the stored one before comparing (review M2). Items whose command
+   *  text was withheld (tainted / metadata only) cannot be matched and stay as they are (fail-safe: no exit code). */
   onCursorTerminal(task: TaskId, sessionId: string, rel: string, commands: readonly { command: string; exitCode: number | null }[]): LedgerItemV1[] {
     const out: LedgerItemV1[] = [];
     for (const it of this.d.store.current(task)) {
       if (it.body.kind !== 'test-run' || it.body.exitCode !== null || it.body.command === null) continue;
       if (!it.sources.some((s) => s.app === 'cursor' && s.sessionId === sessionId)) continue;
       const cmd = it.body.command.trim();
-      const n = commands.findIndex((c) => c.command.trim() === cmd && c.exitCode !== null);
+      const ctx = this.ctx(task, true);
+      const n = commands.findIndex((c) => c.exitCode !== null && ctx.redact(c.command).trim() === cmd);
       if (n < 0) continue;
       const at = this.d.clock.now();
       out.push(this.d.store.insert({ ...it, id: this.d.clock.newId(), createdAt: at, supersedes: it.id,
