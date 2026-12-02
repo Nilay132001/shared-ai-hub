@@ -17,6 +17,7 @@ import { loadSnapshotConfig } from './config.ts';
 import { policySecretPatterns } from './policy.ts';
 import type { CompiledPolicyValidator } from './policy.ts';
 import type { RestorePreview, RestoreResult, RestoreTarget } from './restore.ts';
+import type { ClonePreview, CloneRestoreResult } from './clones.ts';
 
 /** What the CLI passes in: M5 `requireHumanApproval(ctx, action, nonce)` wrapped as `(action, summary) → ok | error`. */
 export type HumanApproval = (action: string, summary: string) => Result<{ method: string }, string> | Promise<Result<{ method: string }, string>>;
@@ -87,6 +88,25 @@ export async function humanRestore(engine: SnapshotEngine, req: { snapshot: stri
   const a = await o.approve('restore', summarisePreview(pv.value));
   if (!a.ok) { engine.previews.delete(pv.value.token); return err('not-approved', a.error); }
   return engine.restore({ previewToken: pv.value.token });
+}
+
+export function summariseClonePreview(p: ClonePreview): string {
+  const by = (a: string) => p.files.filter((f) => f.action === a).length;
+  const rows = p.files.map((f) => `  ${f.action}: ${f.path}${f.reason ? ` (${f.reason})` : ''}`).join('\n');
+  return `restore pre-edit clone ${p.cloneRef} → ${p.worktreePath}: ${by('restore')} restore, ${by('report-only')} report-only, ` +
+    `${by('not-restorable')} not restorable, ${by('blocked')} blocked\n${rows}`;
+}
+
+/** Restore from an M2 pre-edit clone (Nilay Q8): preview → the same human approval as `humanRestore` → restore. */
+export async function humanRestoreClone(engine: SnapshotEngine, req: { cloneRef: string; worktreePath: string; paths?: string[] },
+  o: { approve: HumanApproval; show: (p: ClonePreview) => void }):
+  Promise<Result<CloneRestoreResult, 'not-approved' | 'clone-ref-invalid' | 'manifest-invalid' | 'worktree-missing' | 'not-a-repo' | 'preview-stale' | 'io-error'>> {
+  const pv = await engine.previewClone(req);
+  if (!pv.ok) return pv;
+  o.show(pv.value);
+  const a = await o.approve('restore', summariseClonePreview(pv.value));
+  if (!a.ok) { engine.clonePreviews.delete(pv.value.token); return err('not-approved', a.error); }
+  return engine.restoreClone({ previewToken: pv.value.token });
 }
 
 export async function humanPin(engine: SnapshotEngine, id: string, p: PinInput, approve: HumanApproval): Promise<Result<SnapshotRow, 'not-approved' | 'not-found'>> {

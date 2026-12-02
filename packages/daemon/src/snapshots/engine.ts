@@ -23,6 +23,8 @@ import { LockTimeoutError, acquireStoreLock, storeLockFile } from './lock.ts';
 import { previewRestore, applyRestore } from './restore.ts';
 import { backupStore, exportCatalog, readCatalogExport, storeFromBundle } from './bundle.ts';
 import type { RestorePreview, RestoreResult, RestoreTarget } from './restore.ts';
+import { applyCloneRestore, previewClone, pruneClones } from './clones.ts';
+import type { ClonePreview } from './clones.ts';
 
 export type DiskMode = 'normal' | 'thin' | 'pinned-only' | 'read-only';
 export type CaptureError = 'timeout' | 'degraded-paused' | 'pinned-only' | 'quota' | 'worktree-missing' | 'not-a-repo'
@@ -86,6 +88,9 @@ export class SnapshotEngine {
   private readonly locks = new Map<string, Promise<unknown>>();
   private readonly sizes = new Map<string, number>();
   readonly previews = new Map<string, { preview: RestorePreview; worktreePath: string }>();
+  readonly clonePreviews = new Map<string, { preview: ClonePreview; paths: string[] | undefined }>();
+  /** `ref reason` pairs already logged by pruneClones (log once). */
+  readonly cloneKeepLogged = new Set<string>();
 
   readonly o: EngineOptions;
   constructor(o: EngineOptions) {
@@ -339,6 +344,8 @@ export class SnapshotEngine {
         orphans += orphanList.length;
       });
     }
+    try { await this.pruneClones({ now }); }
+    catch (e) { this.log('error', 'clone retention failed', { error: (e as Error).message.slice(0, 200) }); }
     return { dropped, kept, orphans };
   }
 
@@ -395,6 +402,11 @@ export class SnapshotEngine {
   restore(req: { previewToken: string }): Promise<Result<RestoreResult, 'preview-stale' | 'not-found' | 'io-error' | 'target-exists' | 'git-failed'>> {
     return applyRestore(this, req);
   }
+  /** Human-only (human.ts): restore from an M2 pre-edit clone (Nilay Q8). */
+  previewClone(req: { cloneRef: string; worktreePath: string; paths?: string[] }) { return previewClone(this, req); }
+  restoreClone(req: { previewToken: string }) { return applyCloneRestore(this, req); }
+  /** `clones/` retention (gap I8); also run at the end of every thin. */
+  pruneClones(o: { now: number }) { return pruneClones(this, o); }
 }
 
 export { DAY };

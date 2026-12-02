@@ -75,7 +75,7 @@ test('structural: human-only actions never reach the socket (m10-functions §5)'
   const text = readFileSync(new URL('service.ts', src), 'utf8');
   const block = text.slice(text.indexOf('const rpc: Record<string, SnapshotRpcHandler> = {'), text.indexOf('return {', text.indexOf('const rpc: Record')));
   assert.ok(block.length > 500, 'found the rpc map');
-  for (const bad of ['engine.pin', 'engine.unpin', 'engine.preview', 'engine.restore', 'human.ts', 'releaseTaskPins']) {
+  for (const bad of ['engine.pin', 'engine.unpin', 'engine.preview', 'engine.restore', 'engine.previewClone', 'engine.restoreClone', 'human.ts', 'releaseTaskPins']) {
     assert.equal(block.includes(bad), false, `socket rpc uses ${bad}`);
   }
   assert.equal(text.includes("from './human.ts'"), false);
