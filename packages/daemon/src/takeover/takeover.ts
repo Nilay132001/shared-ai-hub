@@ -105,6 +105,13 @@ export async function takeoverTask<E>(ports: TakeoverPorts<E>, req: TakeoverRequ
       fromHolder: null as { app: App; sessionId: string } | null };
     if (taskLookup.kind === 'ambiguous') return finish(ports, w, eff, task, { ...base, status: 'refused', refusedBecause: 'ambiguous-task' });
 
+    // Review I1: audit first. No audit record of the attempt → the lease does not move and nothing is verified.
+    const intent = ports.audit({ operation: 'takeover_task', caller: eff, worktreeId: w.worktreeId, items: [], bytes: 0, note: null });
+    if (!intent.ok) {
+      return finish(ports, w, eff, task, { ...base, snapshot: { pinned: null, error: 'lease not transferred (audit unavailable)' },
+        status: null, refusedBecause: null });
+    }
+
     // Lease: the holder's lifecycle (M9.2) wins over the lease file's clock (fix round 1 C1, I7).
     const leaseFile = ports.leaseFile(w);
     const current = readLeaseFile(leaseFile, w.worktreeId);
@@ -127,13 +134,14 @@ export async function takeoverTask<E>(ports: TakeoverPorts<E>, req: TakeoverRequ
     } else snapshot.error = 'lease not transferred';
 
     // Verified record (edit gate): proven agent session, the lease, nothing unresolved, freshness not blocking.
-    let verifiedWritten = false;
-    if (lease.granted && eff.trust === 'agent' && eff.sessionId && blockers.length === 0) {
-      verifiedWritten = writeVerified(ports.verifiedFile(eff.app, eff.sessionId),
-        { app: eff.app, sessionId: eff.sessionId, at: now, via: 'takeover_task' }).ok;
-    }
+    // Review I1: it is written by `finish` only after the final audit record succeeded.
+    const sid = eff.sessionId;
+    const writeV = lease.granted && eff.trust === 'agent' && sid && blockers.length === 0
+      ? () => writeVerified(ports.verifiedFile(eff.app, sid), { app: eff.app, sessionId: sid, at: now, via: 'takeover_task' }).ok
+      : undefined;
     const model = await ports.briefingModel(w, task, recovery, freshness, eff);
-    return finish(ports, w, eff, task, { ...base, lease, fromHolder, snapshot, verifiedWritten, model, status: null, refusedBecause: null });
+    return finish(ports, w, eff, task, { ...base, lease, fromHolder, snapshot, verifiedWritten: writeV !== undefined, writeVerified: writeV,
+      model, status: null, refusedBecause: null });
   });
 }
 
@@ -142,6 +150,8 @@ interface Outcome {
   freshness: FreshnessResultV1 | null; recovery: RecoveryReportV1 | null; lease: LeaseResult | null;
   snapshot: { pinned: string | null; error: string | null }; model: BriefingModel | null;
   verifiedWritten: boolean; blockedBy: string[]; fromHolder: { app: App; sessionId: string } | null;
+  /** Writes the verified record; called only after the audit record succeeded (review I1). */
+  writeVerified?: () => boolean;
 }
 
 function finish<E>(ports: TakeoverPorts<E>, w: WorktreeRef | null, caller: Caller, task: TaskRef | null, o: Outcome): TakeoverResultV1 {
@@ -180,8 +190,11 @@ function finish<E>(ports: TakeoverPorts<E>, w: WorktreeRef | null, caller: Calle
   }
   const audit = ports.audit({ operation: 'takeover_task', caller, worktreeId: w?.worktreeId ?? '', items, bytes: briefing.bytes, note });
   let auditId: string | null = null;
-  if (audit.ok) auditId = audit.id;
-  else {
+  if (audit.ok) {
+    auditId = audit.id;
+    if (o.writeVerified && !o.writeVerified()) o = { ...o, verifiedWritten: false };
+  } else {
+    o = { ...o, verifiedWritten: false };
     // M5 rule: no audit record → no content leaves. Replace the briefing by a fixed, content-free notice.
     if (status === 'complete') status = 'degraded';
     briefing = notice(`the audit record could not be written (${audit.error})`);
@@ -206,6 +219,11 @@ export async function verifyContext<E>(ports: TakeoverPorts<E>,
     ports.recentSessions(w, req.app, ports.now() - freshMs));
   if (!t.sameProject) return empty;
   const caller: Caller = { app: req.app, sessionId: t.sessionId, surface: 'mcp', trust: t.trust, projectRoot: t.projectRoot };
+  return withWorktreeLock(w.worktreeId, () => verifyLocked(ports, w, req.app, caller));      // review M4
+}
+
+async function verifyLocked<E>(ports: TakeoverPorts<E>, w: WorktreeRef, app: App, caller: Caller): Promise<VerifyResultV1> {
+  const req = { app };
   const hi = await ports.healthInputs(w, caller).catch((e: Error) => probeFailureInputs(w, caller, e.message));
   const taskLookup = await ports.resolveTask(w).catch(() => ({ kind: 'none' as const }));
   const task = taskLookup.kind === 'resolved' ? taskLookup.task : null;
@@ -233,7 +251,9 @@ export async function verifyContext<E>(ports: TakeoverPorts<E>,
   const lease = readLeaseFile(ports.leaseFile(w), w.worktreeId);
   if (lease.kind !== 'ok' || lease.lease.app !== req.app || lease.lease.sessionId !== caller.sessionId) return out(false, 'no-lease');
   if (blockers.length > 0) return out(false, null);
+  // Review I1: the audit record first; no record → no verified record.
+  const audit = ports.audit({ operation: 'verify_context', caller, worktreeId: w.worktreeId, items: [], bytes: 0, note: null });
+  if (!audit.ok) return out(false, null);
   const ok = writeVerified(ports.verifiedFile(req.app, caller.sessionId), { app: req.app, sessionId: caller.sessionId, at: now, via: 'verify_context' }).ok;
-  ports.audit({ operation: 'verify_context', caller, worktreeId: w.worktreeId, items: [], bytes: 0, note: null });
   return out(ok, null);
 }

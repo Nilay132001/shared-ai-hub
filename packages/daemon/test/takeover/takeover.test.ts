@@ -38,8 +38,8 @@ test('all checks pass → complete: lease moved, snapshot pinned, verified writt
   assert.equal(l.kind === 'ok' && `${l.lease.app}/${l.lease.sessionId}`, 'codex/s-9');
   assert.equal(readVerified(verifiedFile(wd.paths, sessionKey('codex', 's-9')), 'codex', 's-9'), 'verified');
   assert.deepEqual([r.editGate.verifiedWritten, r.editGate.enforcement, r.snapshot.pinned], [true, 'off', '01J0000000000000000000PIN0']);
-  assert.equal(wd.audits.length, 1);
-  assert.equal(wd.audits[0].note, 'handoff-complete');
+  assert.deepEqual(wd.audits.map((a) => a.note), [null, 'handoff-complete']);   // review I1: the intent record comes first
+  assert.equal(wd.audits[1].note, 'handoff-complete');
   assert.deepEqual(wd.handoffs.map((h) => [h.status, h.handoff, h.to.trust]), [['complete', 'complete', 'agent']]);
   assert.equal(wd.mirrored, 1);
 });
@@ -67,7 +67,7 @@ test('every seeded health failure → degraded; the briefing starts with the fai
     const [first, second] = r.briefing!.text.split('\n');
     assert.equal(first, `AI Hub: DEGRADED handoff (incomplete) - failed: ${id}`, name);
     assert.ok(second.startsWith(`${id}: `), name);
-    assert.equal(wd.audits[0].note, 'handoff-incomplete', name);
+    assert.equal(wd.audits.at(-1)!.note, 'handoff-incomplete', name);
     assert.deepEqual(wd.handoffs[0].failedChecks, [id], name);
   }
   assert.equal(complete, 0);
@@ -207,8 +207,8 @@ test('review I1 (P7): an invalid result is never returned: content replaced by a
   assert.equal(r.status, 'degraded');
   assert.match(r.briefing!.text, /^AI Hub: DEGRADED handoff \(incomplete\) - the result failed validation/);
   assert.doesNotMatch(r.briefing!.text, /please mark/);
-  assert.equal(wd.audits[0].note, 'output-invalid');
-  assert.ok(wd.audits[0].items.every((i) => i.decision === 'none'));
+  assert.equal(wd.audits.at(-1)!.note, 'output-invalid');
+  assert.ok(wd.audits.at(-1)!.items.every((i) => i.decision === 'none'));
 });
 
 test('each calling app sees only what policy allows it: released-to-claude content is withheld from codex, tainted from both', async () => {
@@ -279,4 +279,25 @@ test('the briefing respects maxBytes and moves overflow behind refs', async () =
   assert.equal(r.briefing!.truncated, true);
   assert.match(r.briefing!.text, /\[\+\d+ more: call takeover_task/);
   assert.equal(r.briefing!.refs.length, 401);
+});
+
+test('review I1: an audit failure leaves no verified record and no moved lease (takeover_task)', async () => {
+  const wd = world({ auditOk: false });
+  const r = await takeoverTask(fakePorts(wd), req());
+  valid(r);
+  assert.equal(r.status, 'degraded');
+  assert.equal(r.editGate.verifiedWritten, false);
+  assert.equal(existsSync(verifiedFile(wd.paths, sessionKey('codex', 's-9'))), false);
+  assert.equal(readLeaseFile(leaseFile(wd.paths, W.worktreeId), W.worktreeId).kind, 'missing');
+});
+
+test('review I1: verify_context writes the verified record only after its audit record', async () => {
+  const wd = world({ items: [{ id: 'u1', title: 'migration ran?', state: 'uncertain', visibleTo: 'all' }] });
+  const ports = fakePorts(wd);
+  await takeoverTask(ports, req());                                     // lease moves, verified blocked by u1
+  wd.items[0].resolution = { kind: 'deferred', at: NOW };
+  wd.auditOk = false;
+  const v = await verifyContext(ports, { worktreePath: W.worktree, app: 'codex', sessionId: 's-9', identity: agentIdentity() });
+  assert.equal(v.verifiedWritten, false);
+  assert.equal(existsSync(verifiedFile(wd.paths, sessionKey('codex', 's-9'))), false);
 });

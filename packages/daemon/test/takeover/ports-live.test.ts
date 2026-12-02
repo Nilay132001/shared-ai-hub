@@ -35,7 +35,7 @@ test('packet → takeover through the live ports: complete, redacted, shareable-
   assert.match(forCodex.briefing!.text, /\[withheld: provider-not-allowed\] \(ref item:I2\)/);
   assert.equal(forCodex.recovery!.sessions.length, 2);
   assert.ok(s.seenProjects.every((p) => p === s.w.worktree));      // review C3: the caller's derived project reaches M5
-  assert.deepEqual(s.audits.map((a) => a.operation), ['build_packet', 'takeover_task']);
+  assert.deepEqual(s.audits.map((a) => a.operation), ['build_packet', 'takeover_task', 'takeover_task']);
   assert.equal((s.db.prepare('SELECT COUNT(*) AS n FROM handoffs').get() as { n: number }).n, 1);
   assert.equal((s.db.prepare('SELECT session_id FROM leases').get() as { session_id: string }).session_id, 's-9');
   const forClaude = await takeoverTask(s.ports, { worktreePath: s.w.worktree, to: { app: 'claude', sessionId: 's-1' }, surface: 'mcp', identity: s.agent() });
