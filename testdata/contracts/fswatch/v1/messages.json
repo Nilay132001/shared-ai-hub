@@ -1,0 +1,154 @@
+{
+ "messages": [
+  {
+   "name": "hello",
+   "value": {
+    "v": 1,
+    "t": "hello",
+    "helperVersion": "0.7.0",
+    "pid": 4242
+   },
+   "line": "{\"v\":1,\"t\":\"hello\",\"helperVersion\":\"0.7.0\",\"pid\":4242}\ta7a6c029\n"
+  },
+  {
+   "name": "watching",
+   "value": {
+    "v": 1,
+    "t": "watching",
+    "worktree": "990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad",
+    "deviceUuid": "6B29FC40-CA47-1067-B31D-00DD010662DA",
+    "currentEventId": "18446744073709551000"
+   },
+   "line": "{\"v\":1,\"t\":\"watching\",\"worktree\":\"990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad\",\"deviceUuid\":\"6B29FC40-CA47-1067-B31D-00DD010662DA\",\"currentEventId\":\"18446744073709551000\"}\td4008e26\n"
+  },
+  {
+   "name": "batch",
+   "value": {
+    "v": 1,
+    "t": "batch",
+    "worktree": "990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad",
+    "seq": 1,
+    "eventIdFrom": "18446744073709551000",
+    "eventIdTo": "18446744073709551615",
+    "at": 1700000000000,
+    "changes": [
+     {
+      "path": ".git/HEAD",
+      "flags": [
+       "modified",
+       "is-file",
+       "git-meta"
+      ]
+     },
+     {
+      "path": "src/ünïcode \"q\".ts",
+      "flags": [
+       "created",
+       "modified",
+       "is-file"
+      ]
+     }
+    ],
+    "coalesced": 7,
+    "part": 1,
+    "parts": 1
+   },
+   "line": "{\"v\":1,\"t\":\"batch\",\"worktree\":\"990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad\",\"seq\":1,\"eventIdFrom\":\"18446744073709551000\",\"eventIdTo\":\"18446744073709551615\",\"at\":1700000000000,\"changes\":[{\"path\":\".git/HEAD\",\"flags\":[\"modified\",\"is-file\",\"git-meta\"]},{\"path\":\"src/ünïcode \\\"q\\\".ts\",\"flags\":[\"created\",\"modified\",\"is-file\"]}],\"coalesced\":7,\"part\":1,\"parts\":1}\t9bada1c0\n"
+  },
+  {
+   "name": "must-rescan-overflow",
+   "value": {
+    "v": 1,
+    "t": "must-rescan",
+    "worktree": "990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad",
+    "seq": 2,
+    "path": "",
+    "reason": "overflow",
+    "eventIdTo": "99"
+   },
+   "line": "{\"v\":1,\"t\":\"must-rescan\",\"worktree\":\"990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad\",\"seq\":2,\"path\":\"\",\"reason\":\"overflow\",\"eventIdTo\":\"99\"}\t699b3553\n"
+  },
+  {
+   "name": "must-rescan-subdir",
+   "value": {
+    "v": 1,
+    "t": "must-rescan",
+    "worktree": "990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad",
+    "seq": 3,
+    "path": "build/out",
+    "reason": "must-scan-subdirs",
+    "eventIdTo": null
+   },
+   "line": "{\"v\":1,\"t\":\"must-rescan\",\"worktree\":\"990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad\",\"seq\":3,\"path\":\"build/out\",\"reason\":\"must-scan-subdirs\",\"eventIdTo\":null}\t00c8d9b9\n"
+  },
+  {
+   "name": "error",
+   "value": {
+    "v": 1,
+    "t": "error",
+    "worktree": null,
+    "code": "bad-command",
+    "message": "unknown t"
+   },
+   "line": "{\"v\":1,\"t\":\"error\",\"worktree\":null,\"code\":\"bad-command\",\"message\":\"unknown t\"}\tfb82f067\n"
+  },
+  {
+   "name": "heartbeat",
+   "value": {
+    "v": 1,
+    "t": "heartbeat",
+    "at": 1700000010000
+   },
+   "line": "{\"v\":1,\"t\":\"heartbeat\",\"at\":1700000010000}\t0cfee403\n"
+  },
+  {
+   "name": "bye",
+   "value": {
+    "v": 1,
+    "t": "bye"
+   },
+   "line": "{\"v\":1,\"t\":\"bye\"}\t97d2d8fc\n"
+  }
+ ],
+ "commands": [
+  {
+   "name": "watch",
+   "value": {
+    "v": 1,
+    "t": "watch",
+    "worktree": "990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad",
+    "root": "/Users/fake/dev/lab-repo",
+    "sinceEventId": "123456789012345678"
+   },
+   "line": "{\"v\":1,\"t\":\"watch\",\"worktree\":\"990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad\",\"root\":\"/Users/fake/dev/lab-repo\",\"sinceEventId\":\"123456789012345678\"}\tb7df2e6c\n"
+  },
+  {
+   "name": "watch-now",
+   "value": {
+    "v": 1,
+    "t": "watch",
+    "worktree": "990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad",
+    "root": "/Users/fake/dev/lab-repo",
+    "sinceEventId": null
+   },
+   "line": "{\"v\":1,\"t\":\"watch\",\"worktree\":\"990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad\",\"root\":\"/Users/fake/dev/lab-repo\",\"sinceEventId\":null}\t2793caf8\n"
+  },
+  {
+   "name": "unwatch",
+   "value": {
+    "v": 1,
+    "t": "unwatch",
+    "worktree": "990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad"
+   },
+   "line": "{\"v\":1,\"t\":\"unwatch\",\"worktree\":\"990cb2f9da5250c11e2ecc6613769d82d9423d3bff4d4cb396a202746b7c32ad\"}\t300d7255\n"
+  },
+  {
+   "name": "shutdown",
+   "value": {
+    "v": 1,
+    "t": "shutdown"
+   },
+   "line": "{\"v\":1,\"t\":\"shutdown\"}\t557ef197\n"
+  }
+ ]
+}
