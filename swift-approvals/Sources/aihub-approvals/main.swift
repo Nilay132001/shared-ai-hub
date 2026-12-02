@@ -21,6 +21,7 @@ struct RealIO: HelperIO {
     func say(_ line: String) { tty?.write(Data((line + "\n").utf8)) }
     func ancestry() -> [String] { kernelAncestry() }
     func isRootOwned(_ path: String) -> Bool { rootOwnedPath(path) }
+    func ancestorArgv(_ index: Int) -> [String]? { kernelAncestorArgv(index) }
     func authenticate(reason: String) -> Bool {
         let ctx = LAContext()
         var error: NSError?

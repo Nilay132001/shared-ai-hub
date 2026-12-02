@@ -16,6 +16,7 @@ public protocol HelperIO {
     func say(_ line: String)                         // to /dev/tty (information only; nothing is read from it)
     func ancestry() -> [String]                      // kernel: canonical executable paths, parent first
     func isRootOwned(_ path: String) -> Bool
+    func ancestorArgv(_ index: Int) -> [String]?         // kernel: argv of ancestry()[index] (nil when unreadable)
     /// The human confirmation: a LocalAuthentication dialog (Touch ID or the account password) showing `reason`.
     /// Returns true only when the person authenticated in that dialog. Never answered from the terminal.
     func authenticate(reason: String) -> Bool
@@ -30,7 +31,7 @@ func opt(_ args: [String], _ name: String) -> String? {
 }
 
 func requireTerminalAncestry(_ io: HelperIO) throws {
-    if let why = ancestryRefusal(io.ancestry(), rootOwned: io.isRootOwned) { throw ApprovalsError.refused(why) }
+    if let why = ancestryRefusal(io.ancestry(), argv: io.ancestorArgv, rootOwned: io.isRootOwned) { throw ApprovalsError.refused(why) }
 }
 
 func confirmByDialog(_ io: HelperIO, _ reason: String) throws {

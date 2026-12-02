@@ -34,9 +34,10 @@ export interface ReconcilerSecurity {
   rules(): TaintRules;
   redactCtx: RedactContext;
   sinks: readonly ContentSink[];                // contentSinks() in the daemon; M8/M9 add theirs there
-  /** This session's spool events with flags (M3 `events`). Default: none (not wired yet — see Task 5.12 report). */
+  /** This session's spool events with flags (M3 `events`). Not wired yet: while absent, real-store content is metadata
+   *  only (impl review I3, docs/m5-report.md). */
   spool?(app: App, sessionId: string): readonly SpoolView[];
-  /** The M2 taint marker `state/taint/<sessionKey>.json`, if valid. Default: none (not wired yet). */
+  /** The M2 taint marker `state/taint/<sessionKey>.json`, if valid. Not wired yet: same fail-closed rule as `spool`. */
   marker?(app: App, sessionId: string): TaintMarkerView | null;
 }
 

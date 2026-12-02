@@ -195,7 +195,8 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
       const res = st.ingest(o.db, { app: a.app, sessionId: s.sessionId, projectRoot: meta.cwd, store,
         drift: batch.drift.length > 0,
         importedFrom: meta.imported ? { app: meta.imported.from, externalSessionId: meta.imported.externalSessionId } : null,
-        items: batch.items.map(st.toTaintInput), spool: st.deps.spool?.(a.app, s.sessionId) ?? [], marker: st.deps.marker?.(a.app, s.sessionId) ?? null },
+        items: batch.items.map(st.toTaintInput), spool: st.deps.spool?.(a.app, s.sessionId) ?? [], marker: st.deps.marker?.(a.app, s.sessionId) ?? null,
+        hookFlagsWired: st.deps.spool !== undefined && st.deps.marker !== undefined },
       now());
       if (!res.read) throw new Error(`content path refused the session (${res.why})`);   // pre-checked above; never expected
       if (!res.durable) secStatus.checkpointPending = true;
@@ -214,8 +215,11 @@ export function createReconciler(o: ReconcilerOptions): DaemonComponent & { tick
       sec.refresh();
       if (secStatus.checkpointPending) secStatus.checkpointPending = !sec.checkpointDurable(o.db);
       try {
+        const wasPending = secStatus.purgePending;
         const g = sec.enforceGate(o.db);
-        secStatus.purgePending = !g.ok;
+        // impl review I2: a busy purge already cleared `records`, so enforceGate finds nothing and skips the checkpoint;
+        // keep the purge pending until a durable (non-busy) checkpoint has truncated the WAL that still holds the text
+        secStatus.purgePending = !g.ok || (wasPending && !sec.checkpointDurable(o.db));
         if (!g.ok) o.log.log('warn', 'gate enforcement incomplete; retried next tick', { error: g.error });
         else if (g.value.purgedApps.length > 0) o.log.log('info', 'gate enforcement purged real-store content', { apps: g.value.purgedApps.join(',') });
       } catch (e) {

@@ -15,14 +15,35 @@ public let terminalPaths: Set<String> = [
     "/Applications/kitty.app/Contents/MacOS/kitty", "/Applications/Alacritty.app/Contents/MacOS/alacritty",
 ]
 
-/// `chain` = canonical executable paths from the helper's parent upwards. Returns nil when allowed, else the reason.
-public func ancestryRefusal(_ chain: [String], rootOwned: (String) -> Bool) -> String? {
+/// The script a `node` launcher must be running: the aihub CLI entry (implementation review I1).
+public let cliEntrySuffix = "/packages/cli/src/main.ts"
+
+/// True when `argv` is `node [--flag …] <…/packages/cli/src/main.ts> …`. The first non-flag argument is the script, so an
+/// agent's own node (`node …/claude-code/cli.js`, `node --no-warnings …/index.js main.ts`) never qualifies.
+public func isCliLauncherArgv(_ argv: [String]?) -> Bool {
+    guard let argv, argv.count >= 2 else { return false }
+    guard let script = argv.dropFirst().first(where: { !$0.hasPrefix("-") }) else { return false }
+    return script.hasSuffix(cliEntrySuffix)
+}
+
+/// `chain` = canonical executable paths from the helper's parent upwards; `argv(i)` = the argv of `chain[i]` (nil when the
+/// kernel will not say). Returns nil when allowed, else the reason.
+public func ancestryRefusal(_ chain: [String], argv: (Int) -> [String]?, rootOwned: (String) -> Bool) -> String? {
     var i = 0
     if i < chain.count, chain[i] == "/usr/bin/sudo" { i += 1 }
     // at most one launcher directly above sudo: the aihub CLI (`node`, or a future compiled `aihub`). Its executable lives
-    // in a user-writable prefix, so it proves nothing by itself; what matters is that only system shells stand between it
-    // and a real terminal. PTY drivers (expect, script, unbuffer, tmux, screen) are never launchers.
-    if i < chain.count, launcherNames.contains((chain[i] as NSString).lastPathComponent) { i += 1 }
+    // in a user-writable prefix, so the NAME proves nothing: a node-based agent whose tool shell ran `exec sudo …` is itself
+    // a `node` directly above sudo (implementation review I1). A `node` launcher is therefore accepted only when its argv
+    // runs the aihub CLI entry; then only system shells may stand between it and a real terminal. PTY drivers (expect,
+    // script, unbuffer, tmux, screen) are never launchers. This narrows the agent path; the LocalAuthentication dialog that
+    // names every item remains the control.
+    if i < chain.count {
+        let name = (chain[i] as NSString).lastPathComponent
+        if name == "node" {
+            guard isCliLauncherArgv(argv(i)) else { return "launcher is not the aihub CLI (node \(argv(i)?.dropFirst().first ?? "<unreadable argv>"))" }
+            i += 1
+        } else if launcherNames.contains(name) { i += 1 }
+    }
     while i < chain.count {
         let p = chain[i]
         if terminalPaths.contains(p) { return rootOwned(p) ? nil : "terminal not root-owned: \(p)" }
@@ -52,6 +73,37 @@ func parentPid(_ pid: pid_t) -> pid_t? {
     let size = Int32(MemoryLayout<proc_bsdinfo>.size)
     guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
     return pid_t(info.pbi_ppid)
+}
+
+/// argv of a process, from `KERN_PROCARGS2` (nil when unreadable).
+public func processArgv(_ pid: pid_t) -> [String]? {
+    var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+    var size = 0
+    guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return nil }
+    var buf = [UInt8](repeating: 0, count: size)
+    guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0, size > 4 else { return nil }
+    let argc = Int(buf.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) })
+    var p = 4
+    while p < size, buf[p] != 0 { p += 1 }                     // exec path
+    while p < size, buf[p] == 0 { p += 1 }                     // padding
+    var out: [String] = []
+    while out.count < argc, p < size {
+        let start = p
+        while p < size, buf[p] != 0 { p += 1 }
+        out.append(String(decoding: buf[start..<p], as: UTF8.self))
+        p += 1
+    }
+    return out.count == argc ? out : nil
+}
+
+/// argv of the `index`-th ancestor of `pid` (0 = parent), matching `kernelAncestry`'s order.
+public func kernelAncestorArgv(_ index: Int, of pid: pid_t = getpid()) -> [String]? {
+    var cur = pid
+    for _ in 0...index {
+        guard let pp = parentPid(cur), pp > 0 else { return nil }
+        cur = pp
+    }
+    return processArgv(cur)
 }
 
 /// Canonical executable paths of the ancestors of `pid`, nearest first, ending at launchd (or `<unknown>`).

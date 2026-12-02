@@ -22,6 +22,9 @@ export interface SessionContentInput {
   items: Iterable<TaintInput & { recordId: string }>;      // M4 items mapped by toTaintInput, in source order
   spool: readonly SpoolView[];                             // this session's spool events with flags (M3 `events`)
   marker: TaintMarkerView | null;                          // M2 state/taint/<sessionKey>.json, if present
+  /** True only when `spool` and `marker` come from real feeds. A real store without them is metadata only (impl review
+   *  I3): a hook-flagged call the transcript scan cannot see would otherwise be stored untainted. */
+  hookFlagsWired?: boolean;
 }
 export interface PipelineCtx { view: PolicyView; gate: GateState; never: NeverIngestList | null; rules: TaintRules;
                                redactCtx: RedactContext; now: number; sinks?: readonly ContentSink[] }
@@ -41,6 +44,7 @@ export function ingestSessionContent(db: DatabaseSync, s: SessionContentInput, c
   const access = ctx.view.project(s.projectRoot).access;
   const rows: RecordRow[] = [];
   const pendingSpool = [...s.spool];
+  const unwired = s.store === 'real' && s.hookFlagsWired !== true;   // fail closed (impl review I3)
   let lastAt = 0;
   for (const item of s.items) {
     const obs = tracker.observe(item);
@@ -49,7 +53,7 @@ export function ingestSessionContent(db: DatabaseSync, s: SessionContentInput, c
       if (item.at === null || pendingSpool[i].at <= item.at) { tracker.observeSpool(pendingSpool[i]); pendingSpool.splice(i, 1); }
     }
     const tainted = obs.tainted || tracker.isTainted(item.offset, item.at);
-    const d = decideRecordStorage({ app: s.app, input: item, tainted, access, store: s.store, gate: ctx.gate, drift: s.drift, redactCtx: ctx.redactCtx });
+    const d = decideRecordStorage({ app: s.app, input: item, tainted, access, store: s.store, gate: ctx.gate, drift: s.drift || unwired, redactCtx: ctx.redactCtx });
     if (item.at !== null) lastAt = item.at;
     rows.push({ recordId: item.recordId, offset: item.offset, at: item.at ?? lastAt, atSource: item.at === null ? 'fallback' : 'recorded',
       kind: item.kind, text: d.text, tainted: d.tainted });

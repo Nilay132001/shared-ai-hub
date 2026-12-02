@@ -72,6 +72,11 @@ public struct ApprovalsStore: Sendable {
     func prepare(runningAs uid: uid_t) throws {
         guard uid == trustedUid else { throw ApprovalsError.notTrustedUid }
         if lstatOf(dir) == nil {
+            // only the last component is created; the parent (root:wheel 0755) comes from the M12 install step (review M3)
+            let parent = (dir as NSString).deletingLastPathComponent
+            guard lstatOf(parent) != nil else {
+                throw ApprovalsError.io("store parent directory \(parent) is missing — the install step creates it (root:wheel 0755)")
+            }
             guard mkdir(dir, 0o755) == 0 || errno == EEXIST else { throw ApprovalsError.io("mkdir \(dir)") }
         }
         guard dirChainTrusted(dir, uid: trustedUid) else { throw ApprovalsError.untrustedDir(dir) }

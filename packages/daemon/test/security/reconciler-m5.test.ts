@@ -4,9 +4,9 @@
 // No M8/M9 code: a fake ContentSink stands in for both.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import { parseProjectsToml } from '../../../core/src/config.ts';
 import { CHECKLIST_IDS } from '../../../core/src/security/gate-types.ts';
 import { compilePolicy, DEFAULT_SETTINGS, writeCompiledPolicy } from '../../../core/src/security/policy.ts';
@@ -68,7 +68,7 @@ class ItemStub extends StubAdapter {
 const prodCall = (app: App): ToolCall => ({ toolUseId: null, name: app === 'claude' ? 'Bash' : 'shell', form: 'structured',
   command: 'psql -h db.fake.invalid -c "select 1"', paths: [], mcp: null, importedFrom: null });
 
-function fixture() {
+function fixture(o: { sinks?: ContentSink[]; hookFlags?: boolean } = {}) {
   const home = tempHome();
   const configDir = join(home, 'config');
   mkdirSync(configDir, { recursive: true });
@@ -85,7 +85,10 @@ function fixture() {
   const sink: ContentSink = { name: 'fake-derived',
     retroTaint: (_db, app, sid) => { taints.push(`${app}:${sid}`); return 1; },
     purge: (_db, scope) => { purges.push(scope === 'all' ? 'all' : `${scope.app}:${scope.sessionId}`); return 0; } };
-  const sec = createSecurityState(securityFromConfig({ configDir, store, redactCtx: { homeDir: '/Users/fake', extraHosts: [] }, sinks: [sink] }));
+  const base = securityFromConfig({ configDir, store, redactCtx: { homeDir: '/Users/fake', extraHosts: [] }, sinks: o.sinks ?? [sink] });
+  // the hook-flag feeds (spool flags, M2 marker) are not wired in production yet (impl review I3); tests that exercise
+  // real-store content wire empty test feeds explicitly
+  const sec = createSecurityState(o.hookFlags === false ? base : { ...base, spool: () => [], marker: () => null });
   const mk = (app: App) => { const a = new ItemStub(app, join(home, `fake-store-${app}`)); a.gateOpen = () => sec.gateOpen(app); return a; };
   const claude = mk('claude'); const codex = mk('codex'); const cursor = mk('cursor');
   let t = 10_000;
@@ -178,4 +181,42 @@ test('(d)(e)(f) gate opened for claude only: claude real read (restricted metada
   assert.ok(f.purges.includes('claude:c-real-open'), `sink purge calls: ${f.purges.join(',')}`);
   assert.deepEqual(scanDbFiles(f.dbFile, SEED), []);
   assert.equal((f.rec.status().security as { gate: string } | undefined)?.gate, 'invalid');
+});
+
+test('impl review I2: a busy gate purge stays pending (and is checkpointed) until the WAL is truncated, even with no sinks', async () => {
+  const f = fixture({ sinks: [] });
+  f.claude.add('c-busy', { cwd: OPEN, storeKind: 'real', recs: [{ kind: 'user_prompt', text: `busy ${canary(SEED, 9)}` }] });
+  openGateFor(f, ['claude']);
+  await f.rec.tick();
+  assert.deepEqual(texts(f.db, 'c-busy'), [`busy ${canary(SEED, 9)}`]);
+  const reader = new DatabaseSync(f.dbFile, { readOnly: true });
+  reader.exec('BEGIN');
+  reader.prepare('SELECT COUNT(*) FROM records').get();              // a long read across two ticks
+  writeFileSync(join(f.configDir, 'policy.compiled.json'), `${JSON.stringify(compilePolicy({ projects: parseProjectsToml(PROJECTS),
+    settings: { ...DEFAULT_SETTINGS, staleCheck: false } }))}\n`);    // invalidates the gate
+  const pending = () => (f.rec.status().security as { purgePending: boolean }).purgePending;
+  await f.rec.tick();
+  assert.equal(pending(), true, 'first tick: purge busy');
+  await f.rec.tick();
+  assert.equal(pending(), true, 'records are clean but the WAL is still held: still pending');
+  reader.exec('COMMIT');
+  reader.close();
+  await f.rec.tick();
+  assert.equal(pending(), false, 'checkpoint succeeded');
+  assert.equal(statSync(`${f.dbFile}-wal`).size, 0);
+  assert.deepEqual(scanDbFiles(f.dbFile, SEED), []);
+});
+
+test('impl review I3: without the hook-flag feeds (spool flags, M2 marker), real-store content is metadata only', async () => {
+  const f = fixture({ hookFlags: false });
+  f.claude.add('c-unwired', { cwd: OPEN, storeKind: 'real', recs: [{ kind: 'user_prompt', text: `unwired ${canary(SEED, 10)}` }] });
+  f.claude.add('c-synth', { cwd: OPEN, storeKind: 'synthetic', recs: [{ kind: 'user_prompt', text: 'synthetic prompt' }] });
+  openGateFor(f, ['claude']);
+  await f.rec.tick();
+  assert.ok(f.claude.readItemsCalls >= 1);
+  assert.deepEqual(texts(f.db, 'c-unwired'), [null], 'gate open, but a hook-flagged call could not taint it: no text');
+  assert.deepEqual(texts(f.db, 'c-synth'), ['synthetic prompt'], 'synthetic stores are unaffected');
+  assert.deepEqual(scanDbFiles(f.dbFile, SEED), []);
+  assert.equal(securityFromConfig({ configDir: f.configDir, store: f.store, redactCtx: { homeDir: '/Users/fake', extraHosts: [] }, sinks: [] }).spool,
+    undefined, 'production deps: not wired (until they are, content stays metadata only)');
 });

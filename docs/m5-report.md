@@ -125,11 +125,27 @@ Left (not done, by instruction or because it needs other milestones):
 - **M8/M9 sinks are not implemented** (not merged): `sinks.ts` `contentSinks()` is still empty; only a fake
   `ContentSink` is tested. M8 adds `m8-ledger`, M9 its packet sink.
 - **Spool flags and the M2 taint marker are not yet fed** by the daemon: `ReconcilerSecurity.spool`/`marker` are
-  optional hooks, default empty. The pipeline handles both (5.9c tests); the reconciler binding to M3 `events` and
-  `state/taint/<sessionKey>.json` is a follow-up.
+  optional hooks, absent in `securityFromConfig`. The pipeline handles both (5.9c tests); the reconciler binding to M3
+  `events` and `state/taint/<sessionKey>.json` is a follow-up (no marker reader or writer is merged yet). **Fail closed
+  (implementation review I3):** until both feeds are wired, a real-store session is stored metadata only even with the
+  gate open (`hookFlagsWired` false → treated like drift); synthetic and lab stores are unaffected. Wiring them is an
+  item for the gate-opening checklist.
 - `drift` is taken from the batch's drift signals (`HubSessionMeta` has no drift list).
 - Records stored by the M5 path carry M4's `HubRecordKind` (`user_prompt` …) in `records.kind`; M3's metadata path stores
   the M3 projection (`user` …). Consumers must accept both until one is chosen.
+
+## Implementation review — fix round 1
+
+- **I1** the helper accepts a `node` launcher above sudo only when its argv (KERN_PROCARGS2) runs
+  `…/packages/cli/src/main.ts`; an agent's own node (`exec sudo` from its tool shell) is refused. The shell and terminal
+  checks still apply. This narrows the agent path; the LocalAuthentication dialog that names every item is the control.
+- **I2** a busy gate purge stays `purgePending` until a non-busy `checkpointDurable` has truncated the WAL (no VACUUM on
+  the retry: secure_delete was on for the UPDATE and the truncate removes the WAL frames).
+- **I3** fail closed as above. **M3** the helper names a missing store parent directory. **M1, M2, M4, M5** documented,
+  not changed: M1 a tick in flight may store content after `history disable`; the next tick's enforceGate purges it.
+  M2 sessions skipped while the gate was closed are not revisited after it opens (safe direction). M4 an emptied
+  revocations file restores revocations not yet retired through sudo (residual risk §7.4). M5 helper and CLI parse
+  ` #` inside a projects.toml path differently (the helper refuses: fail closed).
 
 ## Cursor (BLOCKED)
 

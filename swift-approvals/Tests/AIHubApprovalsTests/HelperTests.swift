@@ -34,6 +34,7 @@ final class TestIO: HelperIO, @unchecked Sendable {
     var sudoUid: String? = "501"
     var chain: [String] = goodChain
     var rootOwned: (String) -> Bool = { _ in true }
+    var argvs: [Int: [String]] = [1: ["/opt/homebrew/bin/node", "/Users/fake/aihub/packages/cli/src/main.ts", "history", "enable"]]
     var approve: (String) -> Bool = { _ in true }      // the "human" in the LocalAuthentication dialog
     var reasons: [String] = []
     var lines: [String] = []
@@ -43,6 +44,7 @@ final class TestIO: HelperIO, @unchecked Sendable {
     func say(_ l: String) { lines.append(l) }
     func ancestry() -> [String] { chain }
     func isRootOwned(_ p: String) -> Bool { rootOwned(p) }
+    func ancestorArgv(_ index: Int) -> [String]? { argvs[index] }
     func authenticate(reason: String) -> Bool { reasons.append(reason); lines.append("DIALOG"); return approve(reason) }
 }
 
@@ -171,8 +173,36 @@ private let checklistB64: String = {
     #expect(runHelper(args, store: store(), io: io) == 1, "a terminal that is not root-owned")
     let grant = TestIO(); grant.chain = chains[0]
     #expect(runHelper(["grant-release", "--home", home, "--app", "codex", "--session", "s-9", "--to", "claude"], store: store(), io: grant) == 1)
-    #expect(ancestryRefusal(goodChain, rootOwned: { _ in true }) == nil)
-    #expect(ancestryRefusal(Array(goodChain.dropFirst()), rootOwned: { _ in true }) == nil, "sudo may exec without staying the parent")
+    let cli: (Int) -> [String]? = { _ in ["/opt/homebrew/bin/node", "/Users/fake/aihub/packages/cli/src/main.ts"] }
+    #expect(ancestryRefusal(goodChain, argv: cli, rootOwned: { _ in true }) == nil)
+    #expect(ancestryRefusal(Array(goodChain.dropFirst()), argv: cli, rootOwned: { _ in true }) == nil, "sudo may exec without staying the parent")
+}
+
+@Test func implReviewI1ANodeLauncherMustBeTheAihubCliNotAnAgent() throws {
+    // `exec sudo …` from an agent's tool shell: sudo's parent is the agent's own node process, started from a terminal shell
+    let home = copyHome()
+    let args = ["open-gate", "--home", home, "--apps", "claude", "--checklist", checklistB64]
+    let bad: [[String]?] = [
+        ["/opt/homebrew/bin/node", "/Users/fake/.npm-global/lib/node_modules/@anthropic-ai/claude-code/cli.js"],
+        ["/opt/homebrew/bin/node", "--no-warnings", "/Users/fake/cursor-agent/index.js", "packages/cli/src/main.ts"],
+        ["/opt/homebrew/bin/node", "/Users/fake/x/main.ts"],
+        ["/opt/homebrew/bin/node"],
+        nil,                                                                                     // argv unreadable
+    ]
+    for a in bad {
+        let s = store(), io = TestIO(); io.argvs = a.map { [1: $0] } ?? [:]
+        #expect(runHelper(args, store: s, io: io) == 1, "\(String(describing: a))")
+        #expect(io.reasons.isEmpty && !io.lines.contains { $0.contains("OPEN THE REAL-HISTORY GATE") })
+        #expect(try s.read("history-gate.json") == nil)
+    }
+    // the real CLI (node flags allowed before the entry) passes; the shell and terminal checks still apply above it
+    let io = TestIO(); io.argvs = [1: ["/opt/homebrew/bin/node", "--experimental-strip-types", "/Users/fake/aihub/packages/cli/src/main.ts", "history", "enable"]]
+    #expect(runHelper(args, store: store(), io: io) == 0)
+    let shell = TestIO(); shell.chain = ["/usr/bin/sudo", "/bin/zsh", goodChain[4]]; shell.argvs = [:]
+    #expect(runHelper(args, store: store(), io: shell) == 0, "typed directly in a terminal shell: no launcher, no argv needed")
+    let agentAbove = TestIO()
+    agentAbove.chain = ["/usr/bin/sudo", "/opt/homebrew/bin/node", "/bin/zsh", "/opt/homebrew/bin/node", "/bin/zsh", goodChain[4]]
+    #expect(runHelper(args, store: store(), io: agentAbove) == 1, "an agent node above the CLI's shell is still refused")
 }
 
 @Test func reviewR3I1TheEnforcedProjectsTomlIsShownAndMustMatchTheCompiledPolicy() throws {
@@ -328,4 +358,12 @@ private func labels(_ reason: String) -> String {
     let ascii = try homeWith([ProjectRow(root: "/Users/fake/" + String(repeating: "x", count: 350), access: "open", providers: ["claude"], crossProjectReads: false)])
     let fits = try gateReason(readHubInputs(home: ascii, owner: getuid()), apps: ["claude"])
     #expect(fits.unicodeScalars.count <= dialogLimit, "same scalar count fits, so the byte cap is what refuses the CJK root")
+}
+
+@Test func implReviewM3AMissingStoreParentIsNamedNotCreated() throws {
+    let parent = tempDir() + "/missing-parent"
+    let s = ApprovalsStore(dir: parent + "/approvals", trustedUid: getuid()), io = TestIO()
+    #expect(runHelper(["open-gate", "--home", copyHome(), "--apps", "claude", "--checklist", checklistB64], store: s, io: io) == 1)
+    #expect(io.lines.contains { $0.contains("parent directory") && $0.contains(parent) }, "\(io.lines)")
+    #expect(FileManager.default.fileExists(atPath: parent) == false)
 }
