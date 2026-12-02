@@ -72,7 +72,7 @@ test('store lock: a second holder waits; a held lock times a deadline-bound capt
 test('engineForCli: never creates or migrates the database; refuses a schema version other than its own', async () => {
   const { makeTempRoot } = await import('../../../fixtures/src/tree.ts');
   const { openDb, userVersion } = await import('../../src/db.ts');
-  const { MIGRATIONS } = await import('../../src/schema.ts');
+  const { PRE_M6_MIGRATIONS: MIGRATIONS } = await import('./helpers.ts');
   const { CliDatabaseError } = await import('../../src/snapshots/human.ts');
   const { existsSync } = await import('node:fs');
   const empty = makeTempRoot('cli-none');

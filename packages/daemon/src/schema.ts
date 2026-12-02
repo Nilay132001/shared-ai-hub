@@ -10,6 +10,7 @@
 // insert `seq` explicitly or touch `sqlite_sequence`; only migrations may. A milestone that ever needs to delete events
 // must append a migration that changes this rule, with Nilay's approval.
 import { M5_MIGRATION_SQL } from './security/migration.ts';
+import { M6_MIGRATION_SQL } from './snapshots/catalog.ts';
 export interface Migration { version: number; sql: string }
 
 const V1 = `
@@ -155,5 +156,5 @@ CREATE TABLE quarantine (
 ) STRICT;
 `;
 
-export const MIGRATIONS: readonly Migration[] = Object.freeze([{ version: 1, sql: V1 }, { version: 2, sql: M5_MIGRATION_SQL }]);
+export const MIGRATIONS: readonly Migration[] = Object.freeze([{ version: 1, sql: V1 }, { version: 2, sql: M5_MIGRATION_SQL }, { version: 3, sql: M6_MIGRATION_SQL }]);
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

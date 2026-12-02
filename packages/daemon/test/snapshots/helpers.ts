@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { openDb } from '../../src/db.ts';
 import { MIGRATIONS } from '../../src/schema.ts';
-import { m6Migration } from '../../src/snapshots/catalog.ts';
+import { M6_MIGRATION_SQL } from '../../src/snapshots/catalog.ts';
 import { SnapshotEngine } from '../../src/snapshots/engine.ts';
 import type { EngineOptions } from '../../src/snapshots/engine.ts';
 import { worktreeId } from '../../../core/src/ids.ts';
@@ -10,7 +10,9 @@ import type { TriggerInput, TriggerKind } from '../../../core/src/contracts/snap
 import { makeTempRoot } from '../../../fixtures/src/tree.ts';
 import { testGitEnv } from '../../../fixtures/src/git-trees.ts';
 
-export const M6_MIGRATIONS = [...MIGRATIONS, m6Migration(MIGRATIONS[MIGRATIONS.length - 1].version + 1)];
+/** Since Task 6.11 the M6 migration is in M3's MIGRATIONS (version 3); PRE_M6 is the schema an older aihubd had. */
+export const M6_MIGRATIONS = MIGRATIONS;
+export const PRE_M6_MIGRATIONS = MIGRATIONS.filter((m) => m.sql !== M6_MIGRATION_SQL);
 
 export function makeEngine(o: Partial<EngineOptions> = {}): { engine: SnapshotEngine; hub: string } {
   const hub = makeTempRoot('hub');

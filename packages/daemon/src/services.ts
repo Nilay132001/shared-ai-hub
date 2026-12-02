@@ -1,4 +1,5 @@
 // packages/daemon/src/services.ts — the daemon's components, in start order: db → disk → ingest → reconciler
+// → snapshots (M6)
 // (stopped in reverse). M3 registers no real adapters: M4 passes them in (Task 4.7).
 import { userVersion, openDb } from './db.ts';
 import type { Adapter } from './adapter.ts';
@@ -8,6 +9,13 @@ import type { DiskThresholds, FreeSpaceSource } from './disk.ts';
 import { createIngestService } from './ingest-service.ts';
 import { createReconciler } from './reconciler.ts';
 import type { SecurityState } from './security/reconcile.ts';
+import type { LogFields } from './log.ts';
+import { join } from 'node:path';
+import { validateCompiledPolicy } from '../../core/src/security/policy.ts';
+import { loadSnapshotConfig } from './snapshots/config.ts';
+import { SnapshotEngine } from './snapshots/engine.ts';
+import { policySecretPatterns } from './snapshots/policy.ts';
+import { createSnapshotService } from './snapshots/service.ts';
 
 export interface HubServiceOptions {
   adapters?: Adapter[];
@@ -19,6 +27,10 @@ export interface HubServiceOptions {
   diskIntervalMs?: number;
   /** M5 content path (Task 5.12). Absent → M3 metadata-only reconciler. aihubd's main.ts does not pass it yet. */
   security?: SecurityState;
+  /** M6 snapshots component (Task 6.11). Default on; tests may turn it off. */
+  snapshots?: boolean;
+  /** Socket-registered methods Nilay approved (m10 v5 §5a). `snapshots.sync` stays refused until listed. Default: none. */
+  approvedInfra?: ReadonlySet<string>;
 }
 
 export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) => DaemonComponent[] {
@@ -30,12 +42,30 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
       stop() { db.close(); },
       status() { return { schemaVersion: userVersion(db), file: ctx.paths.dbFile }; },
     };
+    let engine: SnapshotEngine | null = null;
     const disk = createDiskMonitor({ source: o.freeSpace ?? statfsSource(ctx.paths.home), log: ctx.log, thresholds: o.thresholds,
-      quotaUsage: o.quotaUsage, intervalMs: o.diskIntervalMs, now: ctx.now });
+      quotaUsage: o.quotaUsage ?? (() => engine?.quotaUsage() ?? 0), intervalMs: o.diskIntervalMs, now: ctx.now });
     const ingest = createIngestService({ db, file: ctx.paths.spoolFile, log: ctx.log, intervalMs: o.ingestIntervalMs,
       canWrite: disk.canWrite, onWriteError: disk.reportWriteError });
     const reconciler = createReconciler({ db, adapters: o.adapters ?? [], log: ctx.log, now: ctx.now, intervalMs: o.reconcileIntervalMs,
       canWrite: disk.canWrite, onWriteError: disk.reportWriteError, security: o.security });
-    return [dbComponent, disk, ingest, reconciler];
+    const components: DaemonComponent[] = [dbComponent, disk, ingest, reconciler];
+    if (o.snapshots === false) return components;
+    // A bad config/snapshots.json stops only the snapshot component, never the daemon (Task 6.11 step 3).
+    let cfg;
+    try { cfg = loadSnapshotConfig(join(ctx.paths.config, 'snapshots.json')); } catch (e) {
+      ctx.log.log('error', 'snapshots: config invalid; snapshot component not started', { error: (e as Error).message });
+      return components;
+    }
+    const log = (l: 'info' | 'warn' | 'error', m: string, f?: Record<string, unknown>) => ctx.log.log(l, m, f as LogFields | undefined);
+    engine = new SnapshotEngine({ db, snapshotsDir: ctx.paths.snapshots, hubHome: ctx.paths.home, now: ctx.now,
+      diskMode: () => disk.mode(), quotaRepoBytes: cfg.quotaRepoBytes, quotaTotalBytes: cfg.quotaTotalBytes,
+      secretPatterns: policySecretPatterns(ctx.paths.config, validateCompiledPolicy), log });   // fail closed (D21)
+    const backupDir = cfg.backupDir;
+    // Socket methods: no M10 wrapComponentMethod exists yet, so handlers get no `caller` and fail closed
+    // (reads not-found, writes policy-denied) until M10 wires the wrapper (precondition 4a).
+    components.push(createSnapshotService({ engine, db, now: ctx.now, backupDir: () => backupDir,
+      riskySync: o.approvedInfra?.has('snapshots.sync') ?? false, log }));
+    return components;
   };
 }

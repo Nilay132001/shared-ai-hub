@@ -62,7 +62,7 @@ test('aihubd with the M4 adapters: status lists them and the drift monitor; no-h
     await waitFor(() => APPS.every((a) => count(db, a) > 0), 5000, 'first ingest');
     const comps = d.status().components as Record<string, Record<string, unknown>>;
     assert.deepEqual(comps.reconciler.adapters, ['claude:normal', 'codex:normal', 'cursor:normal']);
-    assert.deepEqual(Object.keys(comps), ['db', 'disk', 'ingest', 'reconciler', 'drift']);
+    assert.deepEqual(Object.keys(comps), ['db', 'disk', 'ingest', 'reconciler', 'snapshots', 'drift']);
     for (const s of stores) {
       const target = s.sessions.find((x) => x.rel !== null && x.name !== 'truncated-tail')!;
       const before = count(db, s.app, target.id);

@@ -3,16 +3,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { openDb, userVersion } from '../../src/db.ts';
-import { MIGRATIONS } from '../../src/schema.ts';
 import { Catalog } from '../../src/snapshots/catalog.ts';
 import type { SnapshotRow } from '../../../core/src/contracts/snapshot.ts';
 import { makeTempRoot } from '../../../fixtures/src/tree.ts';
-import { M6_MIGRATIONS } from './helpers.ts';
+import { M6_MIGRATIONS, PRE_M6_MIGRATIONS as MIGRATIONS } from './helpers.ts';
 
 const row = (id: string, at: number): SnapshotRow => ({ v: 1, id, repoId: 'r'.repeat(64), worktree: 'w'.repeat(64), worktreePath: '/w',
   ref: `refs/snap/${'w'.repeat(64)}/${id}`, commit: 'c'.repeat(40), tree: 't'.repeat(40), reportRef: `refs/snap-report/${'w'.repeat(64)}/${id}`,
   capturedAt: at, trigger: 'user', session: { app: 'claude', sessionId: 's' }, spoolEventId: null, head: null, branch: 'main',
-  counts: { protected: 1, excluded: 0, 'excluded-but-tracked': 0, partial: 0 }, status: 'ok', integrity: 'ok', pins: [] });
+  counts: { protected: 1, excluded: 0, 'excluded-but-tracked': 0, partial: 0 }, status: 'ok', integrity: 'ok', pins: [], detail: null });
 
 test('catalog: migration upgrades an existing v1 database in place; schema version advances by one', () => {
   const file = join(makeTempRoot('cat'), 'aihub.sqlite');
@@ -44,4 +43,23 @@ test('catalog: insert/get round trip, pins keep `pinned` in sync, one pin row pe
   c.remove(['A']);
   assert.equal(c.get('A'), null);
   assert.equal((db.prepare('SELECT COUNT(*) AS n FROM snapshot_pins').get() as { n: number }).n, 0);
+});
+
+test('6.11: the M6 migration is version 3 in MIGRATIONS; migrating up from the v2 golden gives the v3 golden, data kept', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { schemaSql } = await import('../../src/db.ts');
+  const { MIGRATIONS: ALL, SCHEMA_VERSION } = await import('../../src/schema.ts');
+  assert.equal(ALL[2].version, 3);
+  assert.equal(SCHEMA_VERSION, 3);
+  const file = join(makeTempRoot('cat-v3'), 'aihub.sqlite');
+  const v2 = openDb(file, []);
+  v2.exec(readFileSync(new URL('../fixtures/schema-v2.sql', import.meta.url), 'utf8'));
+  v2.exec('PRAGMA user_version = 2');
+  v2.prepare("INSERT INTO ingest_offsets (source, inode, offset, updated_at) VALUES ('spool:events.ndjson', 1, 42, 0)").run();
+  v2.close();
+  const db = openDb(file, ALL);
+  assert.equal(userVersion(db), 3);
+  assert.equal(schemaSql(db), readFileSync(new URL('../fixtures/schema-v3.sql', import.meta.url), 'utf8'));
+  assert.equal((db.prepare('SELECT offset FROM ingest_offsets').get() as { offset: number }).offset, 42);
+  db.close();
 });

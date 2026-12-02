@@ -35,7 +35,7 @@ test('restore files: preview lists actions and classes; restore needs the fresh 
   assert.deepEqual(res.restored, ['a.txt']);
   assert.deepEqual(res.reported.map((e) => e.path).sort(), ['.env', '.env.example']);
   assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'a1\n');
-  const pre = engine.catalog.get(res.preRestoreSnapshot)!;
+  const pre = engine.catalog.get(res.preRestoreSnapshot!)!;
   assert.equal(pre.trigger, 'pre-restore');
   assert.deepEqual(pre.pins.map((p) => p.reason), ['pre-restore']);
   const again = await engine.restore({ previewToken: pv.token });
