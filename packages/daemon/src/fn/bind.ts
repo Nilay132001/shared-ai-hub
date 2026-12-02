@@ -96,15 +96,9 @@ export function liveFnDeps(o: LiveFnOptions): InvokeDeps & Required<Pick<WrapDep
     append(r) { const res = appendAudit(o.paths.audit, r); if (!res.ok) return { ok: false }; mine.set(r.id, r); return { ok: true }; },
     get(id) { return mine.get(id) ?? readAudit(o.paths.audit).records.find((r) => r.id === id) ?? null; },
   };
-  const sessionOf: InvokeDeps['sessionOf'] = (app, agent, project) => {
-    // interim binding (contract §1, M10-Q9): non-ended sessions of `app` first seen at/after the agent's start, in the
-    // caller project; exactly one → bound, else null (writes refused). Exact once M2 records agentPid/agentStartMs.
-    if (agent.startMs === null || project === null) return null;
-    const rows = o.db.prepare("SELECT session_id, cwd FROM sessions WHERE app = ? AND state <> 'ended' AND first_seen_at >= ? AND cwd IS NOT NULL")
-      .all(app, agent.startMs) as { session_id: string; cwd: string }[];
-    const mineRows = rows.filter((r) => projectOf(r.cwd) === project);
-    return mineRows.length === 1 ? mineRows[0].session_id : null;
-  };
+  // M10 impl review I1: no interim (time-window) binding — it could bind one agent to another same-app agent's session.
+  // Until M2 records agentPid/agentStartMs on spool events, no session is bound: writes are refused (no-bound-session).
+  const sessionOf: InvokeDeps['sessionOf'] = () => null;
   const history: HistoryDeps = { db: o.db, decide, redact(t: string) { return releaseRedact(t); }, subject };
   const views = { ledger: new LedgerStore(o.db, { releaseTaskPins: () => { /* M10 never closes tasks */ } }),
     attributions: new AttributionStore(o.db), clock: { now: o.now, newId: () => ulid(o.now()) }, storage, decide, redact(t: string) { return releaseRedact(t); }, subject,

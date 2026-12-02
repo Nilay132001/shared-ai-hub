@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../../src/db.ts';
@@ -15,7 +16,7 @@ function live() {
   const paths = daemonPaths(home);
   mkdirSync(paths.audit, { recursive: true });
   const db = openDb(paths.dbFile);
-  return { paths, deps: liveFnDeps({ db, paths, now: () => 1_700_000_000_000, diskMode: () => 'normal' }) };
+  return { paths, db, deps: liveFnDeps({ db, paths, now: () => 1_700_000_000_000, diskMode: () => 'normal' }) };
 }
 const msgOf = async (p: Promise<unknown>) => { try { await p; return 'ok'; } catch (e) { return (e as Error).message; } };
 
@@ -45,4 +46,17 @@ test('audit sink writes through M5 appendAudit and finds records again; get_sess
   assert.deepEqual(deps.audit.append(rec), { ok: true });
   assert.equal(deps.audit.get(rec.id)!.note, 'identity-unproven');
   assert.equal(await msgOf(invoke('get_session', { input: { app: 'codex', sessionId: 'nope' } }, conn(null), deps)), 'not-found');
+});
+
+test('review I1: no interim session binding — two codex agents in one repo never bind each other\'s (or any) session', () => {
+  const { db, deps } = live();
+  const repo = realpathSync(mkdtempSync(join(tmpdir(), 'm10-i1-')));
+  execFileSync('git', ['init', '-q', repo]);
+  execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'x']);
+  const project = deps.projectOf(repo);
+  assert.notEqual(project, null, 'synthetic repo resolves to a RepoId');
+  // agent A started at 1000 and has not emitted a hook yet; agent B started at 2000 and has exactly one session
+  db.prepare("INSERT INTO sessions (app, session_id, cwd, first_seen_at, last_activity_at, updated_at) VALUES ('codex', 'b-1', ?, 2001, 2001, 2001)").run(repo);
+  assert.equal(deps.sessionOf('codex', { pid: 101, startMs: 1000 }, project), null, 'A must not bind B\'s session');
+  assert.equal(deps.sessionOf('codex', { pid: 202, startMs: 2000 }, project), null, 'no binding until M2 records agentPid/agentStartMs');
 });
