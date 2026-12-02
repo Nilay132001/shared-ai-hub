@@ -144,5 +144,5 @@ test('review R-I4: the CLI disable purge passes the shared content sinks (ledger
   assert.ok(r.ok, JSON.stringify(r));
   assert.deepEqual(calls, ['all in-tx=true']);
   assert.deepEqual(scanDbFiles(file, 7311), []);
-  assert.deepEqual(contentSinks(), [], 'M5 ships the shared list empty; M8/M9 add their sinks to it');
+  assert.deepEqual(contentSinks().map((s) => s.name), ['m8-ledger'], 'M5 shipped the shared list empty; M8 added its ledger sink (M9 adds its own)');
 });
