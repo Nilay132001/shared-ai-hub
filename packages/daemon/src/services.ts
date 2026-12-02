@@ -1,5 +1,5 @@
 // packages/daemon/src/services.ts — the daemon's components, in start order: db → disk → ingest → reconciler
-// → snapshots (M6)
+// → snapshots (M6) → fswatch (M7, opt-in)
 // (stopped in reverse). M3 registers no real adapters: M4 passes them in (Task 4.7).
 import { userVersion, openDb } from './db.ts';
 import type { Adapter } from './adapter.ts';
@@ -16,6 +16,8 @@ import { loadSnapshotConfig } from './snapshots/config.ts';
 import { SnapshotEngine } from './snapshots/engine.ts';
 import { policySecretPatterns } from './snapshots/policy.ts';
 import { createSnapshotService } from './snapshots/service.ts';
+import { createFsWatchComponent } from './attribution/component.ts';
+import type { ChildProcess } from 'node:child_process';
 
 export interface HubServiceOptions {
   adapters?: Adapter[];
@@ -31,6 +33,9 @@ export interface HubServiceOptions {
   snapshots?: boolean;
   /** Socket-registered methods Nilay approved (m10 v5 §5a). `snapshots.sync` stays refused until listed. Default: none. */
   approvedInfra?: ReadonlySet<string>;
+  /** M7 change watcher (Task 7.5 Step 7). Opt-in: absent → no fswatch component. main.ts does not pass it yet (no
+   *  installed app dir / helper path exists before M12). `maxHashBytes` defaults to the policy default staleMaxBytes. */
+  fswatch?: { spawn: () => ChildProcess; maxHashBytes?: number; pollMs?: number };
 }
 
 export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) => DaemonComponent[] {
@@ -50,22 +55,31 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
     const reconciler = createReconciler({ db, adapters: o.adapters ?? [], log: ctx.log, now: ctx.now, intervalMs: o.reconcileIntervalMs,
       canWrite: disk.canWrite, onWriteError: disk.reportWriteError, security: o.security });
     const components: DaemonComponent[] = [dbComponent, disk, ingest, reconciler];
-    if (o.snapshots === false) return components;
+    const log = (l: 'info' | 'warn' | 'error', m: string, f?: Record<string, unknown>) => ctx.log.log(l, m, f as LogFields | undefined);
+    const secretPatterns = policySecretPatterns(ctx.paths.config, validateCompiledPolicy);
+    const addFsWatch = () => {
+      if (!o.fswatch) return;
+      components.push(createFsWatchComponent({ db, spawn: o.fswatch.spawn, ingestStatus: () => ingest.status(),
+        diskMode: () => disk.mode(), secretPatterns, snapshots: engine, maxHashBytes: o.fswatch.maxHashBytes ?? 5_242_880,
+        now: ctx.now, log, pollMs: o.fswatch.pollMs }));
+    };
+    if (o.snapshots === false) { addFsWatch(); return components; }
     // A bad config/snapshots.json stops only the snapshot component, never the daemon (Task 6.11 step 3).
     let cfg;
     try { cfg = loadSnapshotConfig(join(ctx.paths.config, 'snapshots.json')); } catch (e) {
       ctx.log.log('error', 'snapshots: config invalid; snapshot component not started', { error: (e as Error).message });
+      addFsWatch();
       return components;
     }
-    const log = (l: 'info' | 'warn' | 'error', m: string, f?: Record<string, unknown>) => ctx.log.log(l, m, f as LogFields | undefined);
     engine = new SnapshotEngine({ db, snapshotsDir: ctx.paths.snapshots, hubHome: ctx.paths.home, now: ctx.now,
       diskMode: () => disk.mode(), quotaRepoBytes: cfg.quotaRepoBytes, quotaTotalBytes: cfg.quotaTotalBytes,
-      secretPatterns: policySecretPatterns(ctx.paths.config, validateCompiledPolicy), log });   // fail closed (D21)
+      secretPatterns, log });   // fail closed (D21)
     const backupDir = cfg.backupDir;
     // Socket methods: no M10 wrapComponentMethod exists yet, so handlers get no `caller` and fail closed
     // (reads not-found, writes policy-denied) until M10 wires the wrapper (precondition 4a).
     components.push(createSnapshotService({ engine, db, now: ctx.now, backupDir: () => backupDir,
       riskySync: o.approvedInfra?.has('snapshots.sync') ?? false, log }));
+    addFsWatch();
     return components;
   };
 }
