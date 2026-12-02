@@ -1,0 +1,3106 @@
+[
+ {
+  "name": "version 2",
+  "report": {
+   "v": 2,
+   "snapshot": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+   "worktree": "9999999999999999999999999999999999999999999999999999999999999999",
+   "capturedAt": 1700000000000,
+   "counts": {
+    "protected": 3,
+    "excluded": 5,
+    "excluded-but-tracked": 1,
+    "partial": 12
+   },
+   "entries": [
+    {
+     "path": ".env",
+     "class": "excluded",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 12,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": ".env.example",
+     "class": "excluded-but-tracked",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 16,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": "git still has this file"
+    },
+    {
+     "path": "README.txt",
+     "class": "partial",
+     "reasons": [
+      "case-only-rename"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "acl.txt",
+     "class": "partial",
+     "reasons": [
+      "acl"
+     ],
+     "stored": true,
+     "size": 8,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "asset.bin",
+     "class": "partial",
+     "reasons": [
+      "lfs-pointer"
+     ],
+     "stored": true,
+     "size": 128,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "big.bin",
+     "class": "partial",
+     "reasons": [
+      "too-large"
+     ],
+     "stored": false,
+     "size": 52428801,
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "debug.log",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": 18,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "empty/",
+     "class": "partial",
+     "reasons": [
+      "empty-dir"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "grow.txt",
+     "class": "partial",
+     "reasons": [
+      "unstable"
+     ],
+     "stored": true,
+     "size": 40,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "inner-wt/",
+     "class": "excluded",
+     "reasons": [
+      "other-worktree"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "ln",
+     "class": "partial",
+     "reasons": [
+      "symlink"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": "../somewhere/else",
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mod",
+     "class": "partial",
+     "reasons": [
+      "submodule"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mode.txt",
+     "class": "partial",
+     "reasons": [
+      "mode-not-exec"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": "640",
+     "note": null
+    },
+    {
+     "path": "nested/",
+     "class": "excluded",
+     "reasons": [
+      "nested-repo"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "node_modules/",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "rf.txt",
+     "class": "partial",
+     "reasons": [
+      "resource-fork"
+     ],
+     "stored": true,
+     "size": 7,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "shell.ts",
+     "class": "partial",
+     "reasons": [
+      "no-pre-edit-clone"
+     ],
+     "stored": true,
+     "size": 3,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "x.txt",
+     "class": "partial",
+     "reasons": [
+      "xattr"
+     ],
+     "stored": true,
+     "size": 6,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    }
+   ],
+   "notes": [
+    "git-internal: .git internals (refs, index, stash, hooks, config) are never captured",
+    "outside-worktree: files outside the worktree and other worktrees are never captured",
+    "permissions: only the exec bit is kept; owner, group, other mode bits and ACLs are not restored",
+    "between-captures: changes made and undone between two capture points are lost",
+    "special-files: FIFOs, sockets and devices are never captured (git does not list them)",
+    "names: file names are stored in NFC; case-only renames may not restore their case on case-insensitive APFS"
+   ]
+  }
+ },
+ {
+  "name": "secret with a hash",
+  "report": {
+   "v": 1,
+   "snapshot": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+   "worktree": "9999999999999999999999999999999999999999999999999999999999999999",
+   "capturedAt": 1700000000000,
+   "counts": {
+    "protected": 3,
+    "excluded": 5,
+    "excluded-but-tracked": 1,
+    "partial": 12
+   },
+   "entries": [
+    {
+     "path": ".env",
+     "class": "excluded",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 12,
+     "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": ".env.example",
+     "class": "excluded-but-tracked",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 16,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": "git still has this file"
+    },
+    {
+     "path": "README.txt",
+     "class": "partial",
+     "reasons": [
+      "case-only-rename"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "acl.txt",
+     "class": "partial",
+     "reasons": [
+      "acl"
+     ],
+     "stored": true,
+     "size": 8,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "asset.bin",
+     "class": "partial",
+     "reasons": [
+      "lfs-pointer"
+     ],
+     "stored": true,
+     "size": 128,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "big.bin",
+     "class": "partial",
+     "reasons": [
+      "too-large"
+     ],
+     "stored": false,
+     "size": 52428801,
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "debug.log",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": 18,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "empty/",
+     "class": "partial",
+     "reasons": [
+      "empty-dir"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "grow.txt",
+     "class": "partial",
+     "reasons": [
+      "unstable"
+     ],
+     "stored": true,
+     "size": 40,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "inner-wt/",
+     "class": "excluded",
+     "reasons": [
+      "other-worktree"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "ln",
+     "class": "partial",
+     "reasons": [
+      "symlink"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": "../somewhere/else",
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mod",
+     "class": "partial",
+     "reasons": [
+      "submodule"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mode.txt",
+     "class": "partial",
+     "reasons": [
+      "mode-not-exec"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": "640",
+     "note": null
+    },
+    {
+     "path": "nested/",
+     "class": "excluded",
+     "reasons": [
+      "nested-repo"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "node_modules/",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "rf.txt",
+     "class": "partial",
+     "reasons": [
+      "resource-fork"
+     ],
+     "stored": true,
+     "size": 7,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "shell.ts",
+     "class": "partial",
+     "reasons": [
+      "no-pre-edit-clone"
+     ],
+     "stored": true,
+     "size": 3,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "x.txt",
+     "class": "partial",
+     "reasons": [
+      "xattr"
+     ],
+     "stored": true,
+     "size": 6,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    }
+   ],
+   "notes": [
+    "git-internal: .git internals (refs, index, stash, hooks, config) are never captured",
+    "outside-worktree: files outside the worktree and other worktrees are never captured",
+    "permissions: only the exec bit is kept; owner, group, other mode bits and ACLs are not restored",
+    "between-captures: changes made and undone between two capture points are lost",
+    "special-files: FIFOs, sockets and devices are never captured (git does not list them)",
+    "names: file names are stored in NFC; case-only renames may not restore their case on case-insensitive APFS"
+   ]
+  }
+ },
+ {
+  "name": "secret stored",
+  "report": {
+   "v": 1,
+   "snapshot": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+   "worktree": "9999999999999999999999999999999999999999999999999999999999999999",
+   "capturedAt": 1700000000000,
+   "counts": {
+    "protected": 3,
+    "excluded": 5,
+    "excluded-but-tracked": 1,
+    "partial": 12
+   },
+   "entries": [
+    {
+     "path": ".env",
+     "class": "excluded",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": true,
+     "size": 12,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": ".env.example",
+     "class": "excluded-but-tracked",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 16,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": "git still has this file"
+    },
+    {
+     "path": "README.txt",
+     "class": "partial",
+     "reasons": [
+      "case-only-rename"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "acl.txt",
+     "class": "partial",
+     "reasons": [
+      "acl"
+     ],
+     "stored": true,
+     "size": 8,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "asset.bin",
+     "class": "partial",
+     "reasons": [
+      "lfs-pointer"
+     ],
+     "stored": true,
+     "size": 128,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "big.bin",
+     "class": "partial",
+     "reasons": [
+      "too-large"
+     ],
+     "stored": false,
+     "size": 52428801,
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "debug.log",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": 18,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "empty/",
+     "class": "partial",
+     "reasons": [
+      "empty-dir"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "grow.txt",
+     "class": "partial",
+     "reasons": [
+      "unstable"
+     ],
+     "stored": true,
+     "size": 40,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "inner-wt/",
+     "class": "excluded",
+     "reasons": [
+      "other-worktree"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "ln",
+     "class": "partial",
+     "reasons": [
+      "symlink"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": "../somewhere/else",
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mod",
+     "class": "partial",
+     "reasons": [
+      "submodule"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mode.txt",
+     "class": "partial",
+     "reasons": [
+      "mode-not-exec"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": "640",
+     "note": null
+    },
+    {
+     "path": "nested/",
+     "class": "excluded",
+     "reasons": [
+      "nested-repo"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "node_modules/",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "rf.txt",
+     "class": "partial",
+     "reasons": [
+      "resource-fork"
+     ],
+     "stored": true,
+     "size": 7,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "shell.ts",
+     "class": "partial",
+     "reasons": [
+      "no-pre-edit-clone"
+     ],
+     "stored": true,
+     "size": 3,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "x.txt",
+     "class": "partial",
+     "reasons": [
+      "xattr"
+     ],
+     "stored": true,
+     "size": 6,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    }
+   ],
+   "notes": [
+    "git-internal: .git internals (refs, index, stash, hooks, config) are never captured",
+    "outside-worktree: files outside the worktree and other worktrees are never captured",
+    "permissions: only the exec bit is kept; owner, group, other mode bits and ACLs are not restored",
+    "between-captures: changes made and undone between two capture points are lost",
+    "special-files: FIFOs, sockets and devices are never captured (git does not list them)",
+    "names: file names are stored in NFC; case-only renames may not restore their case on case-insensitive APFS"
+   ]
+  }
+ },
+ {
+  "name": "hash on a non-too-large entry",
+  "report": {
+   "v": 1,
+   "snapshot": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+   "worktree": "9999999999999999999999999999999999999999999999999999999999999999",
+   "capturedAt": 1700000000000,
+   "counts": {
+    "protected": 3,
+    "excluded": 5,
+    "excluded-but-tracked": 1,
+    "partial": 12
+   },
+   "entries": [
+    {
+     "path": ".env",
+     "class": "excluded",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 12,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": ".env.example",
+     "class": "excluded-but-tracked",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 16,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": "git still has this file"
+    },
+    {
+     "path": "README.txt",
+     "class": "partial",
+     "reasons": [
+      "case-only-rename"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "acl.txt",
+     "class": "partial",
+     "reasons": [
+      "acl"
+     ],
+     "stored": true,
+     "size": 8,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "asset.bin",
+     "class": "partial",
+     "reasons": [
+      "lfs-pointer"
+     ],
+     "stored": true,
+     "size": 128,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "big.bin",
+     "class": "partial",
+     "reasons": [
+      "too-large"
+     ],
+     "stored": false,
+     "size": 52428801,
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "debug.log",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": 18,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "empty/",
+     "class": "partial",
+     "reasons": [
+      "empty-dir"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "grow.txt",
+     "class": "partial",
+     "reasons": [
+      "unstable"
+     ],
+     "stored": true,
+     "size": 40,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "inner-wt/",
+     "class": "excluded",
+     "reasons": [
+      "other-worktree"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "ln",
+     "class": "partial",
+     "reasons": [
+      "symlink"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": "../somewhere/else",
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mod",
+     "class": "partial",
+     "reasons": [
+      "submodule"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mode.txt",
+     "class": "partial",
+     "reasons": [
+      "mode-not-exec"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": "640",
+     "note": null
+    },
+    {
+     "path": "nested/",
+     "class": "excluded",
+     "reasons": [
+      "nested-repo"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "node_modules/",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "rf.txt",
+     "class": "partial",
+     "reasons": [
+      "resource-fork"
+     ],
+     "stored": true,
+     "size": 7,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "shell.ts",
+     "class": "partial",
+     "reasons": [
+      "no-pre-edit-clone"
+     ],
+     "stored": true,
+     "size": 3,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "x.txt",
+     "class": "partial",
+     "reasons": [
+      "xattr"
+     ],
+     "stored": true,
+     "size": 6,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    }
+   ],
+   "notes": [
+    "git-internal: .git internals (refs, index, stash, hooks, config) are never captured",
+    "outside-worktree: files outside the worktree and other worktrees are never captured",
+    "permissions: only the exec bit is kept; owner, group, other mode bits and ACLs are not restored",
+    "between-captures: changes made and undone between two capture points are lost",
+    "special-files: FIFOs, sockets and devices are never captured (git does not list them)",
+    "names: file names are stored in NFC; case-only renames may not restore their case on case-insensitive APFS"
+   ]
+  }
+ },
+ {
+  "name": "unknown reason",
+  "report": {
+   "v": 1,
+   "snapshot": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+   "worktree": "9999999999999999999999999999999999999999999999999999999999999999",
+   "capturedAt": 1700000000000,
+   "counts": {
+    "protected": 3,
+    "excluded": 5,
+    "excluded-but-tracked": 1,
+    "partial": 12
+   },
+   "entries": [
+    {
+     "path": ".env",
+     "class": "excluded",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 12,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": ".env.example",
+     "class": "excluded-but-tracked",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 16,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": "git still has this file"
+    },
+    {
+     "path": "README.txt",
+     "class": "partial",
+     "reasons": [
+      "between-captures"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "acl.txt",
+     "class": "partial",
+     "reasons": [
+      "acl"
+     ],
+     "stored": true,
+     "size": 8,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "asset.bin",
+     "class": "partial",
+     "reasons": [
+      "lfs-pointer"
+     ],
+     "stored": true,
+     "size": 128,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "big.bin",
+     "class": "partial",
+     "reasons": [
+      "too-large"
+     ],
+     "stored": false,
+     "size": 52428801,
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "debug.log",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": 18,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "empty/",
+     "class": "partial",
+     "reasons": [
+      "empty-dir"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "grow.txt",
+     "class": "partial",
+     "reasons": [
+      "unstable"
+     ],
+     "stored": true,
+     "size": 40,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "inner-wt/",
+     "class": "excluded",
+     "reasons": [
+      "other-worktree"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "ln",
+     "class": "partial",
+     "reasons": [
+      "symlink"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": "../somewhere/else",
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mod",
+     "class": "partial",
+     "reasons": [
+      "submodule"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mode.txt",
+     "class": "partial",
+     "reasons": [
+      "mode-not-exec"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": "640",
+     "note": null
+    },
+    {
+     "path": "nested/",
+     "class": "excluded",
+     "reasons": [
+      "nested-repo"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "node_modules/",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "rf.txt",
+     "class": "partial",
+     "reasons": [
+      "resource-fork"
+     ],
+     "stored": true,
+     "size": 7,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "shell.ts",
+     "class": "partial",
+     "reasons": [
+      "no-pre-edit-clone"
+     ],
+     "stored": true,
+     "size": 3,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "x.txt",
+     "class": "partial",
+     "reasons": [
+      "xattr"
+     ],
+     "stored": true,
+     "size": 6,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    }
+   ],
+   "notes": [
+    "git-internal: .git internals (refs, index, stash, hooks, config) are never captured",
+    "outside-worktree: files outside the worktree and other worktrees are never captured",
+    "permissions: only the exec bit is kept; owner, group, other mode bits and ACLs are not restored",
+    "between-captures: changes made and undone between two capture points are lost",
+    "special-files: FIFOs, sockets and devices are never captured (git does not list them)",
+    "names: file names are stored in NFC; case-only renames may not restore their case on case-insensitive APFS"
+   ]
+  }
+ },
+ {
+  "name": "empty reasons",
+  "report": {
+   "v": 1,
+   "snapshot": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+   "worktree": "9999999999999999999999999999999999999999999999999999999999999999",
+   "capturedAt": 1700000000000,
+   "counts": {
+    "protected": 3,
+    "excluded": 5,
+    "excluded-but-tracked": 1,
+    "partial": 12
+   },
+   "entries": [
+    {
+     "path": ".env",
+     "class": "excluded",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 12,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": ".env.example",
+     "class": "excluded-but-tracked",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 16,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": "git still has this file"
+    },
+    {
+     "path": "README.txt",
+     "class": "partial",
+     "reasons": [],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "acl.txt",
+     "class": "partial",
+     "reasons": [
+      "acl"
+     ],
+     "stored": true,
+     "size": 8,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "asset.bin",
+     "class": "partial",
+     "reasons": [
+      "lfs-pointer"
+     ],
+     "stored": true,
+     "size": 128,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "big.bin",
+     "class": "partial",
+     "reasons": [
+      "too-large"
+     ],
+     "stored": false,
+     "size": 52428801,
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "debug.log",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": 18,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "empty/",
+     "class": "partial",
+     "reasons": [
+      "empty-dir"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "grow.txt",
+     "class": "partial",
+     "reasons": [
+      "unstable"
+     ],
+     "stored": true,
+     "size": 40,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "inner-wt/",
+     "class": "excluded",
+     "reasons": [
+      "other-worktree"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "ln",
+     "class": "partial",
+     "reasons": [
+      "symlink"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": "../somewhere/else",
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mod",
+     "class": "partial",
+     "reasons": [
+      "submodule"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mode.txt",
+     "class": "partial",
+     "reasons": [
+      "mode-not-exec"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": "640",
+     "note": null
+    },
+    {
+     "path": "nested/",
+     "class": "excluded",
+     "reasons": [
+      "nested-repo"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "node_modules/",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "rf.txt",
+     "class": "partial",
+     "reasons": [
+      "resource-fork"
+     ],
+     "stored": true,
+     "size": 7,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "shell.ts",
+     "class": "partial",
+     "reasons": [
+      "no-pre-edit-clone"
+     ],
+     "stored": true,
+     "size": 3,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "x.txt",
+     "class": "partial",
+     "reasons": [
+      "xattr"
+     ],
+     "stored": true,
+     "size": 6,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    }
+   ],
+   "notes": [
+    "git-internal: .git internals (refs, index, stash, hooks, config) are never captured",
+    "outside-worktree: files outside the worktree and other worktrees are never captured",
+    "permissions: only the exec bit is kept; owner, group, other mode bits and ACLs are not restored",
+    "between-captures: changes made and undone between two capture points are lost",
+    "special-files: FIFOs, sockets and devices are never captured (git does not list them)",
+    "names: file names are stored in NFC; case-only renames may not restore their case on case-insensitive APFS"
+   ]
+  }
+ },
+ {
+  "name": "absolute path",
+  "report": {
+   "v": 1,
+   "snapshot": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+   "worktree": "9999999999999999999999999999999999999999999999999999999999999999",
+   "capturedAt": 1700000000000,
+   "counts": {
+    "protected": 3,
+    "excluded": 5,
+    "excluded-but-tracked": 1,
+    "partial": 12
+   },
+   "entries": [
+    {
+     "path": ".env",
+     "class": "excluded",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 12,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": ".env.example",
+     "class": "excluded-but-tracked",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 16,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": "git still has this file"
+    },
+    {
+     "path": "/etc/hosts",
+     "class": "partial",
+     "reasons": [
+      "case-only-rename"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "acl.txt",
+     "class": "partial",
+     "reasons": [
+      "acl"
+     ],
+     "stored": true,
+     "size": 8,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "asset.bin",
+     "class": "partial",
+     "reasons": [
+      "lfs-pointer"
+     ],
+     "stored": true,
+     "size": 128,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "big.bin",
+     "class": "partial",
+     "reasons": [
+      "too-large"
+     ],
+     "stored": false,
+     "size": 52428801,
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "debug.log",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": 18,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "empty/",
+     "class": "partial",
+     "reasons": [
+      "empty-dir"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "grow.txt",
+     "class": "partial",
+     "reasons": [
+      "unstable"
+     ],
+     "stored": true,
+     "size": 40,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "inner-wt/",
+     "class": "excluded",
+     "reasons": [
+      "other-worktree"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "ln",
+     "class": "partial",
+     "reasons": [
+      "symlink"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": "../somewhere/else",
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mod",
+     "class": "partial",
+     "reasons": [
+      "submodule"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mode.txt",
+     "class": "partial",
+     "reasons": [
+      "mode-not-exec"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": "640",
+     "note": null
+    },
+    {
+     "path": "nested/",
+     "class": "excluded",
+     "reasons": [
+      "nested-repo"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "node_modules/",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "rf.txt",
+     "class": "partial",
+     "reasons": [
+      "resource-fork"
+     ],
+     "stored": true,
+     "size": 7,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "shell.ts",
+     "class": "partial",
+     "reasons": [
+      "no-pre-edit-clone"
+     ],
+     "stored": true,
+     "size": 3,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "x.txt",
+     "class": "partial",
+     "reasons": [
+      "xattr"
+     ],
+     "stored": true,
+     "size": 6,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    }
+   ],
+   "notes": [
+    "git-internal: .git internals (refs, index, stash, hooks, config) are never captured",
+    "outside-worktree: files outside the worktree and other worktrees are never captured",
+    "permissions: only the exec bit is kept; owner, group, other mode bits and ACLs are not restored",
+    "between-captures: changes made and undone between two capture points are lost",
+    "special-files: FIFOs, sockets and devices are never captured (git does not list them)",
+    "names: file names are stored in NFC; case-only renames may not restore their case on case-insensitive APFS"
+   ]
+  }
+ },
+ {
+  "name": "protected class in entries",
+  "report": {
+   "v": 1,
+   "snapshot": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+   "worktree": "9999999999999999999999999999999999999999999999999999999999999999",
+   "capturedAt": 1700000000000,
+   "counts": {
+    "protected": 3,
+    "excluded": 5,
+    "excluded-but-tracked": 1,
+    "partial": 12
+   },
+   "entries": [
+    {
+     "path": ".env",
+     "class": "excluded",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 12,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": ".env.example",
+     "class": "excluded-but-tracked",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 16,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": "git still has this file"
+    },
+    {
+     "path": "README.txt",
+     "class": "protected",
+     "reasons": [
+      "case-only-rename"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "acl.txt",
+     "class": "partial",
+     "reasons": [
+      "acl"
+     ],
+     "stored": true,
+     "size": 8,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "asset.bin",
+     "class": "partial",
+     "reasons": [
+      "lfs-pointer"
+     ],
+     "stored": true,
+     "size": 128,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "big.bin",
+     "class": "partial",
+     "reasons": [
+      "too-large"
+     ],
+     "stored": false,
+     "size": 52428801,
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "debug.log",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": 18,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "empty/",
+     "class": "partial",
+     "reasons": [
+      "empty-dir"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "grow.txt",
+     "class": "partial",
+     "reasons": [
+      "unstable"
+     ],
+     "stored": true,
+     "size": 40,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "inner-wt/",
+     "class": "excluded",
+     "reasons": [
+      "other-worktree"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "ln",
+     "class": "partial",
+     "reasons": [
+      "symlink"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": "../somewhere/else",
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mod",
+     "class": "partial",
+     "reasons": [
+      "submodule"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mode.txt",
+     "class": "partial",
+     "reasons": [
+      "mode-not-exec"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": "640",
+     "note": null
+    },
+    {
+     "path": "nested/",
+     "class": "excluded",
+     "reasons": [
+      "nested-repo"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "node_modules/",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "rf.txt",
+     "class": "partial",
+     "reasons": [
+      "resource-fork"
+     ],
+     "stored": true,
+     "size": 7,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "shell.ts",
+     "class": "partial",
+     "reasons": [
+      "no-pre-edit-clone"
+     ],
+     "stored": true,
+     "size": 3,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "x.txt",
+     "class": "partial",
+     "reasons": [
+      "xattr"
+     ],
+     "stored": true,
+     "size": 6,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    }
+   ],
+   "notes": [
+    "git-internal: .git internals (refs, index, stash, hooks, config) are never captured",
+    "outside-worktree: files outside the worktree and other worktrees are never captured",
+    "permissions: only the exec bit is kept; owner, group, other mode bits and ACLs are not restored",
+    "between-captures: changes made and undone between two capture points are lost",
+    "special-files: FIFOs, sockets and devices are never captured (git does not list them)",
+    "names: file names are stored in NFC; case-only renames may not restore their case on case-insensitive APFS"
+   ]
+  }
+ },
+ {
+  "name": "missing counts key",
+  "report": {
+   "v": 1,
+   "snapshot": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+   "worktree": "9999999999999999999999999999999999999999999999999999999999999999",
+   "capturedAt": 1700000000000,
+   "counts": {
+    "protected": 3,
+    "excluded": 5,
+    "excluded-but-tracked": 1
+   },
+   "entries": [
+    {
+     "path": ".env",
+     "class": "excluded",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 12,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": ".env.example",
+     "class": "excluded-but-tracked",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 16,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": "git still has this file"
+    },
+    {
+     "path": "README.txt",
+     "class": "partial",
+     "reasons": [
+      "case-only-rename"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "acl.txt",
+     "class": "partial",
+     "reasons": [
+      "acl"
+     ],
+     "stored": true,
+     "size": 8,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "asset.bin",
+     "class": "partial",
+     "reasons": [
+      "lfs-pointer"
+     ],
+     "stored": true,
+     "size": 128,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "big.bin",
+     "class": "partial",
+     "reasons": [
+      "too-large"
+     ],
+     "stored": false,
+     "size": 52428801,
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "debug.log",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": 18,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "empty/",
+     "class": "partial",
+     "reasons": [
+      "empty-dir"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "grow.txt",
+     "class": "partial",
+     "reasons": [
+      "unstable"
+     ],
+     "stored": true,
+     "size": 40,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "inner-wt/",
+     "class": "excluded",
+     "reasons": [
+      "other-worktree"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "ln",
+     "class": "partial",
+     "reasons": [
+      "symlink"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": "../somewhere/else",
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mod",
+     "class": "partial",
+     "reasons": [
+      "submodule"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mode.txt",
+     "class": "partial",
+     "reasons": [
+      "mode-not-exec"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": "640",
+     "note": null
+    },
+    {
+     "path": "nested/",
+     "class": "excluded",
+     "reasons": [
+      "nested-repo"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "node_modules/",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "rf.txt",
+     "class": "partial",
+     "reasons": [
+      "resource-fork"
+     ],
+     "stored": true,
+     "size": 7,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "shell.ts",
+     "class": "partial",
+     "reasons": [
+      "no-pre-edit-clone"
+     ],
+     "stored": true,
+     "size": 3,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "x.txt",
+     "class": "partial",
+     "reasons": [
+      "xattr"
+     ],
+     "stored": true,
+     "size": 6,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    }
+   ],
+   "notes": [
+    "git-internal: .git internals (refs, index, stash, hooks, config) are never captured",
+    "outside-worktree: files outside the worktree and other worktrees are never captured",
+    "permissions: only the exec bit is kept; owner, group, other mode bits and ACLs are not restored",
+    "between-captures: changes made and undone between two capture points are lost",
+    "special-files: FIFOs, sockets and devices are never captured (git does not list them)",
+    "names: file names are stored in NFC; case-only renames may not restore their case on case-insensitive APFS"
+   ]
+  }
+ },
+ {
+  "name": "counts disagree with entries",
+  "report": {
+   "v": 1,
+   "snapshot": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+   "worktree": "9999999999999999999999999999999999999999999999999999999999999999",
+   "capturedAt": 1700000000000,
+   "counts": {
+    "protected": 3,
+    "excluded": 5,
+    "excluded-but-tracked": 1,
+    "partial": 13
+   },
+   "entries": [
+    {
+     "path": ".env",
+     "class": "excluded",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 12,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": ".env.example",
+     "class": "excluded-but-tracked",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 16,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": "git still has this file"
+    },
+    {
+     "path": "README.txt",
+     "class": "partial",
+     "reasons": [
+      "case-only-rename"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "acl.txt",
+     "class": "partial",
+     "reasons": [
+      "acl"
+     ],
+     "stored": true,
+     "size": 8,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "asset.bin",
+     "class": "partial",
+     "reasons": [
+      "lfs-pointer"
+     ],
+     "stored": true,
+     "size": 128,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "big.bin",
+     "class": "partial",
+     "reasons": [
+      "too-large"
+     ],
+     "stored": false,
+     "size": 52428801,
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "debug.log",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": 18,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "empty/",
+     "class": "partial",
+     "reasons": [
+      "empty-dir"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "grow.txt",
+     "class": "partial",
+     "reasons": [
+      "unstable"
+     ],
+     "stored": true,
+     "size": 40,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "inner-wt/",
+     "class": "excluded",
+     "reasons": [
+      "other-worktree"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "ln",
+     "class": "partial",
+     "reasons": [
+      "symlink"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": "../somewhere/else",
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mod",
+     "class": "partial",
+     "reasons": [
+      "submodule"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mode.txt",
+     "class": "partial",
+     "reasons": [
+      "mode-not-exec"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": "640",
+     "note": null
+    },
+    {
+     "path": "nested/",
+     "class": "excluded",
+     "reasons": [
+      "nested-repo"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "node_modules/",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "rf.txt",
+     "class": "partial",
+     "reasons": [
+      "resource-fork"
+     ],
+     "stored": true,
+     "size": 7,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "shell.ts",
+     "class": "partial",
+     "reasons": [
+      "no-pre-edit-clone"
+     ],
+     "stored": true,
+     "size": 3,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "x.txt",
+     "class": "partial",
+     "reasons": [
+      "xattr"
+     ],
+     "stored": true,
+     "size": 6,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    }
+   ],
+   "notes": [
+    "git-internal: .git internals (refs, index, stash, hooks, config) are never captured",
+    "outside-worktree: files outside the worktree and other worktrees are never captured",
+    "permissions: only the exec bit is kept; owner, group, other mode bits and ACLs are not restored",
+    "between-captures: changes made and undone between two capture points are lost",
+    "special-files: FIFOs, sockets and devices are never captured (git does not list them)",
+    "names: file names are stored in NFC; case-only renames may not restore their case on case-insensitive APFS"
+   ]
+  }
+ },
+ {
+  "name": "a standing note missing",
+  "report": {
+   "v": 1,
+   "snapshot": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+   "worktree": "9999999999999999999999999999999999999999999999999999999999999999",
+   "capturedAt": 1700000000000,
+   "counts": {
+    "protected": 3,
+    "excluded": 5,
+    "excluded-but-tracked": 1,
+    "partial": 12
+   },
+   "entries": [
+    {
+     "path": ".env",
+     "class": "excluded",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 12,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": ".env.example",
+     "class": "excluded-but-tracked",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 16,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": "git still has this file"
+    },
+    {
+     "path": "README.txt",
+     "class": "partial",
+     "reasons": [
+      "case-only-rename"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "acl.txt",
+     "class": "partial",
+     "reasons": [
+      "acl"
+     ],
+     "stored": true,
+     "size": 8,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "asset.bin",
+     "class": "partial",
+     "reasons": [
+      "lfs-pointer"
+     ],
+     "stored": true,
+     "size": 128,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "big.bin",
+     "class": "partial",
+     "reasons": [
+      "too-large"
+     ],
+     "stored": false,
+     "size": 52428801,
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "debug.log",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": 18,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "empty/",
+     "class": "partial",
+     "reasons": [
+      "empty-dir"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "grow.txt",
+     "class": "partial",
+     "reasons": [
+      "unstable"
+     ],
+     "stored": true,
+     "size": 40,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "inner-wt/",
+     "class": "excluded",
+     "reasons": [
+      "other-worktree"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "ln",
+     "class": "partial",
+     "reasons": [
+      "symlink"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": "../somewhere/else",
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mod",
+     "class": "partial",
+     "reasons": [
+      "submodule"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mode.txt",
+     "class": "partial",
+     "reasons": [
+      "mode-not-exec"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": "640",
+     "note": null
+    },
+    {
+     "path": "nested/",
+     "class": "excluded",
+     "reasons": [
+      "nested-repo"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "node_modules/",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "rf.txt",
+     "class": "partial",
+     "reasons": [
+      "resource-fork"
+     ],
+     "stored": true,
+     "size": 7,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "shell.ts",
+     "class": "partial",
+     "reasons": [
+      "no-pre-edit-clone"
+     ],
+     "stored": true,
+     "size": 3,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "x.txt",
+     "class": "partial",
+     "reasons": [
+      "xattr"
+     ],
+     "stored": true,
+     "size": 6,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    }
+   ],
+   "notes": [
+    "outside-worktree: files outside the worktree and other worktrees are never captured",
+    "permissions: only the exec bit is kept; owner, group, other mode bits and ACLs are not restored",
+    "between-captures: changes made and undone between two capture points are lost",
+    "special-files: FIFOs, sockets and devices are never captured (git does not list them)",
+    "names: file names are stored in NFC; case-only renames may not restore their case on case-insensitive APFS"
+   ]
+  }
+ },
+ {
+  "name": "excluded-but-tracked without the git-still-has-it note",
+  "report": {
+   "v": 1,
+   "snapshot": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+   "worktree": "9999999999999999999999999999999999999999999999999999999999999999",
+   "capturedAt": 1700000000000,
+   "counts": {
+    "protected": 3,
+    "excluded": 5,
+    "excluded-but-tracked": 1,
+    "partial": 12
+   },
+   "entries": [
+    {
+     "path": ".env",
+     "class": "excluded",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 12,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": ".env.example",
+     "class": "excluded-but-tracked",
+     "reasons": [
+      "secret-pattern"
+     ],
+     "stored": false,
+     "size": 16,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "README.txt",
+     "class": "partial",
+     "reasons": [
+      "case-only-rename"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "acl.txt",
+     "class": "partial",
+     "reasons": [
+      "acl"
+     ],
+     "stored": true,
+     "size": 8,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "asset.bin",
+     "class": "partial",
+     "reasons": [
+      "lfs-pointer"
+     ],
+     "stored": true,
+     "size": 128,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "big.bin",
+     "class": "partial",
+     "reasons": [
+      "too-large"
+     ],
+     "stored": false,
+     "size": 52428801,
+     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "debug.log",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": 18,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "empty/",
+     "class": "partial",
+     "reasons": [
+      "empty-dir"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "grow.txt",
+     "class": "partial",
+     "reasons": [
+      "unstable"
+     ],
+     "stored": true,
+     "size": 40,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "inner-wt/",
+     "class": "excluded",
+     "reasons": [
+      "other-worktree"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "ln",
+     "class": "partial",
+     "reasons": [
+      "symlink"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": "../somewhere/else",
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mod",
+     "class": "partial",
+     "reasons": [
+      "submodule"
+     ],
+     "stored": true,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "mode.txt",
+     "class": "partial",
+     "reasons": [
+      "mode-not-exec"
+     ],
+     "stored": true,
+     "size": 2,
+     "sha256": null,
+     "linkText": null,
+     "mode": "640",
+     "note": null
+    },
+    {
+     "path": "nested/",
+     "class": "excluded",
+     "reasons": [
+      "nested-repo"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "node_modules/",
+     "class": "excluded",
+     "reasons": [
+      "gitignored"
+     ],
+     "stored": false,
+     "size": null,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "rf.txt",
+     "class": "partial",
+     "reasons": [
+      "resource-fork"
+     ],
+     "stored": true,
+     "size": 7,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "shell.ts",
+     "class": "partial",
+     "reasons": [
+      "no-pre-edit-clone"
+     ],
+     "stored": true,
+     "size": 3,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    },
+    {
+     "path": "x.txt",
+     "class": "partial",
+     "reasons": [
+      "xattr"
+     ],
+     "stored": true,
+     "size": 6,
+     "sha256": null,
+     "linkText": null,
+     "mode": null,
+     "note": null
+    }
+   ],
+   "notes": [
+    "git-internal: .git internals (refs, index, stash, hooks, config) are never captured",
+    "outside-worktree: files outside the worktree and other worktrees are never captured",
+    "permissions: only the exec bit is kept; owner, group, other mode bits and ACLs are not restored",
+    "between-captures: changes made and undone between two capture points are lost",
+    "special-files: FIFOs, sockets and devices are never captured (git does not list them)",
+    "names: file names are stored in NFC; case-only renames may not restore their case on case-insensitive APFS"
+   ]
+  }
+ }
+]
