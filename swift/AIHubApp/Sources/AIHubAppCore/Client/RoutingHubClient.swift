@@ -127,7 +127,7 @@ public final class RoutingHubClient: HubClient {
         var rows: [JSONValue] = []
         for raw in text.split(separator: "\n", omittingEmptySubsequences: true) {
             let line = String(raw)
-            guard line.range(of: "^[0-9A-Za-z]{6,32} [a-z]+:[A-Za-z0-9._:-]{1,128} → [a-z]+(,[a-z]+)* (active|revoked)$",
+            guard line.range(of: "^[0-9A-Za-z]{6,32} [a-z]+:[A-Za-z0-9][A-Za-z0-9._:-]{0,127} → [a-z]+(,[a-z]+)* (active|revoked)$",
                              options: .regularExpression) != nil else { throw .badReply }
             let parts = line.split(separator: " ").map(String.init)      // id, app:session, →, apps, state
             guard parts.count == 5, let colon = parts[1].firstIndex(of: ":") else { throw .badReply }

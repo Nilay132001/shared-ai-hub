@@ -23,7 +23,7 @@ public enum TerminalCommand: Equatable, Sendable {
         s.range(of: "^(?:\(pattern))$", options: .regularExpression) != nil
     }
     static let ulid = "[0-9A-Za-z]{6,32}"
-    static let session = "[A-Za-z0-9._:-]{1,128}"
+    static let session = "[A-Za-z0-9][A-Za-z0-9._:-]{0,127}"   // leading letter/digit: never a flag (M13 impl review I1)
     static let branch = "aihub-restore/[0-9A-Za-z-]{1,64}"
     static let installToken = "[0-9a-f]{16}"
     /// An absolute path with no space, quote or shell metacharacter and no `..` segment; anything else yields no command.

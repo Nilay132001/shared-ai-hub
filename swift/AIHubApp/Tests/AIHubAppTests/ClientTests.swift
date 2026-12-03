@@ -165,7 +165,7 @@ struct ClientTests {
         #expect(try JSONDecoder().decode([ReleaseInfo].self, from: ok).count == 2)
         #expect(try JSONDecoder().decode([ReleaseInfo].self, from: RoutingHubClient.parseCLI(exitCode: 0, stdout: Data(), method: .releaseList)).isEmpty)
         for bad in ["release logs invalid: nothing is released until they are repaired\n", "01JREL1 codex:s-9 -> claude active\n",
-                    "01JREL1 codex:s-9 → claude maybe\n", "01JREL1 codex:s-9; rm → claude active\n"] {
+                    "01JREL1 codex:s-9 → claude maybe\n", "01JREL1 codex:s-9; rm → claude active\n", "01JREL1 codex:--approve → claude active\n"] {
             #expect(throws: HubClientError.badReply) { try RoutingHubClient.parseCLI(exitCode: 0, stdout: Data(bad.utf8), method: .releaseList) }
         }
         #expect(throws: HubClientError.badReply) { try RoutingHubClient.parseCLI(exitCode: 1, stdout: Data("01JREL1 codex:s-9 → claude active\n".utf8), method: .releaseList) }
