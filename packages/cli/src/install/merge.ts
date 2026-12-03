@@ -140,6 +140,9 @@ function removeJsonEntry(text: string, e: Extract<ManifestEntry, { kind: 'hook' 
   const mark = e.kind === 'hook' ? JSON.stringify(e.command).slice(1, -1) : null;
   if (e.kind === 'hook') {
     if (c?.kind !== 'array') return { text, outcome: { entry: e, status: 'absent', detail: null } };
+    // M12R-I3: more than one group matching the hash or carrying the command mark → ambiguous, nothing removed
+    const hits = c.items.filter((x) => sha256(canonical(text, x)) === e.entrySha256 || canonical(text, x).includes(mark!)).length;
+    if (hits > 1) return { text, outcome: { entry: e, status: 'ambiguous', detail: `${hits} AI Hub hook groups match; left in place` } };
     const k = c.items.findIndex((x) => sha256(canonical(text, x)) === e.entrySha256);
     if (k >= 0) return { text: removeChild(text, c, k), outcome: { entry: e, status: 'removed', detail: null } };
     const edited = c.items.some((x) => canonical(text, x).includes(mark!));
@@ -175,6 +178,11 @@ export function planUninstall(format: 'json' | 'toml', current: string, entries:
     const r = removeJsonEntry(text, e);
     text = r.text;
     outcomes.push(r.outcome);
+  }
+  // M12R-I3: any ambiguous entry leaves the whole file byte-identical (no partial uninstall of a JSON file)
+  if (outcomes.some((o) => o.status === 'ambiguous')) {
+    return { after: current, containersRemoved, outcomes: outcomes.map((o) => (o.status === 'removed' || o.status === 'removed-displaced'
+      ? { ...o, status: 'ambiguous' as const, detail: 'not removed: another AI Hub entry in this file is ambiguous' } : o)) };
   }
   // containers AI Hub created are removed only when they are empty now (deepest first)
   const created = [...new Set(entries.flatMap((e) => (e.kind === 'toml-block' ? [] : e.createdContainers)))]

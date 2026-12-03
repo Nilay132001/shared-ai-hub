@@ -1,6 +1,7 @@
 // merge.test.ts — 12.2/12.3 golden tests on synthetic, real-shaped configs (comments, odd ordering, compact and
 // 4-space JSON, multi-line TOML strings and arrays). Never touches a real home.
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -27,6 +28,7 @@ function plan(i: InstallInput): FilePlan[] {
   assert.ok(p.ok, JSON.stringify(!p.ok && p.conflicts));
   return p.files;
 }
+const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex');
 const byTarget = (files: FilePlan[], t: TargetId): FilePlan => files.find((f) => f.target === t)!;
 
 /** every (pointer → canonical value) of a JSON text, objects only (arrays as whole values) */
@@ -301,4 +303,22 @@ test('M12-I4: end marker displaced below a table a TOML writer appended → body
   // keys written right after our body (they would be inside our table) still refuse
   const keysIn = f.after.replace(`${BLOCK_END}\n`, 'stray = 1\n') + `${BLOCK_END}\n`;
   assert.equal(planUninstall('toml', keysIn, f.entries).outcomes[0].status, 'keys-after-block');
+});
+
+test('M12R-I3: two identical AI Hub hook groups in one array → ambiguous, file byte-identical, nothing removed', () => {
+  const c = byTarget(plan(homeA()), 'claude-settings');
+  const root = parseJson(c.after);
+  const hook = c.entries.find((e) => e.kind === 'hook' && e.event === 'Stop')!;
+  assert.ok(hook.kind === 'hook');
+  const arr = at(root, hook.pointer)!;
+  assert.equal(arr.kind, 'array');
+  const k = arr.kind === 'array' ? arr.items.findIndex((x) => sha256(canonical(c.after, x)) === hook.entrySha256) : -1;
+  const item = arr.kind === 'array' ? arr.items[k] : null;
+  const group = c.after.slice(item!.start, item!.end);
+  const dup = c.after.slice(0, item!.end) + ', ' + group + c.after.slice(item!.end);   // a user-made duplicate
+  assert.doesNotThrow(() => parseJson(dup));
+  const r = planUninstall('json', dup, c.entries);
+  assert.equal(r.after, dup, 'byte-identical');
+  assert.equal(r.outcomes.find((o) => o.entry === hook)!.status, 'ambiguous');
+  assert.equal(r.outcomes.filter((o) => o.status === 'removed').length, 0, 'no partial edit of the file');
 });
