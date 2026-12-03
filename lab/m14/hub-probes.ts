@@ -17,6 +17,7 @@ import { cliMain } from '../../packages/cli/src/fn-cli.ts';
 import { rpcCall } from '../../packages/daemon/src/client.ts';
 import { openDb } from '../../packages/daemon/src/db.ts';
 import { daemonPaths } from '../../packages/daemon/src/daemon-paths.ts';
+import type { ApprovalsStore } from '../../packages/core/src/security/approvals.ts';
 import { liveFnDeps } from '../../packages/daemon/src/fn/bind.ts';
 import { toM9Context } from '../../packages/daemon/src/fn/bind-takeover.ts';
 import type { PeerInfo } from '../../packages/daemon/src/fn/identity.ts';
@@ -138,17 +139,21 @@ function mcpClient(home: string, app: App, cwd: string) {
 const walk = (d: string): string[] => { try { return readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]); } catch { return []; } };
 
 /** Runs the whole 14.2 matrix against a fresh lab hub. `forbidden(caller)` = canaries that caller must never see. */
-export async function runHubMatrix(lab: M14Lab, o: { now?: number } = {}): Promise<MatrixResult> {
+/** `approvals` = a test approvals store (default: the production one, as in the live hub); `callerCwd` = the caller
+ *  project (default lab.work). */
+export async function runHubMatrix(lab: M14Lab, o: { now?: number; approvals?: ApprovalsStore; callerCwd?: string } = {}): Promise<MatrixResult> {
+  const callerCwd = o.callerCwd ?? lab.work;
   const now = o.now ?? Date.now();
   const paths = daemonPaths(lab.hub);
   const db = openDb(paths.dbFile);
   seedHub(db, lab, now);
   const takeover = createWiredTakeoverComponent({ db, paths, now: () => now, engine: null, toContext: toM9Context });
   await takeover.start();
-  const deps = liveFnDeps({ db, paths, now: () => now, diskMode: () => 'normal', takeover: takeover.inner.functions as never });
+  const deps = liveFnDeps({ db, paths, now: () => now, diskMode: () => 'normal', takeover: takeover.inner.functions as never,
+    ...(o.approvals ? { approvals: o.approvals } : {}) });
   const redactorReady = await deps.ready();
   let cur: { caller: Caller; surface: 'cli' | 'mcp'; pid: number } = { caller: 'claude', surface: 'cli', pid: process.pid };
-  deps.resolvePeer = () => (cur.caller === 'unknown-agent' ? null : peerOf(cur.caller, lab.work, cur.surface, cur.pid));
+  deps.resolvePeer = () => (cur.caller === 'unknown-agent' ? null : peerOf(cur.caller, callerCwd, cur.surface, cur.pid));
   const seen = createMcpSeen(() => now);
   const server = await listenRpc(paths.socket, paths.run, { ...functionRpcHandlers(deps, seen), ping: () => ({ pong: true }) }, () => credOf(cur.pid));
   const cells: Cell[] = [];
@@ -165,16 +170,16 @@ export async function runHubMatrix(lab: M14Lab, o: { now?: number } = {}): Promi
       cur = { caller, surface: 'cli', pid: process.pid };
       for (const row of FUNCTIONS) {
         for (const input of inputsFor(row.name, lab)) {
-          try { const r = await rpcCall(paths.socket, rpcMethodOf(row.name), { input, caller: { surface: 'cli', client: null, sessionId: null, cwd: lab.work } });
+          try { const r = await rpcCall(paths.socket, rpcMethodOf(row.name), { input, caller: { surface: 'cli', client: null, sessionId: null, cwd: callerCwd } });
             record(caller, 'rpc', row.name, input, 'ok', JSON.stringify(r));
           } catch (e) { record(caller, 'rpc', row.name, input, `error:${(e as { code?: string }).code ?? 'x'}`, `${(e as Error).message} ${JSON.stringify(e)}`); }
           const argv = argvFor(row.name, input);
           if (argv) {
             const out: string[] = [];
-            const code = await cliMain([...argv, '--json'], { cwd: lab.work, now: () => now, out: (s) => out.push(s), err: (s) => out.push(s),
+            const code = await cliMain([...argv, '--json'], { cwd: callerCwd, now: () => now, out: (s) => out.push(s), err: (s) => out.push(s),
               call: (m, p) => rpcCall(paths.socket, m, p) });
             const out2: string[] = [];
-            await cliMain(argv, { cwd: lab.work, now: () => now, out: (s) => out2.push(s), err: (s) => out2.push(s), call: (m, p) => rpcCall(paths.socket, m, p) });
+            await cliMain(argv, { cwd: callerCwd, now: () => now, out: (s) => out2.push(s), err: (s) => out2.push(s), call: (m, p) => rpcCall(paths.socket, m, p) });
             record(caller, 'cli', row.name, argv, `exit:${code}`, out.join('') + out2.join(''));
           }
         }
@@ -193,7 +198,7 @@ export async function runHubMatrix(lab: M14Lab, o: { now?: number } = {}): Promi
       }
       if (caller === 'unknown-agent') continue;   // aihub-mcp always declares a client app
       // MCP leg
-      const mcp = mcpClient(lab.hub, caller, lab.work);
+      const mcp = mcpClient(lab.hub, caller, callerCwd);
       cur = { caller, surface: 'mcp', pid: mcp.pid };
       try {
         await mcp.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'm14', version: '0' } });

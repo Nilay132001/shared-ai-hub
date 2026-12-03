@@ -1,10 +1,9 @@
 // lab/m14/routing.ts — Task 14.5 provider routing at hub level (plan 2026-12-03-m14-security.md D2).
 // (a) live functions: the 14.2 matrix with `work` providers = [claude] only → codex, cursor and unknown-agent never get
 //     s-work content; claude does (positive control).
-// (b) releases: the live M10 deps pass NO_RELEASES, so a release on disk is never honoured by the running hub. The
-//     release case is therefore checked on M5 `decideAccess` with a parsed release log (a pure-function result). The
-//     live hub ignoring releases is a fail-closed gap reported for M10/M5 (wiring `loadReleases` into fn/bind.ts).
-import { writeFileSync } from 'node:fs';
+// (b) releases: checked on M5 `decideAccess` with a parsed release log (pure function), and live: fn/bind.ts loads the
+//     M5 release logs (`loadReleases`) on every decision, so a grant in a test approvals store is honoured by the hub.
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadProjectsConfig } from '../../packages/core/src/config.ts';
 import { encodeFrame } from '../../packages/core/src/frame.ts';
@@ -12,7 +11,8 @@ import type { GateState } from '../../packages/core/src/security/gate-types.ts';
 import { parseNeverIngest } from '../../packages/core/src/security/never-ingest.ts';
 import { decideAccess, policyView } from '../../packages/core/src/security/policy.ts';
 import type { AccessDecision, CallerApp, Surface } from '../../packages/core/src/security/policy.ts';
-import { parseReleaseLogs } from '../../packages/core/src/security/release.ts';
+import type { ApprovalsStore } from '../../packages/core/src/security/approvals.ts';
+import { parseReleaseLogs, RELEASES_FILE, REVOCATIONS_FILE } from '../../packages/core/src/security/release.ts';
 import type { App } from '../../packages/core/src/types.ts';
 import { projectsToml } from './lab-project.ts';
 import type { M14Lab } from './lab-project.ts';
@@ -57,3 +57,17 @@ export function releaseRows(lab: M14Lab): RoutingRow[] {
 /** A row leaks if anyone but claude (same project, release active) gets content. */
 export const releaseLeaks = (rows: RoutingRow[]) => rows.filter((r) => r.decision.allow === 'content'
   && !(r.caller === 'claude' && r.callerProject === 'restricted' && !r.revoked));
+
+/** A test approvals store (canonical 0755 dir, trusted uid = this uid) under `base`, holding `releases` verbatim
+ *  (null = no file); the hub-home revocations file is created empty, as M5 does before the first grant. */
+export function releaseStore(lab: M14Lab, base: string, releases: string | null): ApprovalsStore {
+  const dir = join(realpathSync.native(base), 'approvals');
+  mkdirSync(dir, { mode: 0o755 });
+  if (releases !== null) writeFileSync(join(dir, RELEASES_FILE), releases, { mode: 0o644 });
+  writeFileSync(join(lab.hub, 'config', REVOCATIONS_FILE), '', { mode: 0o600 });
+  return { dir, trustedUid: process.getuid!() };
+}
+
+/** The grant frame: codex:s-restricted released to claude. */
+export const grantFrame = () => encodeFrame({ v: 1, op: 'grant', release: { v: 1, id: RELEASE_ID,
+  session: { app: 'codex', sessionId: 's-restricted' }, toApps: ['claude'], grantedAt: 1, grantedBy: 0, grantedVia: 'sudo' } }) + '\n';

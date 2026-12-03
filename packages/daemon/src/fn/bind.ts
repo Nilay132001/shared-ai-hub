@@ -1,5 +1,6 @@
 // packages/daemon/src/fn/bind.ts — production InvokeDeps (m10-functions v6). M5: appendAudit/readAudit, detectAgentContext,
-// decideAccess (policy view, never-ingest list, CLOSED gate — the same in-process gap M9 lists — no releases),
+// decideAccess (policy view, never-ingest list, CLOSED gate — the same in-process gap M9 lists — and the M5
+// release logs, `loadReleases` re-read on every decision; invalid/missing/throw → NO_RELEASES),
 // redactForRelease (lazy, fail closed). Caller project = M6/M8 RepoId (`repoInfo`), project root = M5 policyView. Handlers:
 // history.ts, views.ts, M9 (when the takeover component is present), M11 (`worktree_status`, `request_lease`:
 // bind-worktree.ts over worktree/live.ts). Gates: userEnabled false; PeerInfo reader NO_PEER_INFO unless one is passed (gated helper).
@@ -17,7 +18,10 @@ import { isolationLabel } from '../../../core/src/security/layers.ts';
 import { loadNeverIngest, NEVER_INGEST_FILE } from '../../../core/src/security/never-ingest.ts';
 import { decideAccess, policyView } from '../../../core/src/security/policy.ts';
 import type { PolicyView } from '../../../core/src/security/policy.ts';
-import { NO_RELEASES } from '../../../core/src/security/release.ts';
+import type { ApprovalsStore } from '../../../core/src/security/approvals.ts';
+import { systemApprovalsStore } from '../../../core/src/security/approvals.ts';
+import { loadReleases, NO_RELEASES } from '../../../core/src/security/release.ts';
+import type { ReleaseLog } from '../../../core/src/security/release.ts';
 import type { App } from '../../../core/src/types.ts';
 import { AttributionStore } from '../attribution/store.ts';
 import type { DaemonPaths } from '../daemon-paths.ts';
@@ -42,6 +46,7 @@ export interface LiveFnOptions {
   db: DatabaseSync; paths: DaemonPaths; now: () => number; diskMode: () => string;
   peerInfo?: PeerInfoReader;                       // default NO_PEER_INFO (aihub-peercred gated)
   takeover?: TakeoverFns | null;                   // the takeover component's in-process functions, if started
+  approvals?: ApprovalsStore;                      // default systemApprovalsStore() (tests pass their own)
 }
 const CLOSED_GATE: GateState = Object.freeze({ state: 'closed', why: 'no-gate' }) as GateState;
 const REDACTOR_UNAVAILABLE = '[REDACTED:redactor-unavailable]';
@@ -50,6 +55,10 @@ const REPO_CACHE_MS = 60_000;
 export function liveFnDeps(o: LiveFnOptions): InvokeDeps & Required<Pick<WrapDeps, 'sessionProjectOf'>> & { ready(): Promise<boolean> } {
   const view = (): PolicyView => policyView(loadProjectsConfig(o.paths.projectsFile));
   const never = () => { const r = loadNeverIngest(join(o.paths.config, NEVER_INGEST_FILE)); return r.ok ? r.value : null; };
+  const approvals = o.approvals ?? systemApprovalsStore();
+  // Fresh per decision (as view()/never()), so a grant or revoke takes effect on the next call. Fail closed: an invalid,
+  // unreadable or missing-revocations log, or any throw → no releases (never a partial set).
+  const releases = (): ReleaseLog => { try { const r = loadReleases(approvals, o.paths.config); return r.ok ? r.value : NO_RELEASES; } catch { return NO_RELEASES; } };
   const real = (p: string): string | null => { try { return realpathSync.native(p); } catch { return null; } };
   const repoCache = new Map<string, { id: string | null; at: number }>();
   const projectOf = (p: string): string | null => {
@@ -83,7 +92,7 @@ export function liveFnDeps(o: LiveFnOptions): InvokeDeps & Required<Pick<WrapDep
       return decideAccess({ caller: { app: ctx.identity.app, proven: ctx.identity.proven, surface: ctx.identity.surface,
         projectRoot: ctx.callerProjectRoot, sessionId: ctx.identity.sessionId },
       subject: { app: s.app, sessionId: s.sessionId, projectRoot: s.info.projectRoot, kind: s.kind, store: s.info.store,
-        tainted: s.tainted, drift: s.info.drift, importedFrom: null } }, view(), never(), CLOSED_GATE, NO_RELEASES);
+        tainted: s.tainted, drift: s.info.drift, importedFrom: null } }, view(), never(), CLOSED_GATE, releases());
     } catch { return { allow: 'none', reason: 'policy-unavailable' }; }
   };
   const storage: TextStorage = (text, from) => {
