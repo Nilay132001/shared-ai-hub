@@ -81,12 +81,13 @@ export class LeaseService {
     return r;
   }
 
-  /** Releases the caller's own lease by writing it expired (the file stays). */
+  /** Releases the caller's own lease by writing it expired (the file stays). The release marker is
+   *  `expiresAt <= heartbeatAt` (both = now), which `refreshHeartbeat` never revives (impl-review I1). */
   release(w: string, s: SessionRef, _why: 'session-end' | 'interrupted' | 'user'): void {
     const r = this.read(w);
     if (r.kind !== 'ok' || r.lease.app !== s.app || r.lease.sessionId !== s.sessionId) return;
     const now = this.d.now();
-    if (writeLeaseFile(this.file(w), { ...r.lease, heartbeatAt: Math.min(r.lease.heartbeatAt, now), expiresAt: now }).ok) this.afterWrite(w);
+    if (writeLeaseFile(this.file(w), { ...r.lease, heartbeatAt: now, expiresAt: now }).ok) this.afterWrite(w);
   }
 
   /** Worktree ids whose lease is expired at `now` (interfaces §8 `expire`); writes nothing. */

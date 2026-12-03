@@ -141,3 +141,18 @@ test('review C1: the holder\'s own hook events refresh the heartbeat (≤ 1/min)
   assert.equal(refreshHeartbeat(file, W, { app: 'claude', sessionId: 's-1' }, NOW, NOW, 3_600_000), 'too-soon');
   assert.equal(leaseVerdict(readLeaseFile(file, W), { app: 'codex', sessionId: 's-9' }, NOW, IDLE), 'held');
 });
+
+test('review I1: active holder, lease past TTL, non-edit event → the heartbeat revives it; a released lease stays dead', () => {
+  const p = hubPaths(home());
+  const file = leaseFile(p, W);
+  // plain TTL expiry: expiresAt > heartbeatAt, but now is past expiresAt (holder read for over an hour)
+  put(file, serializeLease(lease({ heartbeatAt: NOW - 3_700_000, expiresAt: NOW - 100_000 })));
+  assert.equal(refreshHeartbeat(file, W, { app: 'claude', sessionId: 's-1' }, NOW, NOW, 3_600_000), 'refreshed');
+  const r = readLeaseFile(file, W);
+  assert.ok(r.kind === 'ok' && r.lease.heartbeatAt === NOW && r.lease.expiresAt === NOW + 3_600_000);
+  // released (release writes expiresAt = now >= heartbeatAt): never revived
+  put(file, serializeLease(lease({ heartbeatAt: NOW - 120_000, expiresAt: NOW - 120_000 })));
+  assert.equal(refreshHeartbeat(file, W, { app: 'claude', sessionId: 's-1' }, NOW, NOW, 3_600_000), 'not-holder');
+  put(file, serializeLease(lease({ heartbeatAt: NOW - 120_000, expiresAt: NOW - 150_000 })));
+  assert.equal(refreshHeartbeat(file, W, { app: 'claude', sessionId: 's-1' }, NOW, NOW, 3_600_000), 'not-holder');
+});
