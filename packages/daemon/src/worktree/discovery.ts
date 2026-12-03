@@ -2,7 +2,7 @@
 // with their M2 worktree ids, mapped to the active task of each worktree (M8 lookup). Metadata only.
 import { realpathSync } from 'node:fs';
 import { worktreeId } from '../../../core/src/ids.ts';
-import { git } from './git.ts';
+import { git, type GitOpts } from './git.ts';
 
 export interface WorktreeInfo {
   path: string; worktreeId: string | null;      // null when the directory is gone (prunable)
@@ -34,14 +34,17 @@ export function parsePorcelainZ(out: string): Omit<WorktreeInfo, 'worktreeId'>[]
 
 const idOf = (p: string): string | null => { try { realpathSync(p); return worktreeId(p); } catch { return null; } };
 
-export function listWorktrees(repo: string): WorktreeInfo[] {
-  const out = git(repo, ['worktree', 'list', '--porcelain', '-z']).toString('utf8');
+/** Optional `until`/`clock` deadline (impl-review I2) is passed to every git process. */
+export type DeadlineOpts = Pick<GitOpts, 'until' | 'clock'>;
+
+export function listWorktrees(repo: string, opts: DeadlineOpts = {}): WorktreeInfo[] {
+  const out = git(repo, ['worktree', 'list', '--porcelain', '-z'], opts).toString('utf8');
   return parsePorcelainZ(out).map((w) => ({ ...w, worktreeId: w.bare ? null : idOf(w.path) }));
 }
 
 /** The repository identity shared by all its worktrees: realpath of the git common dir. */
-export function commonDir(repo: string): string {
-  const out = git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']).toString('utf8').trim();
+export function commonDir(repo: string, opts: DeadlineOpts = {}): string {
+  const out = git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'], opts).toString('utf8').trim();
   return realpathSync(out);
 }
 

@@ -10,6 +10,7 @@ import type { Lifecycle } from '../../../core/src/contracts/takeover.ts';
 import { LeaseService } from '../../src/worktree/lease.ts';
 import { createLabWorktree } from '../../src/worktree/labWorktree.ts';
 import { worktreeStatus } from '../../src/worktree/status.ts';
+import { listWorktrees } from '../../src/worktree/discovery.ts';
 import { g, labRepo, tempLab } from './helpers.ts';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -60,7 +61,7 @@ test('review I2: the change scan has a time budget; a spent budget gives conserv
   const repo = labRepo(lab);
   createLabWorktree({ labRoot: lab, repo, name: 'a' });
   const leases = new LeaseService({ hubHome: mkdtempSync(join(tmpdir(), 'aihub-hub-')), idleMs: IDLE, now: () => NOW, holderState: () => null, suggest: () => null });
-  const st = worktreeStatus(repo, { leases, tasks: { activeTask: () => null }, now: NOW, idleMs: IDLE, baseRef: 'main', lifecycle: () => null, budgetMs: 0 });
+  const st = worktreeStatus(repo, { leases, tasks: { activeTask: () => null }, now: NOW, idleMs: IDLE, baseRef: 'main', lifecycle: () => null, budgetMs: 0, list: listWorktrees(repo) });   // listed first (as bind-worktree does); the scan budget is spent
   assert.deepEqual(st.worktrees.map((w) => [w.branch, w.dirty, w.overlaps]), [['main', true, []], ['aihub/a', true, []]]);
 });
 
@@ -77,4 +78,19 @@ test('review fix: the budget caps wall time per git process (config gate and com
   assert.equal(st.worktrees.length, 2);
   assert.equal(st.worktrees[0].dirty, true, 'main is clean, but the budget ran out mid-scan (after the config gate) so it is conservative');
   assert.ok(t < 400 * 40, 'clock reads stay bounded (no git call chain ran past the spent budget)');
+});
+
+test('review I2: discovery runs inside the worktree_status budget (deadline starts before listWorktrees)', () => {
+  const lab = tempLab();
+  const repo = labRepo(lab);
+  const leases = new LeaseService({ hubHome: mkdtempSync(join(tmpdir(), 'aihub-hub-')), idleMs: IDLE, now: () => NOW, holderState: () => null, suggest: () => null });
+  // each clock read advances 2 s: with a 3 s budget the listing itself runs out of time, so the call fails bounded
+  let t = 0;
+  const clock = () => (t += 2_000);
+  assert.throws(() => worktreeStatus(repo, { leases, tasks: { activeTask: () => null }, now: NOW, idleMs: IDLE, baseRef: 'main', lifecycle: () => null, budgetMs: 3_000, clock }), /time budget spent/);
+  // a caller-supplied deadline (bind-worktree lists first) is the same one the scan uses
+  let u = 0;
+  const c2 = () => (u += 1);
+  const st = worktreeStatus(repo, { leases, tasks: { activeTask: () => null }, now: NOW, idleMs: IDLE, baseRef: 'main', lifecycle: () => null, until: 0, clock: c2, list: [] });
+  assert.deepEqual(st.worktrees, []);
 });

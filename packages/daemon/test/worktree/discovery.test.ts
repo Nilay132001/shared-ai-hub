@@ -37,3 +37,12 @@ test('lab: add worktrees → discovered with M2 ids; a moved-away worktree shows
   const mapped = mapToTasks(ws, { activeTask: (id) => (id === sha(w1.path) ? 'task-1' : null) });
   assert.deepEqual(mapped.map((m) => m.task), [null, 'task-1', null]);
 });
+
+test('review I2: listWorktrees and commonDir honour the until/clock deadline (spent budget → GitFailed, no spawn)', () => {
+  const lab = tempLab();
+  const repo = labRepo(lab);
+  const clock = () => 5_000;
+  assert.throws(() => listWorktrees(repo, { until: 5_000, clock }), /time budget spent/);
+  assert.throws(() => commonDir(repo, { until: 4_000, clock }), /time budget spent/);
+  assert.equal(listWorktrees(repo, { until: 15_000, clock }).length, 1);
+});

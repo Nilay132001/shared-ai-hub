@@ -29,10 +29,13 @@ export function worktreeStatus(repo: string, d: {
   leases: LeaseService; tasks: TaskLookup; now: number; idleMs: number; baseRef: string;
   lifecycle(ref: SessionRef): Lifecycle | null;
   list?: WorktreeInfo[]; budgetMs?: number; clock?: () => number;
+  /** Deadline already started by a caller that listed first (impl-review I2); else clock() + budgetMs. */
+  until?: number;
 }): WorktreeStatusV1 {
   const clock = d.clock ?? Date.now;
-  const until = clock() + (d.budgetMs ?? DEFAULT_STATUS_BUDGET_MS);
-  const ws = (d.list ?? listWorktrees(repo)).filter((w) => !w.bare && w.worktreeId !== null && w.prunable === null);
+  // impl-review I2: the deadline starts BEFORE discovery, so listing is inside the budget too
+  const until = d.until ?? clock() + (d.budgetMs ?? DEFAULT_STATUS_BUDGET_MS);
+  const ws = (d.list ?? listWorktrees(repo, { until, clock })).filter((w) => !w.bare && w.worktreeId !== null && w.prunable === null);
   const observer = { app: 'claude' as const, sessionId: '' };   // never a holder: lease session ids are non-empty
   const changes = new Map<string, WorktreeChanges | null>();
   for (const w of ws) {

@@ -10,7 +10,7 @@ import type { LeaseResult } from '../../../core/src/contracts/takeover.ts';
 import { listWorktrees } from '../worktree/discovery.ts';
 import { GitFailed, GitRefused } from '../worktree/git.ts';
 import type { LiveWorktree } from '../worktree/live.ts';
-import { worktreeStatus } from '../worktree/status.ts';
+import { DEFAULT_STATUS_BUDGET_MS, worktreeStatus } from '../worktree/status.ts';
 import type { FnHandler, HandlerResult } from './invoke.ts';
 
 /** M9's `no-session` text (lease-file.ts `transferLeaseForTakeover`), for callers without an app session. */
@@ -24,10 +24,11 @@ export function worktreeHandlers(d: LiveWorktree): { worktree_status: FnHandler;
       const root = typeof input.repo === 'string' ? worktreeRoot(input.repo) : null;
       if (root === null) return { ok: false, code: 'not-found' };
       try {
-        const list = listWorktrees(root);                            // fetched once, passed on (review I2)
+        const until = Date.now() + DEFAULT_STATUS_BUDGET_MS;          // impl-review I2: budget covers discovery too
+        const list = listWorktrees(root, { until });                 // fetched once, passed on (review I2)
         // overlap base: the main worktree's branch, else its HEAD sha (detached; review M3), else nothing to compare
         const base = list[0]?.branch ?? list[0]?.head ?? 'HEAD';
-        return ok(worktreeStatus(root, { leases: d.leases, tasks: d.tasks, now: ctx.now, idleMs: d.idleMs(), baseRef: base, lifecycle: d.lifecycle, list }));
+        return ok(worktreeStatus(root, { leases: d.leases, tasks: d.tasks, now: ctx.now, idleMs: d.idleMs(), baseRef: base, lifecycle: d.lifecycle, list, until }));
       } catch (e) {
         if (e instanceof GitRefused) return { ok: false, code: 'not-found', reason: 'repo-refused' };
         if (e instanceof GitFailed) return { ok: false, code: 'not-found' };
