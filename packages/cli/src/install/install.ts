@@ -392,8 +392,13 @@ export function restorePreview(ctx: Ctx): RestorePreview {
       }
       return out;
     };
-    const a = keysOf(cur); const b = keysOf(bak.text);
-    const laterChanges = f.format === 'toml'
+    let a: Map<string, string>;
+    let currentUnparseable = false;
+    try { a = keysOf(cur); } catch { a = new Map(); currentUnparseable = true; }   // a corrupt current file must not block restore
+    const b = keysOf(bak.text);
+    const laterChanges = currentUnparseable
+      ? ['current file is unparseable: its entire content is discarded by the restore']
+      : f.format === 'toml'
       ? [`${[...a.keys()].filter((k) => !b.has(k)).length} line(s) present now and not in the backup`]
       : [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k)).sort();
     return { target: f.target, backup: f.backup, currentSha256: curR.bytes === null ? null : sha256(curR.bytes),

@@ -273,3 +273,16 @@ test('M12-M6: inventory counts AI Hub entries found without a manifest (report o
   const by = Object.fromEntries(inventory(c).map((i) => [i.target, i.aihubEntries]));
   assert.deepEqual(by, { 'claude-settings': 6, 'codex-hooks': 8, 'codex-config': 2, 'cursor-hooks': 0, 'cursor-mcp': 1 });
 });
+
+test('fix round 1: a corrupted current config does not block the restore preview or restore', () => {
+  const c = lab();
+  const original = text(c, 'claude-settings');
+  apply(c, HOOK, MCP, dryRun(c, HOOK, MCP).token!);
+  writeFileSync(targetPath(c.home, 'claude-settings'), '{ "broken": ');
+  const pv = restorePreview(c);
+  const p = pv.items.find((x) => x.target === 'claude-settings')!;
+  assert.equal(p.action, 'restore');
+  assert.ok(p.laterChanges.some((l) => l.includes('unparseable')), p.laterChanges.join());
+  restoreFromBackup(c, { discardLaterChanges: true, token: pv.token });
+  assert.equal(text(c, 'claude-settings'), original);
+});
