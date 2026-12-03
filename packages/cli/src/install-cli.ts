@@ -4,9 +4,9 @@
 // --real-home, and every --real-home run is a Nilay STOP. Commands that write app configs (apply, uninstall, restore with
 // --discard-later-changes) first pass M5's human pre-check (`requireHumanApproval`, injected as `approve`) and consume the
 // token for exactly that action, AFTER the cheap checks (fresh token, manifest present) so nobody approves a run that then
-// refuses (review M12R-M2). With --real-home even the read-only commands (inventory, plan, verify, restore preview) pass
-// the pre-check (`install_real_home_read`) before ANY file is touched (review M12R-I1): reading the real configs is itself
-// a Nilay-only act.
+// refuses (review M12R-M2). With --real-home EVERY command (read-only and writing alike) first passes the pre-check
+// (`install_real_home_read`) before ANY file is touched (review M12R-I1): reading the real configs is itself a Nilay-only
+// act, and the cheap checks of apply / restore read them; the write action is then approved as well.
 // Exit codes (aihub convention): 0 done, 1 refused/failed, 64 usage. Output: one JSON document (stdout on 0, stderr else).
 import { join } from 'node:path';
 import type { Approve } from '../../core/src/security/approval.ts';
@@ -70,8 +70,7 @@ export function runInstallCli(argv: string[], d: InstallCliDeps): number {
   const hook = join(hub, 'bin', 'aihub-hook');
   const mcp = join(hub, 'bin', 'aihub-mcp');
   const token = v.get('--token');
-  const writes = cmd === 'apply' || cmd === 'uninstall' || (cmd === 'restore' && s.has('--discard-later-changes'));
-  if (ctx.allowRealHome && !writes && !approved(d, 'install_real_home_read')) return 1;   // before any read (M12R-I1)
+  if (ctx.allowRealHome && !approved(d, 'install_real_home_read')) return 1;   // before any read, writes included (M12R-I1)
   try {
     switch (cmd) {
       case 'inventory': return done(inventory(ctx));

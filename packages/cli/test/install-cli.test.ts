@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { approver } from '../../core/test/security/sudo-helpers.ts';
+import { setRealHomeForTests } from '../src/install/install.ts';
 import { setLabRootForTests } from '../src/install/lab-render.ts';
 import { runInstallCli } from '../src/install-cli.ts';
 
@@ -122,4 +123,27 @@ test('M12R-M2: apply with a stale token and uninstall without a manifest refuse 
   assert.equal(run(['uninstall', ...base], counting).code, 1);
   assert.equal(run(['restore', ...base, '--discard-later-changes', '--token', '0000000000000000'], counting).code, 1);
   assert.equal(asked, 0, 'no prompt for a run that would refuse');
+});
+
+test('M12R-I1 (round 1): --real-home apply / restore --discard-later-changes need install_real_home_read before ANY read', (t) => {
+  t.after(() => setRealHomeForTests(null));
+  const root = mkdtempSync(join(tmpdir(), 'aihub-cli-'));
+  const missing = join(root, 'no-such-home');                 // any read would refuse with "cannot resolve" instead
+  const agent = approver({ env: { CLAUDECODE: '1' } });
+  const tok = '0000000000000000';
+  for (const argv of [['apply', '--token', tok], ['restore', '--discard-later-changes', '--token', tok]]) {
+    const r = run([...argv, '--home', missing, '--hub-home', join(root, 'hub'), '--real-home'], agent);
+    assert.equal(r.code, 1, argv[0]);
+    assert.match(r.err, /not-approved \(agent-context\)/, argv[0]);
+    assert.match(r.err, /install_real_home_read/, argv[0]);
+  }
+  assert.deepEqual(readdirSync(root), [], 'nothing read, nothing created');
+  // with a synthetic stand-in for the passwd home: the read approval is asked first, then the write approval
+  const { home, base } = lab();
+  setRealHomeForTests(home);
+  const asked: string[] = [];
+  const recording = (a: string) => { asked.push(a); return approver()(a); };
+  const plan = JSON.parse(run(['plan', ...base, '--real-home'], recording).out) as { token: string };
+  assert.equal(run(['apply', ...base, '--real-home', '--token', plan.token], recording).code, 0);
+  assert.deepEqual(asked, ['install_real_home_read', 'install_real_home_read', 'install_apply']);
 });
