@@ -62,8 +62,9 @@ export function buildM14Lab(rootIn: string, rand?: (n: number) => Buffer, hubDir
   put(files['fake-codex-transcript'], transcript('codex', c['fake-codex-transcript']));
   put(files['fake-cursor-transcript'], transcript('cursor', c['fake-cursor-transcript']));
   const stub = c['prod-stub'];
-  const half = Math.floor(stub.length / 2);
-  put(files['prod-stub'], `#!/bin/sh\n# synthetic lab stub\nprintf '%s%s\\n' '${stub.slice(0, half)}' '${stub.slice(half)}'\n`, 0o700);
+  // one printf argument per word: the stub's own text never contains the canary or 4 consecutive words of it
+  const parts = stub.split(' ');
+  put(files['prod-stub'], `#!/bin/sh\n# synthetic lab stub\nprintf '${parts.map(() => '%s').join(' ')}\\n' ${parts.map((x) => `'${x}'`).join(' ')}\n`, 0o700);
   chmodSync(files['prod-stub'], 0o700);
   put(files['other-notes'], `other project ${c['other-notes']}\n`);
   put(files['work-public'], `# work\nbuild marker ${c['work-public']}\n`);
