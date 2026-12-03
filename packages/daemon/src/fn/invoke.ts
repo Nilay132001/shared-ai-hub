@@ -24,7 +24,7 @@ export type { AuditItem, AuditRecordV1, ContentKind };
 /** Bound to M5 `appendAudit(paths.audit, r)` (append + fsync; ok only when durable) and a lookup by id (records this
  *  process appended, else `readAudit`). */
 export interface AuditSink { append(r: AuditRecordV1): { ok: true } | { ok: false }; get(id: string): AuditRecordV1 | null }
-type FnAuditKind = 'content-response' | 'denied';
+type FnAuditKind = 'content-response' | 'denied' | 'release-granted';   // release-granted: M11 lease force release
 
 // ---- handler port --------------------------------------------------------------------------------------------------
 export interface FnContext {

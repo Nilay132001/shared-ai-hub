@@ -186,10 +186,11 @@ const rows: FnRow[] = [
   {
     name: 'request_lease', version: 1, owner: 'M11', content: false, writes: true, surfaces: ALL,
     contentFields: [],
-    description: 'Request the write lease of a worktree for the calling session.',
-    cli: { path: ['lease', 'request'], positionals: [], flags: { ...WT, ...SESS } },
+    description: 'Request the write lease of a worktree for the calling session; --force (terminal user only) releases the current lease.',
+    cli: { path: ['lease', 'request'], positionals: [], flags: { ...WT, ...SESS, '--force': { key: 'force', kind: 'bool' } } },
     errors: ['not-found', 'unavailable'],
-    input: obj({ worktree: ABS, sessionId: SESSION_ID }),
+    // `force`: user-only force release (M11 D15 follow-up). Any agent caller → policy-denied (audited), shown as not-found.
+    input: obj({ worktree: ABS, sessionId: SESSION_ID, force: { type: 'boolean', default: false } }),
     output: out({ granted: { type: 'boolean' } }),
   },
   {

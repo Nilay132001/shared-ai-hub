@@ -17,6 +17,26 @@ import type { FnHandler, HandlerResult } from './invoke.ts';
 export const NO_SESSION_SUGGESTION = 'call takeover_task from the agent session that will edit';
 
 const ok = (data: unknown): HandlerResult => ({ ok: true, data, items: [], redactions: 0 });
+const FORCE_NOTE = 'lease-force-release';
+
+/** User-only force release (coordinator ruling, D15 follow-up): frees a worktree whose holder died silently while idle
+ *  (keepAlive keeps such a lease fresh, so M9 takeover cannot move it). Only a proven `user` caller (the CLI in a
+ *  terminal); every agent is refused. Writes M11's release marker (`expiresAt <= heartbeatAt`) through
+ *  `LeaseService.release(…, 'user')`, which keepAlive and refreshHeartbeat never revive. Audited either way. Any
+ *  worktree of the caller's project (invoke checked the project), not only the cwd's own. */
+function forceRelease(d: LiveWorktree, ctx: Parameters<FnHandler>[0], root: string): HandlerResult {
+  if (ctx.identity.app !== 'user' || !ctx.identity.proven) {
+    ctx.audit('denied', [], 0, FORCE_NOTE);
+    return { ok: false, code: 'policy-denied' };
+  }
+  const w = worktreeIdOfCanonical(root);
+  const cur = d.leases.read(w);
+  const holder = cur.kind === 'ok' ? { app: cur.lease.app, sessionId: cur.lease.sessionId, acquiredAt: cur.lease.acquiredAt,
+    heartbeatAt: cur.lease.heartbeatAt, expiresAt: cur.lease.expiresAt } : null;
+  ctx.audit('release-granted', [], 0, FORCE_NOTE);              // before the write: a release is never unaudited
+  if (holder !== null) d.leases.release(w, { app: holder.app, sessionId: holder.sessionId }, 'user');
+  return ok({ granted: false, released: holder !== null, holder });
+}
 
 export function worktreeHandlers(d: LiveWorktree): { worktree_status: FnHandler; request_lease: FnHandler } {
   return {
@@ -38,6 +58,7 @@ export function worktreeHandlers(d: LiveWorktree): { worktree_status: FnHandler;
     request_lease: (ctx, input) => {
       const root = typeof input.worktree === 'string' ? worktreeRoot(input.worktree) : null;
       if (root === null) return { ok: false, code: 'not-found' };
+      if (input.force === true) return forceRelease(d, ctx, root);
       // review I1: only the caller's OWN worktree (invoke checks the project, which all worktrees of a repo share)
       const own = ctx.identity.cwd !== null ? worktreeRoot(ctx.identity.cwd) : null;
       if (own !== root) { ctx.audit('denied', [], 0, null); return { ok: false, code: 'not-found' }; }

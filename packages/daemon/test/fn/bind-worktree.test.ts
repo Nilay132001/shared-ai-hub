@@ -12,6 +12,9 @@ import { daemonPaths } from '../../src/daemon-paths.ts';
 import { liveFnDeps } from '../../src/fn/bind.ts';
 import { NO_SESSION_SUGGESTION } from '../../src/fn/bind-worktree.ts';
 import { invoke } from '../../src/fn/invoke.ts';
+import type { PeerInfo } from '../../src/fn/identity.ts';
+import { LeaseService, type LeaseDeps } from '../../src/worktree/lease.ts';
+import { readAudit } from '../../../core/src/security/audit.ts';
 import { createLabWorktree } from '../../src/worktree/labWorktree.ts';
 import { g, labRepo, tempLab } from '../worktree/helpers.ts';
 import { agentPeer, conn } from './stub-handlers.ts';
@@ -83,4 +86,53 @@ test('review I4: worktree_status on a main repo whose git config can run program
   g(repo, 'config', 'filter.probe.smudge', '/bin/cat');
   Object.assign(deps, { projectOf: () => 'p', projectRootOf: () => repo });   // project check passes; M11 must refuse
   assert.equal(await msgOf(invoke('worktree_status', { input: {} }, conn(agentPeer('codex', repo)), deps)), 'not-found: repo-refused');
+});
+
+// Coordinator ruling (D15 follow-up): a silently killed idle holder keeps its lease alive through keepAlive, so the user
+// needs a force release. M10 has no provable `user` caller in production (identity.userEnabled is false until M14), so
+// these tests inject userEnabled: true and a terminal CLI peer, as identity.test.ts does.
+const userPeer = (cwd: string): PeerInfo => ({ pid: 100, command: 'node /hub/packages/cli/src/main.ts lease request', hasTty: true,
+  env: [], cwd, exe: null, ancestors: [{ pid: 99, comm: 'zsh', cwd, startMs: 1 }, { pid: 98, comm: 'Terminal', cwd: '/', startMs: 0 }] });
+const auditOf = (dir: string) => readAudit(dir).records.filter((r) => r.operation === 'request_lease');
+
+test('force release: a proven user releases the lease (audited); keepAlive and a holder heartbeat never revive it', async () => {
+  const lab = tempLab();
+  const repo = labRepo(lab);
+  const { deps, paths } = live();
+  const W = worktreeId(repo);
+  const file = join(paths.leases, `${W}.json`);
+  Object.assign(deps, { sessionOf: () => 'c-1' });
+  assert.equal((await data(invoke('request_lease', { input: {} }, conn(agentPeer('codex', repo)), deps))).granted, true);
+  Object.assign(deps, { identity: { ...deps.identity, userEnabled: true } });
+  const r = await data(invoke('request_lease', { input: { worktree: repo, force: true } }, conn(userPeer(repo)), deps));
+  assert.equal(r.granted, false);
+  assert.equal(r.released, true);
+  assert.equal((r.holder as { sessionId: string }).sessionId, 'c-1');
+  const l = JSON.parse(readFileSync(file, 'utf8'));
+  assert.ok(l.expiresAt <= l.heartbeatAt, 'release marker written');
+  const recs = auditOf(paths.audit);
+  assert.deepEqual(recs.map((x) => [x.kind, x.caller.app, x.note]), [['release-granted', 'user', 'lease-force-release']]);
+  // the holder's session still looks alive (idle) to the coordinator: neither keepAlive nor its heartbeat revives the lease
+  const svc = new LeaseService({ hubHome: paths.home, now: () => NOW + 120_000, idleMs: 60_000, suggest: () => null,
+    holderState: () => ({ lifecycle: 'idle', interrupt: null }) } as unknown as LeaseDeps);
+  assert.deepEqual(svc.keepAlive(0), []);
+  assert.notEqual(svc.heartbeat(W, { app: 'codex', sessionId: 'c-1' }), 'refreshed');
+  const after = JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual([after.heartbeatAt, after.expiresAt], [l.heartbeatAt, l.expiresAt]);
+});
+
+test('force release: any agent caller is refused (audited denied), the lease stays', async () => {
+  const lab = tempLab();
+  const repo = labRepo(lab);
+  const { deps, paths } = live();
+  const file = join(paths.leases, `${worktreeId(repo)}.json`);
+  Object.assign(deps, { sessionOf: () => 'c-1', identity: { ...deps.identity, userEnabled: true } });
+  assert.equal((await data(invoke('request_lease', { input: {} }, conn(agentPeer('codex', repo)), deps))).granted, true);
+  const before = readFileSync(file, 'utf8');
+  for (const app of ['codex', 'claude'] as const) {
+    assert.equal(await msgOf(invoke('request_lease', { input: { force: true } }, conn(agentPeer(app, repo)), deps)), 'not-found');
+  }
+  assert.equal(readFileSync(file, 'utf8'), before);
+  assert.deepEqual(auditOf(paths.audit).map((x) => [x.kind, x.caller.app, x.note]),
+    [['denied', 'codex', 'lease-force-release'], ['denied', 'claude', 'lease-force-release']]);
 });
