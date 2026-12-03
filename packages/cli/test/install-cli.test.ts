@@ -142,8 +142,42 @@ test('M12R-I1 (round 1): --real-home apply / restore --discard-later-changes nee
   const { home, base } = lab();
   setRealHomeForTests(home);
   const asked: string[] = [];
-  const recording = (a: string) => { asked.push(a); return approver()(a); };
+  const recording = (a: string, sub?: string) => { asked.push(a); return approver()(a, sub); };
   const plan = JSON.parse(run(['plan', ...base, '--real-home'], recording).out) as { token: string };
   assert.equal(run(['apply', ...base, '--real-home', '--token', plan.token], recording).code, 0);
   assert.deepEqual(asked, ['install_real_home_read', 'install_real_home_read', 'install_apply']);
+});
+
+test('M12R-I1 (fix round 1): approvals are bound to canonical home + hub home + token; one minted for another subject is refused', () => {
+  const { home, root, base } = lab();
+  const hub = join(root, 'hub');
+  const canon = realpathSync.native(home);
+  const subjects: string[] = [];
+  const recording = (a: string, s?: string) => { subjects.push(`${a}|${s}`); return approver()(a, s); };
+  const plan = JSON.parse(run(['plan', ...base]).out) as { token: string };
+  // an approval for ANOTHER home (same action, same token) cannot be consumed for this run
+  const wrong = (a: string, s?: string) => approver()(a, s?.replace(canon, '/tmp/other-home'));
+  const before = readFileSync(join(home, '.claude', 'settings.json'));
+  const w = run(['apply', ...base, '--token', plan.token], wrong);
+  assert.equal(w.code, 1);
+  assert.match(w.err, /approval token not valid/);
+  assert.deepEqual(readFileSync(join(home, '.claude', 'settings.json')), before, 'nothing written');
+  const noSubject = (a: string) => approver()(a);
+  assert.equal(run(['apply', ...base, '--token', plan.token], noSubject).code, 1, 'a subject-less approval is refused too');
+  assert.equal(run(['apply', ...base, '--token', plan.token], recording).code, 0);
+  assert.deepEqual(subjects, [`install_apply|home=${canon} hub=${hub} token=${plan.token}`]);
+  assert.equal(run(['uninstall', ...base], recording).code, 0);
+  assert.match(subjects[1], new RegExp(`^install_uninstall\\|home=${canon.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} hub=.* install=\\S+$`));
+});
+
+test('M12R-M1 (fix round 1): uninstall on the real home without --real-home refuses before the human prompt', (t) => {
+  t.after(() => setRealHomeForTests(null));
+  const { home, base } = lab();
+  assert.equal(run(['apply', ...base, '--token', (JSON.parse(run(['plan', ...base]).out) as { token: string }).token]).code, 0);
+  setRealHomeForTests(home);
+  let asked = 0;
+  const r = run(['uninstall', ...base], (a, s) => { asked++; return approver()(a, s); });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /real home without --real-home/);
+  assert.equal(asked, 0);
 });

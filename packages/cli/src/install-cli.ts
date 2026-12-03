@@ -8,10 +8,11 @@
 // (`install_real_home_read`) before ANY file is touched (review M12R-I1): reading the real configs is itself a Nilay-only
 // act, and the cheap checks of apply / restore read them; the write action is then approved as well.
 // Exit codes (aihub convention): 0 done, 1 refused/failed, 64 usage. Output: one JSON document (stdout on 0, stderr else).
+import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Approve } from '../../core/src/security/approval.ts';
 import { consumeHumanApproval } from '../../core/src/security/approval.ts';
-import { apply, dryRun, InstallRefused, inventory, readManifest, restoreFromBackup, restorePreview, uninstall, verify, type Ctx } from './install/install.ts';
+import { apply, assertHomeAllowed, dryRun, InstallRefused, inventory, readManifest, restoreFromBackup, restorePreview, uninstall, verify, type Ctx } from './install/install.ts';
 import { renderLabClaude } from './install/lab-render.ts';
 
 export const INSTALL_USAGE = [
@@ -40,11 +41,13 @@ function parse(argv: string[]): { cmd: string; v: Map<string, string>; s: Set<st
   return { cmd, v, s };
 }
 
-/** M5 pre-check for one install action; false (and a refusal printed) unless a human approved exactly this action. */
-function approved(d: InstallCliDeps, action: 'install_apply' | 'install_uninstall' | 'install_restore' | 'install_real_home_read'): boolean {
-  const a = d.approve(action);
+/** M5 pre-check for one install action; false (and a refusal printed) unless a human approved exactly this action for
+ *  exactly this subject (canonical home + hub home + plan/restore token or install id; review M12R-I1): the prompt names
+ *  the subject, the typed phrase carries its tag, and the token is consumed only against the same subject. */
+function approved(d: InstallCliDeps, action: 'install_apply' | 'install_uninstall' | 'install_restore' | 'install_real_home_read', subject: string): boolean {
+  const a = d.approve(action, subject);
   if (!a.ok) { d.err(`${JSON.stringify({ refused: `not-approved (${a.error})`, action })}\n`); return false; }
-  if (!consumeHumanApproval(a.value, action)) { d.err(`${JSON.stringify({ refused: 'approval token not valid', action })}\n`); return false; }
+  if (!consumeHumanApproval(a.value, action, subject)) { d.err(`${JSON.stringify({ refused: 'approval token not valid', action })}\n`); return false; }
   return true;
 }
 
@@ -70,7 +73,11 @@ export function runInstallCli(argv: string[], d: InstallCliDeps): number {
   const hook = join(hub, 'bin', 'aihub-hook');
   const mcp = join(hub, 'bin', 'aihub-mcp');
   const token = v.get('--token');
-  if (ctx.allowRealHome && !approved(d, 'install_real_home_read')) return 1;   // before any read, writes included (M12R-I1)
+  // read approval subject: the home as resolved (a stat-level realpath, no config read), falling back to the given spelling
+  let readHome = home;
+  try { readHome = realpathSync.native(home); } catch { /* the guard refuses it after approval */ }
+  const subj = (h: string, what: string): string => `home=${h} hub=${hub} ${what}`;
+  if (ctx.allowRealHome && !approved(d, 'install_real_home_read', subj(readHome, 'read'))) return 1;   // before any read, writes included (M12R-I1)
   try {
     switch (cmd) {
       case 'inventory': return done(inventory(ctx));
@@ -83,19 +90,23 @@ export function runInstallCli(argv: string[], d: InstallCliDeps): number {
         if (token === undefined) { d.err(`${INSTALL_USAGE}apply needs --token from plan\n`); return 64; }
         const pre = dryRun(ctx, hook, mcp);                // cheap check before the prompt (M12R-M2); apply re-checks
         if (!pre.ok || pre.token !== token) throw new InstallRefused('token mismatch: run plan again (files changed or plan refused)');
-        if (!approved(d, 'install_apply')) return 1;
+        if (!approved(d, 'install_apply', subj(assertHomeAllowed(ctx), `token=${token}`))) return 1;
         return done(apply(ctx, hook, mcp, token));
       }
       case 'verify': return done(verify(ctx));
       case 'uninstall':
-        if (readManifest(hub) === null) throw new InstallRefused('no install manifest: nothing to uninstall');
-        if (!approved(d, 'install_uninstall')) return 1;
+      {
+        const canon = assertHomeAllowed(ctx);              // before the prompt (review M12R-M1)
+        const m = readManifest(hub);
+        if (m === null) throw new InstallRefused('no install manifest: nothing to uninstall');
+        if (!approved(d, 'install_uninstall', subj(canon, `install=${m.installId}`))) return 1;
         return done(uninstall(ctx));
+      }
       case 'restore': {
         if (!s.has('--discard-later-changes')) return done({ restored: false, preview: restorePreview(ctx) });
         if (token === undefined) { d.err(`${INSTALL_USAGE}restore --discard-later-changes needs --token from the preview\n`); return 64; }
         if (restorePreview(ctx).token !== token) throw new InstallRefused('token mismatch: run restore (preview) again');
-        if (!approved(d, 'install_restore')) return 1;
+        if (!approved(d, 'install_restore', subj(assertHomeAllowed(ctx), `token=${token}`))) return 1;
         return done(restoreFromBackup(ctx, { discardLaterChanges: true, token }));
       }
       default: d.err(INSTALL_USAGE); return 64;

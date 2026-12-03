@@ -5,7 +5,7 @@
 // where Accessibility is granted) or scrub its environment. Best effort (spec §11); the env markers and the terminal
 // paths are assumptions until M14 measures them.
 import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, lstatSync, openSync, readSync, realpathSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { App } from '../types.ts';
@@ -114,39 +114,45 @@ declare const humanApprovalBrand: unique symbol;
  * token once, for the action it was minted for. Best effort like the pre-check itself (§7.4): it proves the check ran in
  * this process, on the real process context (R3-I2), not that the person at the terminal is not an agent driving it.
  */
-export type HumanApproval = { readonly method: 'tty-phrase' | 'app'; readonly action: string; readonly at: number }
+export type HumanApproval = { readonly method: 'tty-phrase' | 'app'; readonly action: string; readonly subject?: string; readonly at: number }
   & { readonly [humanApprovalBrand]: true };
 export const HUMAN_APPROVAL_CONTRACT = { name: 'human-approval', version: 2 } as const;
 
 const minted = new WeakSet<object>();
-function mint(method: 'tty-phrase' | 'app', action: string): HumanApproval {
-  const t = Object.freeze({ method, action, at: Date.now() });
+function mint(method: 'tty-phrase' | 'app', action: string, subject: string | undefined): HumanApproval {
+  const t = Object.freeze(subject === undefined ? { method, action, at: Date.now() } : { method, action, subject, at: Date.now() });
   minted.add(t);
   return t as unknown as HumanApproval;
 }
 /** True only for an unused token minted by `requireHumanApproval` in this process. */
 export const isHumanApproval = (x: unknown): x is HumanApproval => typeof x === 'object' && x !== null && minted.has(x);
-/** Accepts a token once, and only for the action it was minted for; afterwards it is spent. */
-export function consumeHumanApproval(x: unknown, action: string): boolean {
-  if (!isHumanApproval(x) || x.action !== action) return false;
+/** Accepts a token once, and only for the action (and optional subject, M12R-I1) it was minted for; afterwards it is
+ *  spent. A token minted with a subject is never accepted without that exact subject, and vice versa. */
+export function consumeHumanApproval(x: unknown, action: string, subject?: string): boolean {
+  if (!isHumanApproval(x) || x.action !== action || x.subject !== subject) return false;
   minted.delete(x);
   return true;
 }
 
 /** The check itself, on a given context. Module-private: production code can only reach it through
  *  `requireHumanApproval(action)`, which builds the context from THIS process (review R3-I2). */
-function check(ctx: ApprovalContext, action: string, nonce: string): Result<HumanApproval, ApprovalError> {
+/** Short tag of a subject for the typed phrase (the full subject is shown in the prompt). */
+export const subjectTag = (subject: string): string => createHash('sha256').update(subject, 'utf8').digest('hex').slice(0, 8);
+
+function check(ctx: ApprovalContext, action: string, nonce: string, subject?: string): Result<HumanApproval, ApprovalError> {
   if (ctx.surface === 'mcp') return err('mcp-surface');
   const a = detectAgentContext(ctx.env, ctx.ancestors);
   if (a.agent !== null) return err('agent-context', a.why ?? '');
-  if (ctx.surface === 'app') return takeAppAttestation(ctx.appAttestation) ? ok(mint('app', action)) : err('app-unattested');
+  if (ctx.surface === 'app') return takeAppAttestation(ctx.appAttestation) ? ok(mint('app', action, subject)) : err('app-unattested');
   if (!ctx.stdinIsTTY || !ctx.stdoutIsTTY) return err('no-tty');
   const chain = terminalAncestry(ctx.ancestors);
   if (!chain.ok) return err(chain.why, chain.at ?? '');
-  const expected = `${action} ${nonce}`;
-  const typed = ctx.prompt(`Type "${expected}" to confirm: `);
+  // M12R-I1: with a subject the prompt names it and the phrase carries its tag, so the typed line binds to it.
+  const expected = subject === undefined ? `${action} ${nonce}` : `${action} ${subjectTag(subject)} ${nonce}`;
+  const typed = ctx.prompt(subject === undefined ? `Type "${expected}" to confirm: `
+    : `Type "${expected}" to confirm ${action} for [${subject.replace(/[\x00-\x1f\x7f]/g, '?')}]: `);
   if (typed === null || typed.trim() !== expected) return err('phrase-mismatch');
-  return ok(mint('tty-phrase', action));
+  return ok(mint('tty-phrase', action, subject));
 }
 
 /** One line from the controlling terminal (not stdin), so piped input cannot answer the prompt. */
@@ -175,24 +181,24 @@ function ttyPrompt(question: string): string | null {
  * its real ancestry (`lsof`), the controlling terminal for the phrase, a fresh nonce — never from caller-supplied fields.
  * The app surface requires a verifier-minted `AppAttestation` (single-use). Returns a single-use `HumanApproval`.
  */
-export function requireHumanApproval(action: string, opts: { appAttestation?: AppAttestation } = {}): Result<HumanApproval, ApprovalError> {
+export function requireHumanApproval(action: string, opts: { appAttestation?: AppAttestation; subject?: string } = {}): Result<HumanApproval, ApprovalError> {
   const ctx: ApprovalContext = {
     surface: opts.appAttestation !== undefined ? 'app' : 'cli', stdinIsTTY: process.stdin.isTTY === true,
     stdoutIsTTY: process.stdout.isTTY === true, env: process.env, ancestors: processAncestors(), prompt: ttyPrompt,
     appAttestation: opts.appAttestation,
   };
-  return check(ctx, action, newNonce(randomBytes(6)));
+  return check(ctx, action, newNonce(randomBytes(6)), opts.subject);
 }
 
 /** TEST-ONLY (structural test: imported by no production file): the same check on an injected context. */
-export function requireHumanApprovalForTest(ctx: ApprovalContext, action: string, nonce: string): Result<HumanApproval, ApprovalError> {
-  return check(ctx, action, nonce);
+export function requireHumanApprovalForTest(ctx: ApprovalContext, action: string, nonce: string, subject?: string): Result<HumanApproval, ApprovalError> {
+  return check(ctx, action, nonce, subject);
 }
 
 /** How callers receive approval (gate, releases, policy weakening, M6/M8 human-only actions): production binds it to
  *  `requireHumanApproval`, tests to `requireHumanApprovalForTest`. The caller then CONSUMES the token for its action. */
-export type Approve = (action: string) => Result<HumanApproval, ApprovalError>;
-export const processApprove: Approve = (action) => requireHumanApproval(action);
+export type Approve = (action: string, subject?: string) => Result<HumanApproval, ApprovalError>;
+export const processApprove: Approve = (action, subject) => requireHumanApproval(action, subject === undefined ? {} : { subject });
 
 const BASE32 = 'ABCDEFGHJKMNPQRSTVWXYZ0123456789';
 export function newNonce(bytes: Uint8Array): string {

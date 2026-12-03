@@ -125,3 +125,26 @@ test('review R3-I2: minting depends on the real process context, never on caller
   assert.equal(real.ok, false, JSON.stringify(real));
   assert.ok(['agent-context', 'no-tty', 'no-terminal', 'non-shell-ancestor'].includes((real as { error: string }).error));
 });
+
+test('M12R-I1: an approval minted for one subject cannot be consumed for another (or without one); no subject = unchanged', () => {
+  const asked: string[] = [];
+  const ctx = humanApproval({ prompt: (q) => { asked.push(q); return /"([^"]+)"/.exec(q)?.[1] ?? null; } });
+  const r = requireHumanApprovalForTest(ctx, 'install_apply', 'AB12CD', 'home=/tmp/a hub=/tmp/h token=t1');
+  assert.ok(r.ok && r.value.subject === 'home=/tmp/a hub=/tmp/h token=t1');
+  assert.match(asked[0], /home=\/tmp\/a hub=\/tmp\/h token=t1/, 'the prompt names the subject');
+  const phrase = /"([^"]+)"/.exec(asked[0])![1];
+  assert.notEqual(phrase, 'install_apply AB12CD', 'the typed phrase carries the subject binding');
+  assert.equal(consumeHumanApproval(r.value, 'install_apply', 'home=/tmp/b hub=/tmp/h token=t1'), false);
+  assert.equal(consumeHumanApproval(r.value, 'install_apply'), false);
+  assert.equal(consumeHumanApproval(r.value, 'install_apply', 'home=/tmp/a hub=/tmp/h token=t1'), true);
+  // a phrase typed for another subject does not pass
+  const other = requireHumanApprovalForTest(humanApproval({ prompt: () => phrase }), 'install_apply', 'AB12CD', 'home=/tmp/b hub=/tmp/h token=t1');
+  assert.ok(!other.ok && other.error === 'phrase-mismatch');
+  // no subject: phrase and consumption unchanged
+  const q: string[] = [];
+  const plain = requireHumanApprovalForTest(humanApproval({ prompt: (s) => { q.push(s); return /"([^"]+)"/.exec(s)?.[1] ?? null; } }), 'enable history', 'AB12CD');
+  assert.ok(plain.ok && plain.value.subject === undefined);
+  assert.equal(/"([^"]+)"/.exec(q[0])![1], 'enable history AB12CD');
+  assert.equal(consumeHumanApproval(plain.value, 'enable history', 'x'), false);
+  assert.equal(consumeHumanApproval(plain.value, 'enable history'), true);
+});

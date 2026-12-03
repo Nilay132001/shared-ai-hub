@@ -91,5 +91,5 @@ export function fakeSudo(store: ApprovalsStore, opts: { declined?: boolean; notI
 }
 
 /** An approver on an injected context (the test-only path; production uses `processApprove`, built from the process). */
-export const approver = (over: Partial<ApprovalContext> = {}): Approve => (action) =>
-  requireHumanApprovalForTest(humanApproval(over), action, 'NONCE1');
+export const approver = (over: Partial<ApprovalContext> = {}): Approve => (action, subject) =>
+  requireHumanApprovalForTest(humanApproval(over), action, 'NONCE1', subject);
