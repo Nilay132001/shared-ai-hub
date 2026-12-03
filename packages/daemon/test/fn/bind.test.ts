@@ -30,12 +30,14 @@ test('default PeerInfo reader is NONE (gated helper): every kernel credential re
   assert.equal(deps.identity.userEnabled, false);
 });
 
-test('M11 rows stay unbound: worktree_status and request_lease → unavailable: not-implemented for a proven caller', async () => {
+test('M11 rows are bound: worktree_status and request_lease on a path in no worktree → not-found for a proven caller', async () => {
   const { deps } = live();
   Object.assign(deps, { projectOf: twoSegmentProject, projectRootOf: twoSegmentProject, sessionOf: () => 's-1' });
   const c = conn(agentPeer('codex', '/fake/A'));
-  assert.equal(await msgOf(invoke('worktree_status', { input: {} }, c, deps)), 'unavailable: not-implemented');
-  assert.equal(await msgOf(invoke('request_lease', { input: {} }, c, deps)), 'unavailable: not-implemented');
+  assert.equal(typeof deps.handlers.worktree_status, 'function');
+  assert.equal(typeof deps.handlers.request_lease, 'function');
+  assert.equal(await msgOf(invoke('worktree_status', { input: {} }, c, deps)), 'not-found');
+  assert.equal(await msgOf(invoke('request_lease', { input: {} }, c, deps)), 'not-found');
   assert.equal(deps.handlers.takeover_task, undefined);                       // takeover component not started → not bound
 });
 

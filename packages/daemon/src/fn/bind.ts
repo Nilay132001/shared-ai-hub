@@ -1,8 +1,8 @@
 // packages/daemon/src/fn/bind.ts — production InvokeDeps (m10-functions v6). M5: appendAudit/readAudit, detectAgentContext,
 // decideAccess (policy view, never-ingest list, CLOSED gate — the same in-process gap M9 lists — no releases),
 // redactForRelease (lazy, fail closed). Caller project = M6/M8 RepoId (`repoInfo`), project root = M5 policyView. Handlers:
-// history.ts, views.ts, M9 (when the takeover component is present). `worktree_status`/`request_lease` stay unbound
-// (M11). Gates: userEnabled false; PeerInfo reader NO_PEER_INFO unless one is passed (gated helper).
+// history.ts, views.ts, M9 (when the takeover component is present), M11 (`worktree_status`, `request_lease`:
+// bind-worktree.ts over worktree/live.ts). Gates: userEnabled false; PeerInfo reader NO_PEER_INFO unless one is passed (gated helper).
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -27,6 +27,8 @@ import { loadTaint, storeKindOf } from '../security/store.ts';
 import { repoInfo } from '../snapshots/store.ts';
 import { takeoverHandlers } from './bind-takeover.ts';
 import type { TakeoverFns } from './bind-takeover.ts';
+import { worktreeHandlers } from './bind-worktree.ts';
+import { liveWorktree } from '../worktree/live.ts';
 import { getSession, searchHistory } from './history.ts';
 import type { HistoryDeps, SubjectInfo } from './history.ts';
 import { TAKEOVER_INVARIANT } from './invoke.ts';
@@ -108,7 +110,7 @@ export function liveFnDeps(o: LiveFnOptions): InvokeDeps & Required<Pick<WrapDep
     get_plan: getPlan(views), task_status: taskStatus(views), record_decision: recordDecisionFn(views), resolve_item: resolveItemFn(views),
     explain_change: explainChange(views), timeline: timeline(views),
     ...(o.takeover ? takeoverHandlers(o.takeover) : {}),
-    // worktree_status, request_lease: M11 not merged → unbound → `unavailable: not-implemented`
+    ...worktreeHandlers(liveWorktree({ db: o.db, paths: o.paths, now: o.now })),   // M11
   };
   return {
     handlers, audit, diskMode: o.diskMode, now: o.now, newId: () => ulid(o.now()),

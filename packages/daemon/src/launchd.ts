@@ -75,6 +75,14 @@ export interface AgentResult { done: boolean; plistPath: string; appDir: string;
 
 const COPIED = ['packages/core/src', 'packages/daemon/src'];
 const SKIP_DIR = 'vendor-companion';
+/** The vendored Companion tree is skipped, except exactly the files the daemon imports (worktree/git.ts uses SafeGit's
+ *  env/flags and the config gate) and their transitive imports. The launchd test walks main.ts's import graph. */
+export const VENDOR_FILES = [
+  'packages/core/src/vendor-companion/src/git/configGate.ts',
+  'packages/core/src/vendor-companion/src/git/safeGit.ts',
+  'packages/core/src/vendor-companion/src/jail/denyList.ts',
+  'packages/core/src/vendor-companion/src/jail/fold.ts',
+];
 const MODULE_PKG = '{ "private": true, "type": "module" }\n';
 
 /** The files an installed copy contains (relative paths, sorted) and its content-addressed directory. */
@@ -86,6 +94,7 @@ export function installedCopy(sourceRoot: string, hubHome: string): { files: str
       files.push(join(base, rel));
     }
   }
+  files.push(...VENDOR_FILES);
   files.sort();
   const h = createHash('sha256');
   for (const f of files) h.update(f).update('\0').update(readFileSync(join(sourceRoot, f))).update('\0');

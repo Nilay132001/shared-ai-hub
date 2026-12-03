@@ -4,9 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { installAgent, installedCopy, LAUNCHD_LABEL, renderPlist, uninstallAgent } from '../src/launchd.ts';
+import { installAgent, installedCopy, LAUNCHD_LABEL, VENDOR_FILES, renderPlist, uninstallAgent } from '../src/launchd.ts';
 import type { AgentOptions } from '../src/launchd.ts';
 import { rpcCall } from '../src/client.ts';
 import { DAEMON_NODE_FLAGS } from '../src/peercred.ts';
@@ -42,14 +42,32 @@ test('renderPlist: label, program, AIHUB_HOME, AIHUB_LAUNCHD, throttle, logs; XM
   }
 });
 
-test('installedCopy: core + daemon sources only (no tests, no vendored Companion), content-addressed under <hub>/app', () => {
+test('installedCopy: core + daemon sources only (no tests, only the vendored files the daemon imports), content-addressed under <hub>/app', () => {
   const hub = tempHome();
   const c = installedCopy(REPO, hub);
   assert.ok(c.files.includes('packages/daemon/src/main.ts'));
   assert.ok(c.files.includes('packages/core/src/paths.ts'));
-  assert.ok(c.files.every((f) => f.endsWith('.ts') && !f.includes('/test/') && !f.includes('vendor-companion')));
+  assert.ok(c.files.every((f) => f.endsWith('.ts') && !f.includes('/test/')));
+  assert.ok(c.files.filter((f) => f.includes('vendor-companion')).every((f) => VENDOR_FILES.includes(f)), 'only the vendored files the daemon imports');
   assert.match(c.appDir, new RegExp(`^${hub}/app/[0-9a-f]{16}$`));
   assert.equal(installedCopy(REPO, hub).appDir, c.appDir, 'same sources → same directory');
+});
+
+test('installedCopy: every relative import reachable from main.ts is in the copy', () => {
+  const c = installedCopy(REPO, tempHome());
+  const have = new Set(c.files);
+  const seen = new Set<string>();
+  const todo = ['packages/daemon/src/main.ts'];
+  while (todo.length) {
+    const f = todo.pop()!;
+    if (seen.has(f)) continue;
+    seen.add(f);
+    assert.ok(have.has(f), `installed copy is missing ${f}`);
+    const src = readFileSync(join(REPO, f), 'utf8');
+    // Static value imports/re-exports only: `import type` is erased, and dynamic import() is lazy by design (the
+    // vendored redactor is deliberately absent; fn/bind.ts loads it on demand).
+    for (const m of src.matchAll(/^(?:import|export)\s+(?!type\b)[^;]*?from\s*['"](\.{1,2}\/[^'"]+\.ts)['"]/gm)) todo.push(relative(REPO, resolve(REPO, dirname(f), m[1])));
+  }
 });
 
 test('install into a temp LaunchAgents dir: dry run writes nothing; --approve copies the daemon under the hub home and the plist runs that copy; launchctl never runs', () => {

@@ -1,5 +1,5 @@
 // packages/daemon/src/services.ts — the daemon's components, in start order: db → disk → ingest → reconciler
-// → snapshots (M6) → fswatch (M7, opt-in) → takeover (M9, opt-in)
+// → snapshots (M6) → fswatch (M7, opt-in) → takeover (M9, opt-in) → worktree (M11, opt-in)
 // (stopped in reverse). M3 registers no real adapters: M4 passes them in (Task 4.7).
 import { userVersion, openDb } from './db.ts';
 import type { Adapter } from './adapter.ts';
@@ -25,6 +25,8 @@ import { toM9Context } from './fn/bind-takeover.ts';
 import type { TakeoverFns } from './fn/bind-takeover.ts';
 import { guardComponents } from './fn/socket-allowlist.ts';
 import type { PeerInfoReader } from './fn/peer-info.ts';
+import { createWorktreeComponent } from './worktree/component.ts';
+import { liveWorktree } from './worktree/live.ts';
 
 export interface HubServiceOptions {
   adapters?: Adapter[];
@@ -46,6 +48,9 @@ export interface HubServiceOptions {
   /** M9 takeover component (Task 9.11). Opt-in: main.ts does not pass it. Its socket caller is derived by M10's
    *  wrapper (toM9Context); `pollMs` for tests. */
   takeover?: { pollMs?: number };
+  /** M11 worktree component (lease acquire / acquire-on-edit / release from hook events). Opt-in: main.ts does not pass
+   *  it (switching the lease on for real agents is a Nilay gate); `pollMs` for tests. */
+  worktree?: { pollMs?: number };
   /** M10 `fn` component (always on) and its PeerInfo reader (default NO_PEER_INFO: gated helper). */
   fn?: { peerInfo?: PeerInfoReader };
   /** Components added after the hub's own (M4 drift), guarded with them (m10 v6 §5a). */
@@ -71,6 +76,12 @@ export function hubComponents(o: HubServiceOptions = {}): (ctx: DaemonContext) =
     const components: DaemonComponent[] = [dbComponent, disk, ingest, reconciler];
     // M10 (m10-functions v6 §5a): every component goes through guardComponents; `fn` is added last.
     const finish = (list: DaemonComponent[]): DaemonComponent[] => {
+      if (o.worktree) {
+        // review I3: holder heartbeats come only from M9's takeover component; without it an active reading-only holder
+        // goes idle, the hook allows a second editor and onEdit refuses it (two editors in one worktree)
+        if (!list.some((c) => c.name === 'takeover')) throw new Error('worktree component needs the takeover component (lease heartbeats)');
+        list.push(createWorktreeComponent({ db, live: liveWorktree({ db, paths: ctx.paths, now: ctx.now }), pollMs: o.worktree.pollMs, log }));
+      }
       list.push(...(o.extra?.(ctx) ?? []));
       const tk = list.find((c) => c.name === 'takeover') as (DaemonComponent & { inner?: { functions: TakeoverFns } }) | undefined;
       const deps = liveFnDeps({ db, paths: ctx.paths, now: ctx.now, diskMode: () => disk.mode(), peerInfo: o.fn?.peerInfo,

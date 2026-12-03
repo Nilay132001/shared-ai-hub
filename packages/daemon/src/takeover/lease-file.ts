@@ -108,6 +108,10 @@ export function refreshHeartbeat(file: string, worktreeId: string, who: { app: A
   now: number, ttlMs: number, minIntervalMs = 60_000): 'refreshed' | 'not-holder' | 'too-soon' | 'io-error' {
   const read = readLeaseFile(file, worktreeId);
   if (read.kind !== 'ok' || read.lease.app !== who.app || read.lease.sessionId !== who.sessionId) return 'not-holder';
+  // M11 review C1 / impl-review I1: a RELEASED lease (release writes `expiresAt <= heartbeatAt`) is never revived by a
+  // heartbeat, so a late event of an ended holder cannot block the next agent. Plain TTL expiry of a still-active holder
+  // (no edit for over the TTL) IS revived by its next event, as before D15.
+  if (read.lease.expiresAt <= read.lease.heartbeatAt) return 'not-holder';
   const at = Math.min(eventAt, now);
   if (at - read.lease.heartbeatAt < minIntervalMs) return 'too-soon';
   const w = writeLeaseFile(file, { ...read.lease, heartbeatAt: at, expiresAt: Math.max(read.lease.expiresAt, at + ttlMs) });

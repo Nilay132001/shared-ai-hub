@@ -186,10 +186,11 @@ const rows: FnRow[] = [
   {
     name: 'request_lease', version: 1, owner: 'M11', content: false, writes: true, surfaces: ALL,
     contentFields: [],
-    description: 'Request the write lease of a worktree for the calling session.',
-    cli: { path: ['lease', 'request'], positionals: [], flags: { ...WT, ...SESS } },
+    description: 'Request the write lease of a worktree for the calling session; --force (terminal user only) releases the current lease.',
+    cli: { path: ['lease', 'request'], positionals: [], flags: { ...WT, ...SESS, '--force': { key: 'force', kind: 'bool' } } },
     errors: ['not-found', 'unavailable'],
-    input: obj({ worktree: ABS, sessionId: SESSION_ID }),
+    // `force`: user-only force release (M11 D15 follow-up). Any agent caller → policy-denied (audited), shown as not-found.
+    input: obj({ worktree: ABS, sessionId: SESSION_ID, force: { type: 'boolean', default: false } }),
     output: out({ granted: { type: 'boolean' } }),
   },
   {
@@ -276,4 +277,4 @@ export const FORBIDDEN_SOCKET_METHODS = Object.freeze(['snapshot_pin', 'snapshot
   'install.apply', 'snapshots.snapshotUnpin', 'snapshots.unpin', 'takeover.verifyContext', 'snapshots.restore'] as const);
 /** CLI roots owned by other code paths — dispatched in main.ts by their owners: daemon (M3), history + release + policy (M5),
  *  restore + snapshot (M6), confirm (M8), install (M12). Never generated here. */
-export const RESERVED_CLI_ROOTS = Object.freeze(['daemon', 'history', 'release', 'policy', 'restore', 'snapshot', 'confirm', 'install'] as const);
+export const RESERVED_CLI_ROOTS = Object.freeze(['daemon', 'history', 'release', 'policy', 'restore', 'snapshot', 'confirm', 'install', 'worktree'] as const);

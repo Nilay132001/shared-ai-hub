@@ -48,15 +48,16 @@ export function createTakeoverComponent<E>(o: TakeoverComponentOptions<E>) {
     } });
   function poll(): number {
     stats.polls++;
-    const rows = o.db.prepare('SELECT seq, worktree, app, session_id, at FROM events WHERE seq > ? ORDER BY seq LIMIT 5000')
-      .all(cursor) as { seq: number; worktree: string | null; app: string; session_id: string; at: number }[];
+    const rows = o.db.prepare('SELECT seq, worktree, app, session_id, event, at FROM events WHERE seq > ? ORDER BY seq LIMIT 5000')
+      .all(cursor) as { seq: number; worktree: string | null; app: string; session_id: string; event: string; at: number }[];
     const touched = new Set<string>();
     const lastBySession = new Map<string, { worktree: string; app: App; sessionId: string; at: number }>();
     for (const r of rows) {
       cursor = Math.max(cursor, Number(r.seq));
       if (!r.worktree) continue;
       touched.add(r.worktree);
-      if ((APPS as readonly string[]).includes(r.app)) {
+      // M11 review C1: a SessionEnd never refreshes the holder's heartbeat (M11 releases the lease on it)
+      if ((APPS as readonly string[]).includes(r.app) && r.event !== 'SessionEnd') {
         lastBySession.set(`${r.worktree}\0${r.app}\0${r.session_id}`, { worktree: r.worktree, app: r.app as App, sessionId: r.session_id, at: r.at });
       }
     }
