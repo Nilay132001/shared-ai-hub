@@ -1,0 +1,1 @@
+{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/Users/fake/bin/notify-done","timeout":3}]}]},"version":1}

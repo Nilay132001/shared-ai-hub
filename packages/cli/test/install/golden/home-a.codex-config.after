@@ -1,0 +1,29 @@
+# user Codex config — synthetic, real-shaped
+model = "gpt-5"   # trailing comment
+approval_policy = "on-request"
+"quoted.key" = 1
+notes = """
+[not.a.header]
+# >>> aihub >>>
+"""
+
+[profiles.fast]
+model = "gpt-5-mini"
+
+[mcp_servers.other]
+command = "/Users/fake/bin/other-mcp"
+args = [
+  "--flag",
+  "[x]",
+]
+env = { LAB_FLAG = "1" }
+
+[[skills]]
+name = 'lit[eral]'
+
+# >>> aihub >>>
+# Managed by AI Hub. "aihub install uninstall" removes this block; edits inside it are reported, never merged.
+[mcp_servers.aihub]
+command = "/Users/fake/Library/Application Support/AIHub/bin/aihub-mcp"
+args = ["--client", "codex"]
+# <<< aihub <<<
