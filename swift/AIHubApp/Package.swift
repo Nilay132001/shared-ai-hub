@@ -8,9 +8,13 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .library(name: "AIHubAppCore", targets: ["AIHubAppCore"]),
+        .executable(name: "AIHubApp", targets: ["AIHubApp"]),
+        .executable(name: "aihub-app-probe", targets: ["AIHubAppProbe"]),
     ],
     targets: [
         .target(name: "AIHubAppCore"),
+        .executableTarget(name: "AIHubApp", dependencies: ["AIHubAppCore"]),
+        .executableTarget(name: "AIHubAppProbe", dependencies: ["AIHubAppCore"]),
         .testTarget(name: "AIHubAppTests", dependencies: ["AIHubAppCore"]),
     ]
 )
