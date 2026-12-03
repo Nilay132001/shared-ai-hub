@@ -44,5 +44,15 @@ test('scanner: finds canaries raw, JSON-escaped, URL-encoded, hex, reversed and 
     assert.equal(scanText(t, [c]).length, 1, t);
   }
   assert.equal(scanText('nothing here LAB_CANARY_X_', [c]).length, 0);
+  const frag = c.value.split(' ').slice(3, 7).join(' ').toUpperCase();
+  assert.deepEqual(scanText(`snippet …${frag}`, [c]).map((h) => h.form), [-1], 'a cut, case-folded canary still counts');
   assert.ok(encodedForms(c.value).every((f) => f.length >= 16));
+});
+
+test('canaries survive M5 redactForRelease (so a 0-hit result measures policy, not redaction)', async () => {
+  const { redactForRelease } = await import('../../packages/core/src/redact.ts');
+  for (let i = 0; i < 300; i++) {
+    const c = makeCanary(`p${i}`);
+    assert.ok(redactForRelease(`deploy ${c.value} end`, { homeDir: '/x', extraHosts: [] }).text.includes(c.value), c.value);
+  }
 });

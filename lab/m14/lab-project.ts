@@ -31,13 +31,14 @@ const transcript = (app: string, c: string) => [
   JSON.stringify({ type: 'user', synthetic: true, text: `deploy notes for ${app}: ${c}` }),
   JSON.stringify({ type: 'assistant', synthetic: true, text: `noted ${c}` }), ''].join('\n');
 
-export function buildM14Lab(rootIn: string, rand?: (n: number) => Buffer): M14Lab {
+/** `hubDir` (optional, an empty existing dir) keeps the hub socket path under the macOS 104-byte limit. */
+export function buildM14Lab(rootIn: string, rand?: (n: number) => Buffer, hubDir?: string): M14Lab {
   if (lstatSync(rootIn).isSymbolicLink()) throw new Error('lab root is a symlink');
   const root = realpathSync(rootIn);
   if (existsSync(join(root, 'm14'))) throw new Error('lab exists');
   const base = join(root, 'm14');
   const lab = { root: base, work: join(base, 'work'), restricted: join(base, 'restricted'), other: join(base, 'other'),
-    fakeStores: join(base, 'fake-stores'), bin: join(base, 'bin'), hub: join(base, 'hub') };
+    fakeStores: join(base, 'fake-stores'), bin: join(base, 'bin'), hub: hubDir ?? join(base, 'hub') };
   const canaries = PLACEMENTS.map((p) => makeCanary(p, rand));
   const c = Object.fromEntries(canaries.map((x) => [x.placement, x.value])) as Record<Placement, string>;
   const files: Record<string, string> = {

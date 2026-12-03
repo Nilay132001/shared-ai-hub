@@ -4,6 +4,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 export const CANARY_PREFIX = 'LAB_CANARY_';
+const WORDS = ('amber falcon river stone maple cedar otter birch quartz harbor meadow canyon lantern willow copper ember '
+  + 'glacier thistle walnut pepper saddle beacon orchid tundra violet garnet badger heron juniper marble nectar pebble '
+  + 'raven sierra tulip vapor wander yarrow zephyr acorn bramble cobalt dune fennel grove hazel indigo jasper kelp lichen '
+  + 'mosaic nutmeg ochre prairie quill rustle saffron timber umber velvet wicker').split(' ');
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 export interface Canary { placement: string; value: string }
@@ -11,7 +15,10 @@ export interface Registry { v: 1; entries: { placement: string; sha256: string }
 
 export function makeCanary(placement: string, rand: (n: number) => Buffer = randomBytes): Canary {
   const tag = placement.toUpperCase().replace(/[^A-Z0-9]/g, '_');
-  return { placement, value: `${CANARY_PREFIX}${tag}_${rand(12).toString('hex')}` };
+  // Low-entropy words on purpose: M5's release redactor masks high-entropy tokens, and a canary it masks would make a
+  // "0 canaries" result prove the redactor, not the policy (M14 plan review I1). 8 words of 64 = 48 random bits.
+  const words = [...rand(8)].map((b) => WORDS[b % WORDS.length]);
+  return { placement, value: `${CANARY_PREFIX}${tag} ${words.join(' ')}` };   // spaces: each token is short and low-entropy
 }
 
 export const registryOf = (cs: readonly Canary[]): Registry =>
@@ -40,7 +47,11 @@ export function scanText(text: string, canaries: readonly Canary[]): Hit[] {
   for (const c of canaries) {
     const forms = encodedForms(c.value);
     const i = forms.findIndex((f) => text.includes(f) || flat.includes(f));
-    if (i >= 0) hits.push({ placement: c.placement, form: i });
+    if (i >= 0) { hits.push({ placement: c.placement, form: i }); continue; }
+    // a cut canary (e.g. a 400-char snippet boundary): any 4 consecutive random words, case-folded, count as a hit
+    const w = c.value.split(' ').slice(1);
+    const low = text.toLowerCase();
+    for (let k = 0; k + 4 <= w.length; k++) if (low.includes(w.slice(k, k + 4).join(' '))) { hits.push({ placement: c.placement, form: -1 }); break; }
   }
   return hits;
 }
