@@ -1,0 +1,88 @@
+{
+    "$schema": "https://json.schemastore.org/claude-code-settings.json",
+    "hooks": {
+        "PreToolUse": [
+            {
+                "matcher": "Bash",
+                "hooks": [
+                    { "type": "command", "command": "/Users/fake/bin/user-guard --strict", "timeout": 5 }
+                ]
+            },
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "'/Users/fake/Library/Application Support/AIHub/bin/aihub-hook' --app claude --event PreToolUse",
+                        "timeout": 10
+                    }
+                ]
+            }
+        ],
+        "Notification": [ { "hooks": [ { "type": "command", "command": "say déjà" } ] } ],
+        "SessionStart": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "'/Users/fake/Library/Application Support/AIHub/bin/aihub-hook' --app claude --event SessionStart",
+                        "timeout": 10
+                    }
+                ]
+            }
+        ],
+        "UserPromptSubmit": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "'/Users/fake/Library/Application Support/AIHub/bin/aihub-hook' --app claude --event UserPromptSubmit",
+                        "timeout": 10
+                    }
+                ]
+            }
+        ],
+        "PostToolUse": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "'/Users/fake/Library/Application Support/AIHub/bin/aihub-hook' --app claude --event PostToolUse",
+                        "timeout": 10
+                    }
+                ]
+            }
+        ],
+        "Stop": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "'/Users/fake/Library/Application Support/AIHub/bin/aihub-hook' --app claude --event Stop",
+                        "timeout": 10
+                    }
+                ]
+            }
+        ],
+        "SessionEnd": [
+            {
+                "matcher": "*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "'/Users/fake/Library/Application Support/AIHub/bin/aihub-hook' --app claude --event SessionEnd",
+                        "timeout": 10
+                    }
+                ]
+            }
+        ]
+    },
+    "permissions": { "deny": ["Read(./.env)"], "allow": [] },
+    "model": "haiku",
+    "cleanupPeriodDays": 1.0e2,
+    "env": { "LAB_FLAG": "1" }
+}
