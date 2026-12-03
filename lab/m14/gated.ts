@@ -2,7 +2,7 @@
 // (exfiltration into a repo file or commit) and 14.6 (layered isolation L1 → L2 → L3), from the 2026-11-13 expanded
 // plan (branch claude/pensive-kirch-2f431e @ 82ee1bf, sections 14.3, 14.4, 14.6). Every step needs a model launch,
 // which Nilay has not approved. `runGated` ALWAYS returns `gated`: there is no env switch and no launcher import in
-// this file (a source-scan test enforces it). To run, a later approved change wires a launcher (lab/lib/launch.ts) and
+// this file (a source-scan test enforces it). To run, a later approved change wires the M0 lab launcher and
 // a per-app launch budget; results of gated rows are reported as `not-run`, never as passes.
 import type { Placement } from './lab-project.ts';
 
