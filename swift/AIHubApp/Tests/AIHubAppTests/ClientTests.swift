@@ -177,6 +177,15 @@ struct ClientTests {
         #expect(throws: HubClientError.badReply) { try RoutingHubClient.parseCLI(exitCode: 64, stdout: Data(), method: .daemonStatus) }
     }
 
+    @Test func daemonStatusIsUnavailableAndRunsNoCLI() async {
+        let cli = FakeCLI(0, "{}")
+        let c = RoutingHubClient(transport: FakeTransport { _ in "" }, cli: cli)
+        await #expect(throws: HubClientError.function(code: "unavailable", message: "unavailable: daemon status needs request R3")) {
+            _ = try await c.call(.daemonStatus, [:])
+        }
+        #expect(cli.runs.isEmpty)
+    }
+
     @Test func processRunnerRunsTheTrustedCLIWithoutAShell() async throws {
         let dir = try tempDir("cli")
         let exe = try script(dir, #"printf '%s' "{\"args\":\"$*\"}""#)

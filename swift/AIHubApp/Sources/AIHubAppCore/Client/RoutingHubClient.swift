@@ -95,6 +95,8 @@ public final class RoutingHubClient: HubClient {
             if let caller { callerBox.value = caller }
             return data
         case .cliRead:
+            // Review Minor 2: `aihub daemon status` does not exist on main (R3 is open); show it as unavailable and run nothing.
+            if method == .daemonStatus { throw .function(code: "unavailable", message: "unavailable: daemon status needs request R3") }
             guard let args = method.cliArguments else { throw .function(code: "invalid-input", message: "invalid-input") }
             let (code, out) = try await cli.run(args)
             return try Self.parseCLI(exitCode: code, stdout: out, method: method)
