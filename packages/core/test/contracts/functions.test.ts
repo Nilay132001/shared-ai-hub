@@ -103,7 +103,7 @@ test('RPC names follow m3 v4 <component>.<verb>; content rows declare content fi
   assert.equal(rpcMethodOf('takeover_task'), 'fn.takeoverTask');
   for (const n of ['snapshot_pin', 'snapshot_unpin', 'restore_preview', 'restore_apply', 'confirm_item', 'history_enable', 'release_grant'])
     assert.ok((NEVER_EXPOSED as readonly string[]).includes(n), n);
-  assert.deepEqual([...RESERVED_CLI_ROOTS].sort(), ['confirm', 'daemon', 'history', 'install', 'policy', 'release', 'restore', 'snapshot']);
+  assert.deepEqual([...RESERVED_CLI_ROOTS].sort(), ['confirm', 'daemon', 'history', 'install', 'policy', 'release', 'restore', 'snapshot', 'worktree']);
   assert.equal(exitCodeFor('bad-reply'), 70);
   assert.equal(exitCodeFor('unauthenticated'), 70);
 });
