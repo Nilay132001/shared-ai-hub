@@ -4,7 +4,8 @@
 // - PreToolUse / PostToolUse of an edit tool (M6 `EDIT_TOOLS`) that the hook did NOT deny → onEdit (acquire-on-edit,
 //   review M11-I1; the holder's own edit refreshes its heartbeat, at most once a minute);
 // - SessionEnd → release (writes an expired lease; the file stays).
-// Heartbeats for every other event of the holder stay with M9's takeover component (`refreshHeartbeat`).
+// Heartbeats for every other event of the holder stay with M9's takeover component (`refreshHeartbeat`); each poll
+// also runs `leases.keepAlive()` so a live holder (no SessionEnd, not interrupted) keeps its lease with no events.
 // Every hand-over grant (via holder-ended / holder-interrupted / idle / expired / invalid-replaced) is logged (review M2).
 // No socket methods. OPT-IN: `hubComponents({ worktree })`; aihubd's main.ts does not pass it (switching the lease on
 // for real agents is a Nilay gate). Cursor: its events are BLOCKED (no spool lines in M2), so Cursor sessions never
@@ -54,6 +55,7 @@ export function createWorktreeComponent(o: { db: DatabaseSync; live: LiveWorktre
         }
       } else stats.refused++;
     }
+    o.live.leases.keepAlive();               // coordinator ruling: a live holder's lease never lapses (no events needed)
     return rows.length;
   }
   return {

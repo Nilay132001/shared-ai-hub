@@ -51,8 +51,12 @@ export class LeaseService {
   acquire(w: string, worktree: string, s: SessionRef, _why: 'session-start' | 'request_lease' | 'edit'): LeaseResult {
     const cur = this.read(w);
     const st = cur.kind === 'ok' ? this.d.holderState({ app: cur.lease.app, sessionId: cur.lease.sessionId }) : null;
+    // Coordinator ruling (impl-review I1): a holder that is alive (M9.2 `active` or `idle`, i.e. no SessionEnd and no
+    // interruption evidence) is never displaced, even when its lease file is idle or past TTL. Only positive evidence
+    // the holder is gone (`ended`, `interrupted`) lets the lease move.
+    const lifecycle = st?.lifecycle === 'idle' ? 'active' : st?.lifecycle ?? null;
     const r = transferLeaseForTakeover({ file: this.file(w), worktree, worktreeId: w, to: s, now: this.d.now(),
-      idleMs: this.d.idleMs, ttlMs: this.ttl(), holderLifecycle: st?.lifecycle ?? null, holderInterrupt: st?.interrupt ?? null });
+      idleMs: this.d.idleMs, ttlMs: this.ttl(), holderLifecycle: lifecycle, holderInterrupt: st?.interrupt ?? null });
     if (r.granted) { this.afterWrite(w); return r; }
     if (r.reason === 'held-by-active') {
       const native = this.d.suggest(w, s.app);
@@ -88,6 +92,32 @@ export class LeaseService {
     if (r.kind !== 'ok' || r.lease.app !== s.app || r.lease.sessionId !== s.sessionId) return;
     const now = this.d.now();
     if (writeLeaseFile(this.file(w), { ...r.lease, heartbeatAt: now, expiresAt: now }).ok) this.afterWrite(w);
+  }
+
+  private lastKeepAlive = -Infinity;
+
+  /** Coordinator ruling (impl-review I1): keeps the lease FILE fresh (heartbeat + TTL) for every holder that is still
+   *  alive (M9.2 `active`/`idle`) even with no hook events, so the M2 hook's file-clock verdict stays `held`. Released
+   *  leases (`expiresAt <= heartbeatAt`) and holders that ended or were interrupted are left to lapse. Runs at most
+   *  every `everyMs`; each lease is refreshed at most once a minute (`refreshHeartbeat`). Returns refreshed ids. */
+  keepAlive(everyMs = 30_000): string[] {
+    const now = this.d.now();
+    if (now - this.lastKeepAlive < everyMs) return [];
+    this.lastKeepAlive = now;
+    let names: string[];
+    try { names = readdirSync(hubPaths(this.d.hubHome).leases); } catch { return []; }
+    const out: string[] = [];
+    for (const n of names) {
+      if (!/^[0-9a-f]{64}\.json$/.test(n)) continue;
+      const w = n.slice(0, 64);
+      const r = this.read(w);
+      if (r.kind !== 'ok' || r.lease.expiresAt <= r.lease.heartbeatAt) continue;
+      const s = { app: r.lease.app, sessionId: r.lease.sessionId };
+      const st = this.d.holderState(s);
+      if (st === null || (st.lifecycle !== 'active' && st.lifecycle !== 'idle')) continue;
+      if (this.heartbeat(w, s, now) === 'refreshed') out.push(w);
+    }
+    return out;
   }
 
   /** Worktree ids whose lease is expired at `now` (interfaces §8 `expire`); writes nothing. */

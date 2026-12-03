@@ -79,11 +79,11 @@ test('M11-I1 acquire-on-edit: after the holder ends, the first editor takes the 
   assert.equal(dd.granted, false);
   assert.equal(hookVerdict(s, D, at() + 60_000), 'held');
   for (let k = 1; k <= 3; k++) { tick(60_000); assert.ok(s.onEdit(W, WT, B).granted, `B keeps it at t+${k}m`); assert.equal(hookVerdict(s, D, at()), 'held'); }
-  // an idle holder (M9.2 `idle`, heartbeat idle) hands over on the next editor's edit
+  // coordinator ruling: an idle holder (M9.2 `idle`: alive, no SessionEnd) keeps the lease even with an idle heartbeat
   const x = service({}, { 'claude:s-1': 'idle' });
   x.s.acquire(W, WT, A, 'session-start'); x.tick(IDLE);
   const g = x.s.onEdit(W, WT, B);
-  assert.ok(g.granted && g.via === 'idle');
+  assert.ok(!g.granted && g.reason === 'held-by-active');
 });
 
 test('M9 v4 transfer rules through M11: lifecycle wins over the lease clock; an active holder never hands over', () => {
@@ -95,7 +95,8 @@ test('M9 v4 transfer rules through M11: lifecycle wins over the lease clock; an 
   };
   assert.equal(via('active', IDLE), 'held-by-active', 'active + idle heartbeat → refused');
   assert.equal(via('active', 3_600_000), 'held-by-active', 'active + expired lease → refused');
-  assert.equal(via('idle', IDLE), 'idle');
+  assert.equal(via('idle', IDLE), 'held-by-active', 'coordinator ruling: idle = alive → never displaced');
+  assert.equal(via('idle', 3_600_000), 'held-by-active', 'coordinator ruling: idle holder, lease past TTL → refused');
   assert.equal(via('idle', 1000), 'held-by-active', 'idle lifecycle but fresh heartbeat → M2 says held');
   assert.equal(via('ended', 1000), 'holder-ended');
   assert.equal(via({ lifecycle: 'interrupted', interrupt: 'claude-session-end-without-stop' }, 1000), 'holder-interrupted');

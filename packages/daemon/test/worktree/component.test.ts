@@ -104,3 +104,52 @@ test('review C1: M9 takeover + M11 worktree components on one batch, both orders
     m9.stop(); m11.stop();
   }
 });
+
+test('coordinator ruling: idle-but-live holder, > 1 h with no edits and no hook events → lease stays held; a second agent is denied', () => {
+  const repo = labRepo(tempLab());
+  const W = worktreeId(repo);
+  const paths = daemonPaths(mkdtempSync(join(tmpdir(), 'm11c-')));
+  const db = openDb(paths.dbFile);
+  let now = NOW;
+  const live = liveWorktree({ db, paths, now: () => now });
+  const c = createWorktreeComponent({ db, live });
+  const file = () => JSON.parse(readFileSync(live.leases.file(W), 'utf8')) as { app: string; sessionId: string; heartbeatAt: number; expiresAt: number };
+  session(db, 'claude', 's-1', W, repo); session(db, 'codex', 'c-1', W, repo);
+  event(db, now, 'claude', 's-1', 'SessionStart', W);
+  c.poll();
+  assert.equal(file().app, 'claude');
+  for (let i = 0; i < 15; i++) { now += 5 * 60_000; c.poll(); }   // 75 min, no events at all (the poll timer still runs)
+  const l = file();
+  assert.ok(now < l.expiresAt, `lease not past TTL (expiresAt ${l.expiresAt - now} ms from now)`);
+  // the M2 hook's file-clock verdict for another agent is still `held` (not idle, not expired)
+  assert.ok(now - l.heartbeatAt < live.idleMs(), 'heartbeat kept fresh for the live holder');
+  // the daemon also denies a second agent's edit
+  event(db, now, 'codex', 'c-1', 'PreToolUse', W, 'apply_patch');
+  c.poll();
+  assert.deepEqual([file().app, file().sessionId], ['claude', 's-1']);
+  assert.equal(c.status().refused, 1);
+  // positive evidence the holder is gone (SessionEnd) → released, never revived, next edit takes it
+  now += 1000;
+  event(db, now, 'claude', 's-1', 'SessionEnd', W);
+  c.poll();
+  now += 5 * 60_000; c.poll();
+  assert.ok(file().expiresAt <= now, 'released lease is not kept alive');
+  event(db, now, 'codex', 'c-1', 'PreToolUse', W, 'apply_patch');
+  c.poll();
+  assert.equal(file().app, 'codex');
+});
+
+test('coordinator ruling: an idle holder (alive, no SessionEnd) is not displaced by acquire even with the lease past TTL', () => {
+  const repo = labRepo(tempLab());
+  const W = worktreeId(repo);
+  const paths = daemonPaths(mkdtempSync(join(tmpdir(), 'm11c-')));
+  const db = openDb(paths.dbFile);
+  let now = NOW;
+  const live = liveWorktree({ db, paths, now: () => now });
+  session(db, 'claude', 's-1', W, repo);
+  event(db, now, 'claude', 's-1', 'SessionStart', W);
+  assert.ok(live.leases.acquire(W, repo, { app: 'claude', sessionId: 's-1' }, 'session-start').granted);
+  now += 2 * 3_600_000;                                            // no keepalive ran: file is past TTL
+  const r = live.leases.acquire(W, repo, { app: 'codex', sessionId: 'c-1' }, 'edit');
+  assert.equal(!r.granted && r.reason, 'held-by-active');
+});
