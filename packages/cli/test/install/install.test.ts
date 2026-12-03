@@ -2,7 +2,7 @@
 // No test uses the real home: every Ctx names a temp home, and the guard is tested with a temp "real home".
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, linkSync, renameSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { join, relative } from 'node:path';
@@ -285,4 +285,20 @@ test('fix round 1: a corrupted current config does not block the restore preview
   assert.ok(p.laterChanges.some((l) => l.includes('unparseable')), p.laterChanges.join());
   restoreFromBackup(c, { discardLaterChanges: true, token: pv.token });
   assert.equal(text(c, 'claude-settings'), original);
+});
+
+test('M12R-I2: a hard-linked target (nlink > 1) is refused for reads, plan and apply; the other file is never copied', () => {
+  const c = lab();
+  const outside = join(mkdtempSync(join(tmpdir(), 'aihub-other-')), 'settings.json');   // stands in for another home's file
+  writeFileSync(outside, '{"other": true}\n');
+  const target = targetPath(c.home, 'claude-settings');
+  renameSync(target, `${target}.unused`);             // moved aside, never deleted
+  linkSync(outside, target);                          // the fake home's file is now a hard link to the outside file
+  assert.equal(statSync(target).nlink, 2);
+  const d = dryRun(c, HOOK, MCP);
+  assert.equal(d.ok, false);
+  assert.ok(d.refusals.some((r) => /hard link/.test(r)), d.refusals.join('; '));
+  assert.throws(() => apply(c, HOOK, MCP, 'x'), InstallRefused);
+  assert.equal(readFileSync(outside, 'utf8'), '{"other": true}\n');
+  assert.ok(!existsSync(installPaths(c.hubHome).manifest));
 });

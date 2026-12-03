@@ -102,6 +102,7 @@ function assertNoLinks(home: string, path: string): 'missing' | 'file' {
     if (st.isSymbolicLink()) throw new InstallRefused(`symbolic link refused: ${cur}`);
     const last = k === parts.length - 1;
     if (last ? !st.isFile() : !st.isDirectory()) throw new InstallRefused(`not a ${last ? 'regular file' : 'directory'}: ${cur}`);
+    if (last && st.nlink !== 1) throw new InstallRefused(`hard link refused (nlink ${st.nlink}): ${cur}`);   // M12R-I2
   }
   return 'file';
 }
@@ -114,6 +115,7 @@ function readBytes(path: string): { bytes: Buffer; text: string; mode: number } 
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) throw new InstallRefused(`not a regular file: ${path}`);
+    if (st.nlink !== 1) throw new InstallRefused(`hard link refused (nlink ${st.nlink}): ${path}`);   // M12R-I2
     if (st.size > MAX_BYTES) throw new InstallRefused(`${path} is larger than 1 MiB`);
     const buf = Buffer.alloc(st.size);
     let off = 0;
