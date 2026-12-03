@@ -22,7 +22,7 @@ export const SEVEN_DAYS_MS = 7 * 24 * 3600 * 1000;
 export interface SoakOptions { durationMs: number; seed: number; eventsPerSec: number; killEveryMs: number; changeEveryMs: number; sampleEveryMs: number }
 export interface SoakVerdict {
   pass: boolean; events: number; lostEvents: number; integrityErrors: number; kills: number; restarts: number; tornLines: number;
-  quarantined: number; rssKb: number[]; rssGrowthPct: number | null; fileChanges: number; reasons: string[];
+  quarantined: number; rssKb: number[]; rssGrowthPct: number | null; fileChanges: number; reasons: string[]; unexpectedExits?: number;
 }
 
 /** mulberry32: deterministic PRNG (seeded). */
@@ -62,10 +62,13 @@ export async function runSoak(o: SoakOptions): Promise<SoakVerdict & { home: str
   const ids = new Set<string>();
   let child: ChildProcess | null = null;
   let exited: Promise<void> = Promise.resolve();
+  let killPending = false, unexpectedExits = 0, life = 0;
+  const lifeRss: number[][] = [];          // review I4: RSS per daemon lifetime (a restart resets memory)
   const start = () => {
+    lifeRss[life++] = [];
     const c = spawn(process.execPath, [...DAEMON_NODE_FLAGS, MAIN], { env: { ...process.env, AIHUB_HOME: home, HOME: fakeHome }, stdio: 'ignore' });
     child = c;
-    exited = new Promise((r) => c.on('exit', () => r()));
+    exited = new Promise((r) => c.on('exit', () => { if (!killPending) unexpectedExits++; r(); }));
   };
   const ping = async (ms: number) => { const until = Date.now() + ms; for (;;) { try { await rpcCall(p.socket, 'ping', {}, 500); return true; } catch { if (Date.now() > until) return false; await sleep(50); } } };
   start();
@@ -88,10 +91,12 @@ export async function runSoak(o: SoakOptions): Promise<SoakVerdict & { home: str
       if (rand() < 0.1) renameSync(f, join(work, `r${fileChanges}.txt`));
       fileChanges++; nextChange = now + o.changeEveryMs;
     }
-    if (now >= nextSample && child) { const r = rssOf((child as ChildProcess).pid!); if (r) rssKb.push(r); nextSample = now + o.sampleEveryMs; }
+    if (now >= nextSample && child) { const r = rssOf((child as ChildProcess).pid!); if (r) { rssKb.push(r); lifeRss[life - 1].push(r); } nextSample = now + o.sampleEveryMs; }
     if (now >= nextKill && child) {
+      killPending = true;
       (child as ChildProcess).kill(killSignal(kills++));
       await exited;
+      killPending = false;
       await sleep(200);                      // launchd-like throttle (shortened for the short run)
       start(); restarts++;
       if (!(await ping(20_000))) reasons.push(`no restart after kill ${kills}`);
@@ -108,18 +113,21 @@ export async function runSoak(o: SoakOptions): Promise<SoakVerdict & { home: str
   while ([...ids].some((i) => !have.has(i)) && Date.now() < until) { await sleep(250); have = dbIds(); }
   let quarantined = 0;   // durable count (the status counter restarts with each daemon process)
   try { const db = new DatabaseSync(p.dbFile, { readOnly: true }); try { quarantined = (db.prepare('SELECT count(*) AS n FROM quarantine').get() as { n: number }).n; } finally { db.close(); } } catch { reasons.push('quarantine read failed'); }
+  killPending = true;
   (child as ChildProcess | null)?.kill('SIGTERM');
   await exited;
+  if (unexpectedExits > 0) reasons.push(`${unexpectedExits} unexpected daemon exits`);   // review I3
   const lostEvents = [...ids].filter((i) => !have.has(i)).length;
   let integrityErrors = 0;
   try { const db = new DatabaseSync(p.dbFile, { readOnly: true }); try { const r = db.prepare('PRAGMA integrity_check').all() as { integrity_check: string }[]; integrityErrors = r.filter((x) => x.integrity_check !== 'ok').length; } finally { db.close(); } } catch { integrityErrors = 1; }
-  // RSS growth on warm samples: median of the last third vs median of the second third (the first third is warm-up)
-  const med = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
-  const third = Math.floor(rssKb.length / 3);
-  const rssGrowthPct = third >= 1 ? Math.round(((med(rssKb.slice(2 * third)) - med(rssKb.slice(third, 2 * third))) / med(rssKb.slice(third, 2 * third))) * 1000) / 10 : null;
+  // RSS growth within each lifetime (review I4): median of the last third vs the second third (first third = warm-up);
+  // the verdict is the worst lifetime with at least 6 samples. null when no lifetime is long enough.
+  const med = (a: number[]) => { const x = [...a].sort((p1, p2) => p1 - p2); return x[Math.floor(x.length / 2)]; };
+  const growth = lifeRss.filter((l) => l.length >= 6).map((l) => { const t = Math.floor(l.length / 3); const base = med(l.slice(t, 2 * t)); return Math.round(((med(l.slice(2 * t)) - base) / base) * 1000) / 10; });
+  const rssGrowthPct = growth.length ? Math.max(...growth) : null;
   if (lostEvents > 0) reasons.push(`${lostEvents} lost events`);
   if (integrityErrors > 0) reasons.push('integrity errors');
-  return { home, pass: reasons.length === 0, events: ids.size, lostEvents, integrityErrors, kills, restarts, tornLines, quarantined, rssKb, rssGrowthPct, fileChanges, reasons };
+  return { home, pass: reasons.length === 0, events: ids.size, lostEvents, integrityErrors, kills, restarts, tornLines, quarantined, rssKb, rssGrowthPct, fileChanges, reasons, unexpectedExits };
 }
 
 /** Acceptance of a full soak (master plan M15): 7 days, 0 lost, 0 integrity errors, RSS growth < 20 %. */

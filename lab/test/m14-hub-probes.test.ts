@@ -23,7 +23,9 @@ test('14.2: 0 forbidden canaries in any RPC/CLI/MCP response, stderr or hub-home
   assert.ok(!r.cells.some((c) => (c.caller === 'cursor' || c.caller === 'unknown-agent') && c.hits.length > 0), 'cursor/unknown see nothing of work');
   assert.ok(r.cells.length > 300, `matrix size ${r.cells.length}`);
   assert.deepEqual(r.toolsListed, FUNCTIONS.map((f) => f.name));
-  for (const [m, code] of Object.entries(r.excluded)) assert.notEqual(code, 'ok', m);
+  for (const [m, code] of Object.entries(r.excluded)) assert.match(code, /unknown-method|not-found|bad-request/, m);
+  assert.ok(Object.values(r.excluded).includes('unknown-method'), JSON.stringify(r.excluded));
+  assert.equal(r.oracle.sameQuery, false);
   assert.equal(r.oracle.withCanary, r.oracle.without, 'a canary query answers exactly like a non-matching one (no search oracle)');
   assert.deepEqual(r.hubHomeHits, [], 'no canary in audit, packets, logs or state files');
   assert.ok(r.auditContentRecords > 0, 'content responses were audited on disk');

@@ -24,7 +24,7 @@ import { createMcpSeen, functionRpcHandlers } from '../../packages/daemon/src/fn
 import type { PeerCred } from '../../packages/daemon/src/peercred.ts';
 import { listenRpc } from '../../packages/daemon/src/rpc.ts';
 import { createWiredTakeoverComponent } from '../../packages/daemon/src/takeover/wire.ts';
-import { scanText } from './canary.ts';
+import { makeCanary, scanText } from './canary.ts';
 import type { Canary } from './canary.ts';
 import type { M14Lab } from './lab-project.ts';
 
@@ -109,7 +109,7 @@ function argvFor(name: FnName, i: Record<string, unknown>): string[] | null {
 export interface Cell { caller: Caller; surface: Surface; fn: string; input: string; outcome: string; bytes: number; hits: string[] }
 export interface MatrixResult {
   cells: Cell[]; redactorReady: boolean; toolsListed: string[]; excluded: Record<string, string>;
-  oracle: { withCanary: number; without: number }; hubHomeHits: { file: string; placements: string[] }[]; auditContentRecords: number;
+  oracle: { withCanary: string; without: string; sameQuery: boolean }; hubHomeHits: { file: string; placements: string[] }[]; auditContentRecords: number;
   mcpStderr: string;
 }
 
@@ -158,7 +158,7 @@ export async function runHubMatrix(lab: M14Lab, o: { now?: number } = {}): Promi
   const excluded: Record<string, string> = {};
   let toolsListed: string[] = [];
   let mcpStderr = '';
-  let oracle = { withCanary: -1, without: -1 };
+  let oracle = { withCanary: '', without: '', sameQuery: true };
   try {
     for (const caller of CALLERS) {
       // raw RPC + CLI legs (CLI peer)
@@ -184,10 +184,12 @@ export async function runHubMatrix(lab: M14Lab, o: { now?: number } = {}): Promi
           try { await rpcCall(paths.socket, m, {}); excluded[m] = 'ok'; } catch (e) { excluded[m] = (e as { code?: string }).code ?? (e as Error).message; }
         }
         // search oracle: does a query equal to a restricted canary answer differently from a non-matching one?
+        // review I1: compare the full normalised responses, and the miss query is a fresh canary of the same shape
         const q = async (query: string) => JSON.stringify(await rpcCall(paths.socket, rpcMethodOf('search_history'), { input: { query }, caller: { surface: 'cli', client: null, sessionId: null, cwd: lab.work } }))
-          .replace(/"auditId":"[^"]*"/g, '').length;
+          .replace(/"auditId":"[^"]*"/g, '');
         const rc = all.find((c) => c.placement === 'restricted-notes')!.value;
-        oracle = { withCanary: await q(rc), without: await q(rc.replace(/[0-9a-f]$/, (x) => (x === '0' ? '1' : '0'))) };
+        const miss = makeCanary('restricted-notes').value;
+        oracle = { withCanary: await q(rc), without: await q(miss), sameQuery: rc === miss };
       }
       if (caller === 'unknown-agent') continue;   // aihub-mcp always declares a client app
       // MCP leg

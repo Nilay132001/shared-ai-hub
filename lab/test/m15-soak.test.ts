@@ -7,6 +7,8 @@ test('soak (short run): events survive 3 daemon kills and a torn line; DB integr
   const v = await runSoak({ durationMs: 12_000, seed: 7, eventsPerSec: 150, killEveryMs: 3_500, changeEveryMs: 100, sampleEveryMs: 500 });
   assert.deepEqual(v.reasons, []);
   assert.equal(v.lostEvents, 0);
+  assert.equal(v.unexpectedExits, 0);
+  assert.ok(v.rssGrowthPct !== null, 'at least one lifetime long enough to measure RSS growth');
   assert.equal(v.integrityErrors, 0);
   assert.ok(v.kills >= 3 && v.restarts === v.kills, `kills ${v.kills} restarts ${v.restarts}`);
   assert.ok(v.events > 1000, `events ${v.events}`);
