@@ -108,6 +108,9 @@ export function refreshHeartbeat(file: string, worktreeId: string, who: { app: A
   now: number, ttlMs: number, minIntervalMs = 60_000): 'refreshed' | 'not-holder' | 'too-soon' | 'io-error' {
   const read = readLeaseFile(file, worktreeId);
   if (read.kind !== 'ok' || read.lease.app !== who.app || read.lease.sessionId !== who.sessionId) return 'not-holder';
+  // M11 review C1: an expired or released lease (`now >= expiresAt`) is never revived by a heartbeat; the session must
+  // acquire it again (transfer rules), so a late event of an ended holder cannot block the next agent.
+  if (now >= read.lease.expiresAt) return 'not-holder';
   const at = Math.min(eventAt, now);
   if (at - read.lease.heartbeatAt < minIntervalMs) return 'too-soon';
   const w = writeLeaseFile(file, { ...read.lease, heartbeatAt: at, expiresAt: Math.max(read.lease.expiresAt, at + ttlMs) });
