@@ -94,3 +94,19 @@ test('review I2: discovery runs inside the worktree_status budget (deadline star
   const st = worktreeStatus(repo, { leases, tasks: { activeTask: () => null }, now: NOW, idleMs: IDLE, baseRef: 'main', lifecycle: () => null, until: 0, clock: c2, list: [] });
   assert.deepEqual(st.worktrees, []);
 });
+
+test('coordinator ruling I2: a slow `git worktree list` uses up the 3 s budget and the call stops there (time-scaled clock)', () => {
+  const lab = tempLab();
+  const repo = labRepo(lab);
+  createLabWorktree({ labRoot: lab, repo, name: 'a' });
+  const leases = new LeaseService({ hubHome: mkdtempSync(join(tmpdir(), 'aihub-hub-')), idleMs: IDLE, now: () => NOW, holderState: () => null, suggest: () => null });
+  // 1 real ms = 1 simulated s: every git process (config gate, then `worktree list`) takes several real ms, i.e. far
+  // more than 3 simulated s, so `git worktree list` itself is "slow". The budget started before listing, so the call
+  // fails bounded right after it instead of scanning; the default budget (3 s) is what applies.
+  const start = performance.now();
+  const clock = () => (performance.now() - start) * 1000;
+  let reads = 0;
+  const counted = () => { reads++; return clock(); };
+  assert.throws(() => worktreeStatus(repo, { leases, tasks: { activeTask: () => null }, now: NOW, idleMs: IDLE, baseRef: 'main', lifecycle: () => null, clock: counted }), /time budget spent/);
+  assert.ok(reads <= 3, `stopped during discovery (${reads} clock reads: deadline, gate cap, list cap), no change scan ran`);
+});
