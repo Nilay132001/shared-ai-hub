@@ -63,3 +63,18 @@ test('review I2: the change scan has a time budget; a spent budget gives conserv
   const st = worktreeStatus(repo, { leases, tasks: { activeTask: () => null }, now: NOW, idleMs: IDLE, baseRef: 'main', lifecycle: () => null, budgetMs: 0 });
   assert.deepEqual(st.worktrees.map((w) => [w.branch, w.dirty, w.overlaps]), [['main', true, []], ['aihub/a', true, []]]);
 });
+
+test('review fix: the budget caps wall time per git process (config gate and command), measured with the injected clock', () => {
+  const lab = tempLab();
+  const repo = labRepo(lab);
+  createLabWorktree({ labRoot: lab, repo, name: 'a' });
+  const leases = new LeaseService({ hubHome: mkdtempSync(join(tmpdir(), 'aihub-hub-')), idleMs: IDLE, now: () => NOW, holderState: () => null, suggest: () => null });
+  // every clock read advances 400 ms: a 1000 ms budget is spent after a few git processes, so later calls are refused
+  // before spawning and the worktree gets the conservative row instead of running unbounded git calls.
+  let t = 0;
+  const clock = () => (t += 400);
+  const st = worktreeStatus(repo, { leases, tasks: { activeTask: () => null }, now: NOW, idleMs: IDLE, baseRef: 'main', lifecycle: () => null, budgetMs: 1000, clock });
+  assert.equal(st.worktrees.length, 2);
+  assert.equal(st.worktrees[0].dirty, true, 'main is clean, but the budget ran out mid-scan (after the config gate) so it is conservative');
+  assert.ok(t < 400 * 40, 'clock reads stay bounded (no git call chain ran past the spent budget)');
+});

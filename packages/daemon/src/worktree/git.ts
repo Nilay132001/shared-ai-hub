@@ -34,8 +34,8 @@ function raw(cwd: string, args: string[], opts: { timeoutMs?: number; maxBytes?:
 }
 
 /** The vendored SafeGit gate. Listed WITHOUT the -c safety flags (those are command-scope keys the gate would flag). */
-export function checkRepoConfig(cwd: string): void {
-  const out = raw(cwd, ['config', '--list', '--null', '--show-scope', '--no-includes'], { maxBytes: 1 << 20 }).toString('utf8');
+export function checkRepoConfig(cwd: string, timeoutMs?: number): void {
+  const out = raw(cwd, ['config', '--list', '--null', '--show-scope', '--no-includes'], { maxBytes: 1 << 20, timeoutMs }).toString('utf8');
   const entries = parseConfigList(out);
   const bad = programKeys(entries);
   if (bad.length > 0) throw new GitRefused(`its git config can run programs (${describeKeys(bad)})`);
@@ -43,7 +43,17 @@ export function checkRepoConfig(cwd: string): void {
   if (shape.length > 0) throw new GitRefused(`its git config moves the work tree (${describeKeys(shape)})`);
 }
 
-export function git(cwd: string, args: string[], opts: { timeoutMs?: number; maxBytes?: number } = {}): Buffer {
-  checkRepoConfig(cwd);
-  return raw(cwd, [...SAFE_GIT_FLAGS, ...args], opts);
+/** `until` (+ `clock`) is a wall-clock deadline: each of the two git processes (config gate, command) gets a timeout capped
+ *  by what is left, and a spent deadline fails with GitFailed before spawning (0 would mean "no timeout" to execFileSync). */
+export interface GitOpts { timeoutMs?: number; maxBytes?: number; until?: number; clock?: () => number }
+
+export function git(cwd: string, args: string[], opts: GitOpts = {}): Buffer {
+  const cap = (): number | undefined => {
+    if (opts.until === undefined) return opts.timeoutMs;
+    const left = opts.until - (opts.clock ?? Date.now)();
+    if (left <= 0) throw new GitFailed(args, null, 'time budget spent');
+    return Math.min(opts.timeoutMs ?? 10_000, Math.ceil(left));
+  };
+  checkRepoConfig(cwd, cap());
+  return raw(cwd, [...SAFE_GIT_FLAGS, ...args], { maxBytes: opts.maxBytes, timeoutMs: cap() });
 }

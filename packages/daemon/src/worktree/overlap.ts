@@ -1,7 +1,7 @@
 // packages/daemon/src/worktree/overlap.ts — 11.3 overlap warnings: a worktree-relative path changed in two or more
 // worktrees of the same repository (uncommitted, untracked, or committed since the merge base with the base ref).
 // Detection only (spec §11: conflict prevention is best effort); nothing is blocked.
-import { git } from './git.ts';
+import { git, type GitOpts } from './git.ts';
 
 export type ChangeKind = 'uncommitted' | 'committed';
 export interface WorktreeChanges { worktreeId: string; paths: Map<string, ChangeKind> }
@@ -21,9 +21,9 @@ export function parseStatusZ(out: string): string[] {
   return paths;
 }
 
-export function changesOf(worktreePath: string, worktreeId: string, baseRef: string, timeoutMs = 10_000): WorktreeChanges {
+export function changesOf(worktreePath: string, worktreeId: string, baseRef: string, timeoutMs = 10_000, bound: Pick<GitOpts, 'until' | 'clock'> = {}): WorktreeChanges {
   const paths = new Map<string, ChangeKind>();
-  const o = { timeoutMs };
+  const o: GitOpts = { timeoutMs, ...bound };   // `bound` re-derives the remaining time before every git process
   let base: string | null = null;
   try { base = git(worktreePath, ['merge-base', 'HEAD', baseRef], o).toString('utf8').trim(); } catch { base = null; }
   if (base) {

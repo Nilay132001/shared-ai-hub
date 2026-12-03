@@ -38,7 +38,7 @@ export function worktreeStatus(repo: string, d: {
   for (const w of ws) {
     const left = until - clock();
     if (left <= 0) { changes.set(w.worktreeId!, null); continue; }            // budget spent → conservative row
-    try { changes.set(w.worktreeId!, changesOf(w.path, w.worktreeId!, d.baseRef, Math.min(10_000, left))); } catch { changes.set(w.worktreeId!, null); }
+    try { changes.set(w.worktreeId!, changesOf(w.path, w.worktreeId!, d.baseRef, Math.min(10_000, left), { until, clock })); } catch { changes.set(w.worktreeId!, null); }
   }
   const overlaps = findOverlaps([...changes.values()].filter((c): c is WorktreeChanges => c !== null));
   const rows = ws.map((w): WorktreeRowV1 => {
