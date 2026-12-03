@@ -16,6 +16,7 @@ if [ "${1:-}" = "--node-only" ]; then exit 0; fi
 echo "== swift tests"
 swift test --package-path swift
 swift test --package-path swift-approvals
+swift test --package-path swift/AIHubApp
 
 echo "== typecheck"
 if [ ! -x node_modules/.bin/tsc ]; then
