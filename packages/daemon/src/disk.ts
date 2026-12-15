@@ -76,7 +76,7 @@ export function resolveThresholds(configFile: string, envValue: string | undefin
   let cfg: Record<string, unknown>;
   try { cfg = JSON.parse(text) as Record<string, unknown>; } catch { throw new Error(`${configFile}: not valid JSON`); }
   if (cfg === null || typeof cfg !== 'object' || cfg.v !== 1) throw new Error(`${configFile}: must be an object with "v": 1`);
-  for (const k of Object.keys(cfg)) if (k !== 'v' && k !== 'diskThresholds') throw new Error(`${configFile}: unknown key ${k}`);
+  for (const k of Object.keys(cfg)) if (k !== 'v' && k !== 'diskThresholds' && k !== 'components') throw new Error(`${configFile}: unknown key ${k}`);
   if (cfg.diskThresholds === undefined) return { thresholds: { ...DEFAULT_THRESHOLDS }, source: 'default' };
   return { thresholds: thresholdsFrom(cfg.diskThresholds, `${configFile}: diskThresholds`), source: 'config' };
 }
@@ -148,4 +148,24 @@ export function createDiskMonitor(o: DiskMonitorOptions): DiskMonitor {
       return { mode, since, enospc, quotaPct, freeBytes: last?.freeBytes ?? null, totalBytes: last?.totalBytes ?? null, thresholds: th };
     },
   };
+}
+
+/** Opt-in components from config/daemon.json `components` (["takeover"] or ["takeover","worktree"]). Missing file or key
+ *  → none. Unknown names, duplicates, or worktree without takeover (it needs takeover's lease heartbeats) → error. */
+export type OptInComponent = 'takeover' | 'worktree';
+export function resolveComponents(configFile: string): OptInComponent[] {
+  let text: string;
+  try { text = readFileSync(configFile, 'utf8'); } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw e;
+  }
+  let cfg: Record<string, unknown>;
+  try { cfg = JSON.parse(text) as Record<string, unknown>; } catch { throw new Error(`${configFile}: not valid JSON`); }
+  const c = cfg?.components;
+  if (c === undefined) return [];
+  if (!Array.isArray(c) || !c.every((x) => x === 'takeover' || x === 'worktree') || new Set(c).size !== c.length) {
+    throw new Error(`${configFile}: components must be a list of "takeover" and "worktree"`);
+  }
+  if (c.includes('worktree') && !c.includes('takeover')) throw new Error(`${configFile}: components: "worktree" needs "takeover"`);
+  return c as OptInComponent[];
 }

@@ -14,8 +14,8 @@ import { hubHome } from '../../core/src/paths.ts';
 import { IdentityUnavailableError, startDaemon } from './daemon.ts';
 import { DAEMON_NODE_FLAGS, loadPeerReader } from './peercred.ts';
 import { daemonPaths } from './daemon-paths.ts';
-import { resolveThresholds } from './disk.ts';
-import type { DiskThresholds } from './disk.ts';
+import { resolveComponents, resolveThresholds } from './disk.ts';
+import type { DiskThresholds, OptInComponent } from './disk.ts';
 import { AlreadyRunningError } from './lock.ts';
 import { CrashLoopError, installCrashHandler, UncountedStartError } from './restart-guard.ts';
 import { hubComponents } from './services.ts';
@@ -27,10 +27,12 @@ const reset = process.argv.includes('--reset-restart-guard');
 
 let home: string;
 let thresholds: DiskThresholds;
+let optIn: OptInComponent[];
 try {
   home = hubHome();
   const paths = daemonPaths(home);
   thresholds = resolveThresholds(paths.configFile, process.env.AIHUB_DISK_THRESHOLDS).thresholds;
+  optIn = resolveComponents(paths.configFile);   // config/daemon.json `components`; default none
 } catch (e) {
   process.stderr.write(`aihubd: configuration error: ${(e as Error).message}\n`);
   process.exit(underLaunchd ? 0 : 1);
@@ -45,7 +47,8 @@ if (!peerReader) {
 try {
   const d = await startDaemon({
     home, resetRestartGuard: reset, peerReader, requirePeerIdentity: true, onRegistered: assertHandlerSet,
-    components: hubComponents({ thresholds }),
+    components: hubComponents({ thresholds,
+      takeover: optIn.includes('takeover') ? {} : undefined, worktree: optIn.includes('worktree') ? {} : undefined }),
   });
   const shutdown = () => { void d.stop().then(() => process.exit(0)); };
   process.on('SIGTERM', shutdown);
