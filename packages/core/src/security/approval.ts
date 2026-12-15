@@ -205,6 +205,13 @@ export function newNonce(bytes: Uint8Array): string {
   return [...bytes.slice(0, 6)].map((b) => BASE32[b % BASE32.length]).join('');
 }
 
+/** An ancestor lsof could not read: only a root-run `login` (`ps` comm `login` or `/usr/bin/login`, uid 0) maps to
+ *  `/usr/bin/login`; anything else stays unreadable (null), so the chain ends in `<unknown>`. A normal user cannot start
+ *  a uid-0 process, and the terminal above it is still checked by path and root ownership. */
+export function unreadableAncestor(uid: string, comm: string): string | null {
+  return uid === '0' && (comm === 'login' || comm === '/usr/bin/login') ? '/usr/bin/login' : null;
+}
+
 /** Canonical executable paths from the parent of `pid` upwards, through pid 1 (`/sbin/launchd`), read-only: `ps` for the
  *  parent pid and `lsof` for the executable (the real file, not the name it was started under). Any failure → the paths
  *  so far plus `<unknown>`, which `terminalAncestry` refuses. */
@@ -213,8 +220,15 @@ export function processAncestors(pid: number = process.ppid, max = 64): string[]
   let cur = pid;
   try {
     for (let i = 0; i < max && cur >= 1; i++) {
-      const exe = /^n(\/.*)$/m.exec(execFileSync('/usr/sbin/lsof', ['-a', '-p', String(cur), '-d', 'txt', '-Fn'], { encoding: 'utf8', timeout: 5000 }))?.[1];
-      if (exe === undefined) break;
+      let lsofOut = '';
+      try { lsofOut = execFileSync('/usr/sbin/lsof', ['-a', '-p', String(cur), '-d', 'txt', '-Fn'], { encoding: 'utf8', timeout: 5000 }); } catch { /* unreadable (exit 1) */ }
+      let exe: string | null | undefined = /^n(\/.*)$/m.exec(lsofOut)?.[1];
+      if (exe === undefined) {
+        // lsof cannot read a root process as a normal user; Terminal.app starts every shell through root `login`.
+        const [uid = '', comm = ''] = execFileSync('/bin/ps', ['-o', 'uid=,comm=', '-p', String(cur)], { encoding: 'utf8', timeout: 2000 }).trim().split(/\s+/);
+        exe = unreadableAncestor(uid, comm);
+      }
+      if (exe === null || exe === undefined) break;
       out.push(exe);
       if (cur === 1) return out;
       const ppid = Number(execFileSync('/bin/ps', ['-o', 'ppid=', '-p', String(cur)], { encoding: 'utf8', timeout: 2000 }).trim());

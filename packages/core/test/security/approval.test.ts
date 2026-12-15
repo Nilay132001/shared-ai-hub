@@ -9,7 +9,7 @@ import { copyFileSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { consumeHumanApproval, detectAgentContext, isHumanApproval, newNonce, processAncestors, requireHumanApproval,
-  requireHumanApprovalForTest, rootOwnedBinary, terminalAncestry } from '../../src/security/approval.ts';
+  requireHumanApprovalForTest, rootOwnedBinary, terminalAncestry, unreadableAncestor } from '../../src/security/approval.ts';
 import { mintAppAttestation } from '../../src/security/app-attestation.ts';
 import { humanApproval, TERMINAL_APP, tmp, ZSH } from './helpers.ts';
 
@@ -147,4 +147,15 @@ test('M12R-I1: an approval minted for one subject cannot be consumed for another
   assert.equal(/"([^"]+)"/.exec(q[0])![1], 'enable history AB12CD');
   assert.equal(consumeHumanApproval(plain.value, 'enable history', 'x'), false);
   assert.equal(consumeHumanApproval(plain.value, 'enable history'), true);
+});
+
+test('unreadableAncestor: only a uid-0 process named login maps to /usr/bin/login (Terminal.app → root login → zsh)', () => {
+  assert.equal(unreadableAncestor('0', 'login'), '/usr/bin/login');
+  assert.equal(unreadableAncestor('0', '/usr/bin/login'), '/usr/bin/login');
+  assert.equal(unreadableAncestor('501', 'login'), null, 'a user-owned "login" is not trusted');
+  assert.equal(unreadableAncestor('0', 'sshd'), null);
+  assert.equal(unreadableAncestor('0', 'node'), null);
+  assert.equal(unreadableAncestor('', ''), null);
+  const chain = ['/bin/zsh', unreadableAncestor('0', 'login')!, '/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal'];
+  assert.deepEqual(terminalAncestry(chain, () => true), { ok: true, terminal: 'Terminal' });
 });
