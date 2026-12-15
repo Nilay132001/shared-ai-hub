@@ -47,7 +47,7 @@ test('loadPeerReader is available exactly when node runs with --experimental-ffi
   const hasFfi = process.getBuiltinModule('node:ffi') !== undefined;
   assert.equal(loadPeerReader() !== null, hasFfi && process.platform === 'darwin');
   const withFlags = spawnSync(process.execPath, [...DAEMON_NODE_FLAGS, '--input-type=module', '-e',
-    `import { loadPeerReader } from ${JSON.stringify(fileURLToPath(new URL('../src/peercred.ts', import.meta.url)))}; console.log(loadPeerReader() !== null);`], { encoding: 'utf8' });
+    `import { loadPeerReader } from ${JSON.stringify(fileURLToPath(new URL('../src/peercred.ts', import.meta.url)))}; console.log(loadPeerReader() !== null);`], { encoding: 'utf8', env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' } });
   assert.equal(withFlags.stdout.trim(), String(process.platform === 'darwin'), withFlags.stderr);
   assert.equal(withFlags.stderr, '', 'no ExperimentalWarning on stderr with the daemon flags');
 });
